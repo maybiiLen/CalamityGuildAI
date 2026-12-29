@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
-    public class CalamityGuildAI3 : Mod
+    public class CalamityGuildAI4 : Mod
     {
     }
 
@@ -62,9 +62,20 @@ namespace CalamityGuildAI3
         public bool KiritoFirstCrystalGuard;
 
         [DefaultValue(true)]
-        public bool EnableTerramateBagOffload;
+        public bool EnableContinuousBagOffload;
+
+        [DefaultValue(true)]
+        public bool EnableAutoReforge;
+
+        [Range(0, 500)]
+        [DefaultValue(25)]
+        [Slider]
+        public int GoldReserveForKirito;
 
         [Header("LocalLLMSlowBrain")]
+        [DefaultValue(true)]
+        public bool EnableAntigravityBridge;
+
         [DefaultValue(true)]
         public bool EnableOllamaSlowBrain;
 
@@ -82,6 +93,9 @@ namespace CalamityGuildAI3
         [Header("OverlayUI")]
         [DefaultValue(true)]
         public bool EnableUnifiedPortraitBar;
+
+        [DefaultValue(true)]
+        public bool ShowQuickCommandBar;
 
         [DefaultValue(true)]
         public bool EnableRedTeamUI;

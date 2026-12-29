@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
     public enum GuildClass
     {
@@ -24,6 +24,7 @@ namespace CalamityGuildAI3
         public int GearUpgrades;
         public int ItemsCrafted;
         public int CrystalsUsed;
+        public int ItemsReforged;
     }
 
     public class GuildWorldData : ModSystem
@@ -70,12 +71,24 @@ namespace CalamityGuildAI3
                 return null;
             if (!Records.TryGetValue(stableId, out MemberRecord rec))
             {
-                rec = new MemberRecord { StableId = stableId, LastName = name ?? "" };
+                rec = new MemberRecord { StableId = stableId, LastName = name ?? "", Class = InferDefaultSaoClass(name) };
                 Records[stableId] = rec;
             }
             if (!string.IsNullOrWhiteSpace(name))
                 rec.LastName = name;
             return rec;
+        }
+
+        private static GuildClass InferDefaultSaoClass(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return GuildClass.Summoner;
+            string n = name.Trim().ToLowerInvariant();
+            if (n == "asuna" || n == "alice") return GuildClass.Melee;
+            if (n == "eugeo") return GuildClass.Mage;
+            if (n == "sinon") return GuildClass.Ranger;
+            if (n == "yuuki") return GuildClass.Rogue;
+            return GuildClass.Summoner;
         }
 
         public GuildClass GetClass(GuildMember m)
@@ -135,7 +148,8 @@ namespace CalamityGuildAI3
                     ["Mats"] = r.MatsGathered,
                     ["Upgrades"] = r.GearUpgrades,
                     ["Crafts"] = r.ItemsCrafted,
-                    ["Crystals"] = r.CrystalsUsed
+                    ["Crystals"] = r.CrystalsUsed,
+                    ["Reforged"] = r.ItemsReforged
                 });
             }
             tag["Members"] = list;
@@ -164,7 +178,8 @@ namespace CalamityGuildAI3
                         MatsGathered = mt.ContainsKey("Mats") ? mt.GetInt("Mats") : 0,
                         GearUpgrades = mt.ContainsKey("Upgrades") ? mt.GetInt("Upgrades") : 0,
                         ItemsCrafted = mt.ContainsKey("Crafts") ? mt.GetInt("Crafts") : 0,
-                        CrystalsUsed = mt.ContainsKey("Crystals") ? mt.GetInt("Crystals") : 0
+                        CrystalsUsed = mt.ContainsKey("Crystals") ? mt.GetInt("Crystals") : 0,
+                        ItemsReforged = mt.ContainsKey("Reforged") ? mt.GetInt("Reforged") : 0
                     };
                     if (mt.ContainsKey("Class") && TryParseClass(mt.GetString("Class"), out GuildClass parsed))
                         r.Class = parsed;

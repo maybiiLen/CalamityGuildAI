@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
     public static class MagicStorageBridge
     {
@@ -588,6 +588,102 @@ namespace CalamityGuildAI3
                 }
             }
             return 0;
+        }
+
+        // === v3.1 Coin Economy Helpers (Strictly Unfavorited, Exact Change Deposit) ===
+        public static long GetTotalUnfavoritedCopper(TileEntity heart)
+        {
+            var counts = GetUnfavoritedItemCounts(heart);
+            long total = 0L;
+            if (counts.TryGetValue(ItemID.CopperCoin, out int c)) total += c;
+            if (counts.TryGetValue(ItemID.SilverCoin, out int s)) total += s * 100L;
+            if (counts.TryGetValue(ItemID.GoldCoin, out int g)) total += g * 10000L;
+            if (counts.TryGetValue(ItemID.PlatinumCoin, out int p)) total += p * 1000000L;
+            return total;
+        }
+
+        public static void DepositCopperCoins(TileEntity heart, long copperAmount, Player fallbackOwner)
+        {
+            if (copperAmount <= 0)
+                return;
+
+            long plat = copperAmount / 1000000L; copperAmount %= 1000000L;
+            long gold = copperAmount / 10000L; copperAmount %= 10000L;
+            long silv = copperAmount / 100L; copperAmount %= 100L;
+            long copp = copperAmount;
+
+            DepositCoinStack(heart, ItemID.PlatinumCoin, (int)plat, fallbackOwner);
+            DepositCoinStack(heart, ItemID.GoldCoin, (int)gold, fallbackOwner);
+            DepositCoinStack(heart, ItemID.SilverCoin, (int)silv, fallbackOwner);
+            DepositCoinStack(heart, ItemID.CopperCoin, (int)copp, fallbackOwner);
+        }
+
+        private static void DepositCoinStack(TileEntity heart, int coinType, int count, Player fallbackOwner)
+        {
+            while (count > 0)
+            {
+                Item coin = new Item();
+                coin.SetDefaults(coinType);
+                int chunk = Math.Min(count, Math.Max(1, coin.maxStack));
+                coin.stack = chunk;
+                DepositOrDrop(heart, coin, fallbackOwner);
+                count -= chunk;
+            }
+        }
+
+        public static bool TrySpendUnfavoritedCoins(TileEntity heart, long copperCost, long reserveCopper, Player fallbackOwner)
+        {
+            if (heart == null || copperCost <= 0)
+                return false;
+
+            var counts = GetUnfavoritedItemCounts(heart);
+            int cHave = counts.TryGetValue(ItemID.CopperCoin, out int cv) ? cv : 0;
+            int sHave = counts.TryGetValue(ItemID.SilverCoin, out int sv) ? sv : 0;
+            int gHave = counts.TryGetValue(ItemID.GoldCoin, out int gv) ? gv : 0;
+            int pHave = counts.TryGetValue(ItemID.PlatinumCoin, out int pv) ? pv : 0;
+
+            long totalHave = cHave + sHave * 100L + gHave * 10000L + pHave * 1000000L;
+            if (totalHave - copperCost < reserveCopper)
+                return false;
+
+            // Withdraw minimal unfavorited coins from lowest denomination upward until >= copperCost
+            int[] coinIds = new int[] { ItemID.CopperCoin, ItemID.SilverCoin, ItemID.GoldCoin, ItemID.PlatinumCoin };
+            long[] coinVals = new long[] { 1L, 100L, 10000L, 1000000L };
+            int[] coinHave = new int[] { cHave, sHave, gHave, pHave };
+
+            long collected = 0L;
+            var withdrawn = new List<Item>();
+
+            for (int i = 0; i < 4 && collected < copperCost; i++)
+            {
+                if (coinHave[i] <= 0)
+                    continue;
+                long remain = copperCost - collected;
+                long needCount = (remain + coinVals[i] - 1L) / coinVals[i];
+                int take = (int)Math.Min(coinHave[i], needCount);
+                if (take <= 0)
+                    continue;
+
+                Item w = WithdrawExact(heart, coinIds[i], take);
+                if (w != null && !w.IsAir && w.stack > 0)
+                {
+                    withdrawn.Add(w);
+                    collected += w.stack * coinVals[i];
+                }
+            }
+
+            if (collected < copperCost)
+            {
+                foreach (Item w in withdrawn)
+                    DepositOrDrop(heart, w, fallbackOwner);
+                return false;
+            }
+
+            long change = collected - copperCost;
+            if (change > 0)
+                DepositCopperCoins(heart, change, fallbackOwner);
+
+            return true;
         }
     }
 }

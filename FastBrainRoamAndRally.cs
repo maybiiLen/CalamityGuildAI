@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -78,12 +78,28 @@ namespace CalamityGuildAI3
         private MethodInfo tmateOfMethod;
         private FieldInfo tmateIntentField;
         private FieldInfo tmateEffectiveIntentField;
+        private FieldInfo tmateGambitsField;
         private FieldInfo tmateBrainBodyField;
         private FieldInfo tmateBrainCpField;
+        private FieldInfo tmateBrainPerField;
+        private FieldInfo tmateBrainTaskField;
+        private MethodInfo tmateBrainHealSelfMethod;
+        private MethodInfo tmateBrainExecAttackMethod;
+        private FieldInfo tmatePerBossField;
+        private FieldInfo tmateTaskActionField;
+        private FieldInfo tmateTaskTargetNpcField;
+        private FieldInfo tmateTaskDoneField;
+        private FieldInfo tmateTaskCommitUntilField;
+        private FieldInfo tmateGambitCondField;
+        private FieldInfo tmateGambitParamField;
+        private FieldInfo tmateGambitActionField;
+        private Type tmateGambitCondEnumType;
+        private Type tmateGambitActionEnumType;
         private Type tmateIntentEnumType;
         private object tmateIntentFollowValue;
         private object tmateIntentExploreValue;
         private object tmateIntentBossValue;
+        private bool repairedGambitsThisWorld;
 
         private delegate Vector2 OrigPickFreeRoamGoal(Player me, Vector2 home, float ownerDistance, Rectangle? commandArea);
         private delegate void OrigFollowOwner(object brain, Player me, Player owner, float sideOffset, float idleReachX, int squadOrdinal, int squadCount, float spreadSpacing);
@@ -135,6 +151,7 @@ namespace CalamityGuildAI3
         {
             bossWasAlive = false;
             returnToRoamTimer = 0;
+            repairedGambitsThisWorld = false;
             GuildBossTracker.BossKilledThisEncounter = false;
             GuildBossTracker.LastKilledBossName = "";
             ralliedPrevMode.Clear();
@@ -292,11 +309,11 @@ namespace CalamityGuildAI3
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI3: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI4: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI3: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI4: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -317,11 +334,28 @@ namespace CalamityGuildAI3
                 BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
                 tmateBrainBodyField = brainType.GetField("body", any);
                 tmateBrainCpField = brainType.GetField("cp", any);
+                tmateBrainPerField = brainType.GetField("per", any);
+                tmateBrainTaskField = brainType.GetField("Task", any);
+                tmateBrainHealSelfMethod = brainType.GetMethod("HealSelf", any);
+                tmateBrainExecAttackMethod = brainType.GetMethod("ExecuteAttack", any);
+
+                if (tmateBrainPerField != null)
+                    tmatePerBossField = tmateBrainPerField.FieldType.GetField("Boss", any);
+                if (tmateBrainTaskField != null)
+                {
+                    Type taskType = tmateBrainTaskField.FieldType;
+                    tmateTaskActionField = taskType.GetField("Action", any);
+                    tmateTaskTargetNpcField = taskType.GetField("TargetNpc", any);
+                    tmateTaskDoneField = taskType.GetField("Done", any);
+                    tmateTaskCommitUntilField = taskType.GetField("CommitUntil", any);
+                }
+
                 if (tmatePlayerType != null)
                 {
                     tmateOfMethod = tmatePlayerType.GetMethod("Of", BindingFlags.Public | BindingFlags.Static, null, new Type[] { typeof(Player), typeof(int) }, null);
                     tmateIntentField = tmatePlayerType.GetField("Intent", any);
                     tmateEffectiveIntentField = tmatePlayerType.GetField("EffectiveIntent", any);
+                    tmateGambitsField = tmatePlayerType.GetField("Gambits", any);
                 }
                 if (tmateIntentEnumType != null)
                 {
@@ -400,35 +434,37 @@ namespace CalamityGuildAI3
 
                 MethodInfo checkCond = brainType.GetMethod("CheckCondition", any);
                 Type gambitType = asm.GetType("AICompanion.Common.Gambit");
-                Type condEnumType = asm.GetType("AICompanion.Common.GambitCondition");
-                if (checkCond != null && gambitType != null && condEnumType != null)
+                tmateGambitCondEnumType = asm.GetType("AICompanion.Common.GambitCondition");
+                tmateGambitActionEnumType = asm.GetType("AICompanion.Common.GambitAction");
+                if (gambitType != null)
                 {
-                    FieldInfo condField = gambitType.GetField("Condition", any);
-                    FieldInfo paramField = gambitType.GetField("Param", any);
-                    int playerFarEnumVal = Convert.ToInt32(Enum.Parse(condEnumType, "PlayerFartherThan"));
-                    if (condField != null && paramField != null)
+                    tmateGambitCondField = gambitType.GetField("Condition", any);
+                    tmateGambitParamField = gambitType.GetField("Param", any);
+                    tmateGambitActionField = gambitType.GetField("Action", any);
+                }
+                if (checkCond != null && gambitType != null && tmateGambitCondEnumType != null && tmateGambitCondField != null && tmateGambitParamField != null)
+                {
+                    int playerFarEnumVal = Convert.ToInt32(Enum.Parse(tmateGambitCondEnumType, "PlayerFartherThan"));
+                    MonoModHooks.Modify(checkCond, il =>
                     {
-                        MonoModHooks.Modify(checkCond, il =>
+                        var c = new ILCursor(il);
+                        if (c.TryGotoNext(MoveType.After, i => i.MatchLdfld(tmateGambitParamField)))
                         {
-                            var c = new ILCursor(il);
-                            if (c.TryGotoNext(MoveType.After, i => i.MatchLdfld(paramField)))
+                            c.Emit(OpCodes.Ldarg_1);
+                            c.EmitDelegate<Func<int, object, int>>((paramVal, gambitObj) =>
                             {
-                                c.Emit(OpCodes.Ldarg_1);
-                                c.EmitDelegate<Func<int, object, int>>((paramVal, gambitObj) =>
+                                var cfg = GuildAIConfig.Instance;
+                                if (cfg != null && cfg.EnableFreeRoam && gambitObj != null && !IsAnyBossAlive())
                                 {
-                                    var cfg = GuildAIConfig.Instance;
-                                    if (cfg != null && cfg.EnableFreeRoam && gambitObj != null && paramVal >= 45 && paramVal <= 60 && !IsAnyBossAlive())
-                                    {
-                                        object cond = condField.GetValue(gambitObj);
-                                        if (cond != null && Convert.ToInt32(cond) == playerFarEnumVal)
-                                            return (int)(GetRoamLeashPx() / 16f);
-                                    }
-                                    return paramVal;
-                                });
-                            }
-                        });
-                        patched++;
-                    }
+                                    object cond = tmateGambitCondField.GetValue(gambitObj);
+                                    if (cond != null && Convert.ToInt32(cond) == playerFarEnumVal)
+                                        return (int)(GetRoamLeashPx() / 16f);
+                                }
+                                return paramVal;
+                            });
+                        }
+                    });
+                    patched++;
                 }
 
                 MethodInfo useWormhole = brainType.GetMethod("UseWormhole", any);
@@ -448,15 +484,41 @@ namespace CalamityGuildAI3
                 MethodInfo doReturn = brainType.GetMethod("DoReturn", any);
                 if (doReturn != null)
                 {
-                    MonoModHooks.Add(doReturn, (Action<OrigBrainNoArg, object>)DetourTerramateReturnBlock);
+                    MonoModHooks.Add(doReturn, (Action<OrigBrainNoArg, object>)DetourTerramateDoReturn);
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI3: Patched " + patched + "/8 Terramate Fast-Brain methods.");
+                // v3.1 FIX #1 & #2: Suppress Boss Survive/Flee idle stall + Explore ReturnToPlayer ("Coming back to you")!
+                MethodInfo trySelect = brainType.GetMethod("TrySelect", any);
+                if (trySelect != null && !trySelect.ReturnType.IsValueType && gambitType != null && !gambitType.IsValueType && tmateGambitActionField != null)
+                {
+                    MonoModHooks.Modify(trySelect, il =>
+                    {
+                        var c = new ILCursor(il);
+                        ILLabel runOrig = c.DefineLabel();
+                        c.Emit(OpCodes.Ldarg_0);
+                        c.Emit(OpCodes.Ldarg_1);
+                        c.EmitDelegate<Func<object, object, bool>>(ShouldSuppressTerramateGambit);
+                        c.Emit(OpCodes.Brfalse_S, runOrig);
+                        c.Emit(OpCodes.Ldnull);
+                        c.Emit(OpCodes.Ret);
+                        c.MarkLabel(runOrig);
+                    });
+                    patched++;
+                }
+
+                MethodInfo doFlee = brainType.GetMethod("DoFlee", any);
+                if (doFlee != null)
+                {
+                    MonoModHooks.Add(doFlee, (Action<OrigBrainNoArg, object>)DetourTerramateDoFlee);
+                    patched++;
+                }
+
+                Mod.Logger.Info("CalamityGuildAI4: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI3: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI4: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -570,6 +632,130 @@ namespace CalamityGuildAI3
             }
             catch { }
             orig(brain);
+        }
+
+        private void DetourTerramateDoReturn(OrigBrainNoArg orig, object brain)
+        {
+            try
+            {
+                if (IsWholeWorldEnabled() && !IsAnyBossAlive() && brain != null)
+                {
+                    object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
+                    Player body = tmateBrainBodyField != null ? tmateBrainBodyField.GetValue(brain) as Player : null;
+                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                    {
+                        // Clear ReturnToPlayer commit so Mode flips cleanly back to Explore instead of "Coming back to you"!
+                        object task = tmateBrainTaskField?.GetValue(brain);
+                        if (task != null)
+                        {
+                            tmateTaskDoneField?.SetValue(task, true);
+                            tmateTaskCommitUntilField?.SetValue(task, 0L);
+                        }
+                        return;
+                    }
+                }
+            }
+            catch { }
+            orig(brain);
+        }
+
+        private bool ShouldSuppressTerramateGambit(object brain, object gambit)
+        {
+            try
+            {
+                if (brain == null || gambit == null || tmateGambitActionField == null)
+                    return false;
+
+                int action = Convert.ToInt32(tmateGambitActionField.GetValue(gambit));
+
+                // 1. Boss Fight Survive/Flee Idle Stall Fix: chug potion immediately & fall through to AttackBoss!
+                if (action == 7 && IsAnyBossAlive()) // GambitAction.Flee = 7
+                {
+                    try { tmateBrainHealSelfMethod?.Invoke(brain, null); } catch { }
+                    return true;
+                }
+
+                // 2. Whole-World Explore "Coming back to you" Fix: suppress ReturnToPlayer(16)/Approach(5)/StayNear(26) while exploring!
+                if ((action == 16 || action == 5 || action == 26) && IsWholeWorldEnabled() && !IsAnyBossAlive())
+                {
+                    object cp = tmateBrainCpField?.GetValue(brain);
+                    Player body = tmateBrainBodyField?.GetValue(brain) as Player;
+                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void DetourTerramateDoFlee(OrigBrainNoArg orig, object brain)
+        {
+            try
+            {
+                if (brain != null && IsAnyBossAlive())
+                {
+                    try { tmateBrainHealSelfMethod?.Invoke(brain, null); } catch { }
+                    object per = tmateBrainPerField?.GetValue(brain);
+                    NPC boss = (per != null && tmatePerBossField != null) ? (tmatePerBossField.GetValue(per) as NPC) : null;
+                    object task = tmateBrainTaskField?.GetValue(brain);
+                    if (boss != null && boss.active && task != null && tmateGambitActionEnumType != null && tmateBrainExecAttackMethod != null)
+                    {
+                        tmateTaskActionField?.SetValue(task, Enum.ToObject(tmateGambitActionEnumType, 2)); // GambitAction.AttackBoss = 2
+                        tmateTaskTargetNpcField?.SetValue(task, boss.whoAmI);
+                        tmateTaskDoneField?.SetValue(task, false);
+                        tmateTaskCommitUntilField?.SetValue(task, 0L);
+                        tmateBrainExecAttackMethod.Invoke(brain, null);
+                        return;
+                    }
+                }
+            }
+            catch { }
+            orig(brain);
+        }
+
+        public void RepairTerramateExploreGambits(Player owner)
+        {
+            if (owner == null || tmateOfMethod == null || tmateGambitsField == null ||
+                tmateGambitCondField == null || tmateGambitParamField == null || tmateGambitActionField == null ||
+                tmateGambitCondEnumType == null)
+                return;
+
+            try
+            {
+                object condPlayerFar = Enum.ToObject(tmateGambitCondEnumType, 9); // PlayerFartherThan
+                for (int who = 0; who < 2; who++)
+                {
+                    object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                    if (cp == null) continue;
+                    var gambits = tmateGambitsField.GetValue(cp) as IList;
+                    if (gambits == null) continue;
+
+                    foreach (object g in gambits)
+                    {
+                        if (g == null) continue;
+                        int cond = Convert.ToInt32(tmateGambitCondField.GetValue(g));
+                        int param = Convert.ToInt32(tmateGambitParamField.GetValue(g));
+                        int act = Convert.ToInt32(tmateGambitActionField.GetValue(g));
+                        // Repair corrupted rule: IntentIs(Explore=4) -> ReturnToPlayer(16) back to PlayerFartherThan(50) -> ReturnToPlayer(16)
+                        if (cond == 18 && param == 4 && act == 16)
+                        {
+                            tmateGambitCondField.SetValue(g, condPlayerFar);
+                            tmateGambitParamField.SetValue(g, 50);
+                            Mod.Logger.Info("CalamityGuildAI4: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public bool IsAnyMemberExploring(Player owner)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            foreach (GuildMember m in members)
+                if (IsMemberExploring(m))
+                    return true;
+            return false;
         }
 
         private Vector2 DetourPickFreeRoamGoal(OrigPickFreeRoamGoal orig, Player me, Vector2 home, float ownerDistance, Rectangle? commandArea)
@@ -926,6 +1112,7 @@ namespace CalamityGuildAI3
                 }
 
                 expeditions.Clear();
+                RepairTerramateExploreGambits(owner);
             }
             catch { }
             return count;
@@ -987,6 +1174,12 @@ namespace CalamityGuildAI3
                 Player me = Main.LocalPlayer;
                 if (me == null || !me.active)
                     return;
+
+                if (!repairedGambitsThisWorld)
+                {
+                    repairedGambitsThisWorld = true;
+                    RepairTerramateExploreGambits(me);
+                }
 
                 WorldBiomeLocator.TickHardmodeWatch();
 

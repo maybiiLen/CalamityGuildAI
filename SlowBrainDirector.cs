@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -55,6 +55,7 @@ namespace CalamityGuildAI3
         {
             Instance = null;
             CalamityProgressionDB.Reset();
+            ReforgeManager.Reset();
         }
 
         public override void PostSetupContent()
@@ -79,6 +80,14 @@ namespace CalamityGuildAI3
             llmTickCounter = 0;
             postBossGearCountdown = 0;
             while (pendingLlmResults.TryDequeue(out _)) { }
+        }
+
+        public void AssignDirectGoal(GuildMember m, string goalId)
+        {
+            if (m == null || string.IsNullOrWhiteSpace(goalId))
+                return;
+            GuildWorldData.Instance?.SetGoalId(m, goalId);
+            nameToGoalCache[m.Name] = goalId;
         }
 
         public string GetGoalId(GuildMember m)
@@ -219,6 +228,14 @@ namespace CalamityGuildAI3
                 return;
             }
 
+            // Respect active Antigravity Live Brain orders unless triggered by a boss victory or explicit event!
+            if (AntigravityBridge.Instance != null && AntigravityBridge.Instance.IsAntigravityOverrideActive &&
+                string.IsNullOrEmpty(eventNote) && !isVictory)
+            {
+                lastBrainStatus = AntigravityBridge.Instance.LastBridgeStatus;
+                return;
+            }
+
             if (llmRequestInFlight)
                 return;
 
@@ -235,6 +252,8 @@ namespace CalamityGuildAI3
             var validGoalIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var sb = new StringBuilder();
             sb.Append("Stage: ").Append(CalamityProgressionDB.GetStageSummary()).Append('\n');
+            if (AntigravityBridge.Instance != null && !string.IsNullOrWhiteSpace(AntigravityBridge.Instance.CurrentPriorityNote))
+                sb.Append("Leader Priority: ").Append(AntigravityBridge.Instance.CurrentPriorityNote).Append('\n');
             if (!string.IsNullOrEmpty(eventNote))
                 sb.Append("Event: ").Append(eventNote).Append('\n');
 
@@ -515,11 +534,57 @@ namespace CalamityGuildAI3
                 if (rec != null) rec.MatsGathered += totalQty;
             }
 
+            // v3.1: Roaming expeditions also bring back stage-scaled mob coins to self-fund Goblin Tinkerer reforging!
+            long mobCopper;
+            if (stage >= GuildStage.PostMoonLord)
+                mobCopper = Main.rand.Next(30000, 100001); // 3g - 10g
+            else if (stage >= GuildStage.EarlyHardmode)
+                mobCopper = Main.rand.Next(10000, 40001);  // 1g - 4g
+            else
+                mobCopper = Main.rand.Next(2500, 8501);    // 25s - 85s
+
+            if (lootedNames.Count > 0 || Main.rand.NextBool(2))
+            {
+                MagicStorageBridge.DepositCopperCoins(heart, mobCopper, owner);
+                lootedNames.Add(ReforgeManager.FormatCopper(mobCopper));
+            }
+
             if (lootedNames.Count > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
             {
                 string dest = heart != null ? " -> Magic Storage" : " -> Kirito";
                 Main.NewText("[Scout] " + m.Name + " (" + goal.ShortTag + ") gathered " + string.Join(", ", lootedNames) + dest, LootChatColor);
             }
+        }
+
+        public int RunDepositAllBags(Player owner)
+        {
+            TileEntity heart = MagicStorageBridge.FindStorageHeart();
+            if (heart == null)
+                return 0;
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            int total = 0;
+            foreach (GuildMember m in members)
+            {
+                GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+                total += CompanionBridge.TryOffloadMemberBag(m, cls, heart);
+            }
+            return total;
+        }
+
+        public int RunReforgeAll(Player owner)
+        {
+            TileEntity heart = MagicStorageBridge.FindStorageHeart();
+            if (heart == null || !NPC.savedGoblin)
+                return 0;
+            var cfg = GuildAIConfig.Instance;
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            int total = 0;
+            foreach (GuildMember m in members)
+            {
+                GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+                total += ReforgeManager.TryReforgeMember(m, cls, heart, cfg, 5);
+            }
+            return total;
         }
 
         public int RunAutoGearAll(Player owner)
@@ -553,19 +618,21 @@ namespace CalamityGuildAI3
             if (heart == null || m == null || m.Body == null || m.Body.dead)
                 return 0;
 
-            // Optional Terramate bag offload before scanning storage
-            if (m.IsTerramate && (cfg == null || cfg.EnableTerramateBagOffload))
+            GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+
+            // v3.1 Continuous Bag Offload & Sort (Terramate + Phantoms: mats, Boss Bags, spare gear, coins & off-class ammo/Fallen Stars!)
+            // Runs BEFORE storage count scan so newly deposited coins & Fallen Stars are immediately available for crafting & reforging!
+            if (cfg == null || cfg.EnableContinuousBagOffload)
             {
-                int offloaded = CompanionBridge.TryOffloadTerramateBag(m, heart);
+                int offloaded = CompanionBridge.TryOffloadMemberBag(m, cls, heart);
                 if (offloaded > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
-                    Main.NewText("[Guild] " + m.Name + " offloaded " + offloaded + " stacks of mats into Magic Storage.", LootChatColor);
+                    Main.NewText("[Guild] " + m.Name + " deposited & sorted " + offloaded + " stacks into Magic Storage.", LootChatColor);
             }
 
             var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             bool allowCraft = cfg == null || cfg.EnableMagicStorageAutoCraft;
             HashSet<int> stations = allowCraft ? MagicStorageBridge.GetAvailableStationTiles(heart) : null;
             GuildStage stage = CalamityProgressionDB.GetCurrentStage();
-            GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
             ClassCatalog cat = CalamityProgressionDB.GetCatalog(cls);
             int upgrades = 0;
 
@@ -621,12 +688,18 @@ namespace CalamityGuildAI3
             // 5. Class + Shared Accessories
             if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, allowCraft, stage, cfg)) upgrades++;
 
-            // 6. Auto-Consume Permanent Crystals/Fruits (Terramate) + Healing/Mana Potions + Ranger Ammo
+            // 6. Auto-Consume Permanent Crystals/Fruits (Terramate: own bag + Magic Storage + auto-craft Mana Crystal from Fallen Stars!) + Potions & Ammo
             if (cfg == null || cfg.EnableAutoCrystalsAndPotions)
             {
                 if (m.IsTerramate)
                     upgrades += TryConsumeTerramateCrystals(m, heart, counts, cfg);
                 TryStockPotionsAndAmmo(m, cls, heart, counts, stations, allowCraft, cfg);
+            }
+
+            // 7. v3.1 Autonomous Goblin Tinkerer Reforging (Weapons + Accessories + ArmorReforge Armor, strictly unfavorited coins with Kirito Gold Reserve!)
+            if ((cfg == null || cfg.EnableAutoReforge) && NPC.savedGoblin)
+            {
+                upgrades += ReforgeManager.TryReforgeMember(m, cls, heart, cfg, 5);
             }
 
             return upgrades;
@@ -926,12 +999,13 @@ namespace CalamityGuildAI3
 
         private int TryConsumeTerramateCrystals(GuildMember m, TileEntity heart, Dictionary<int, int> counts, GuildAIConfig cfg)
         {
+            int used = CompanionBridge.TryConsumeBackpackCrystals(m, cfg);
+
             if (!CompanionBridge.GetTerramateVitals(m, out int lc, out int lf, out int mc, out bool extraAcc))
-                return 0;
+                return used;
 
             bool guard = cfg == null || cfg.KiritoFirstCrystalGuard;
             Player owner = m.Owner;
-            int used = 0;
             MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
 
             // 1. Life Crystal (up to 15 = 400 HP)
@@ -972,15 +1046,16 @@ namespace CalamityGuildAI3
                 }
             }
 
-            // 3. Mana Crystal (up to 9 = 200 Mana)
-            if (mc < 9 && counts.TryGetValue(ItemID.ManaCrystal, out int mcAvail))
+            // 3. Mana Crystal (up to 9 = 200 Mana) — either direct from Magic Storage OR auto-crafted from 5x unfavorited Fallen Stars!
+            if (mc < 9)
             {
                 bool kiritoMaxed = owner != null && owner.ConsumedManaCrystals >= 9;
-                if (mcAvail >= (guard && !kiritoMaxed ? 2 : 1))
+                if (counts.TryGetValue(ItemID.ManaCrystal, out int mcAvail) && mcAvail >= (guard && !kiritoMaxed ? 2 : 1))
                 {
                     Item taken = MagicStorageBridge.WithdrawExact(heart, ItemID.ManaCrystal, 1);
                     if (taken != null && CompanionBridge.TryIncrementTerramateVital(m, "ManaCrystal", out int nv))
                     {
+                        mc = nv;
                         counts[ItemID.ManaCrystal] = Math.Max(0, mcAvail - 1);
                         if (rec != null) rec.CrystalsUsed++;
                         used++;
@@ -988,6 +1063,31 @@ namespace CalamityGuildAI3
                             Main.NewText("[Guild] " + m.Name + " used a Mana Crystal from Magic Storage (" + nv + "/9 -> " + (20 + nv * 20) + " Mana)!", GearChatColor);
                     }
                     else if (taken != null) MagicStorageBridge.DepositOrDrop(heart, taken, owner);
+                }
+                else if (counts.TryGetValue(ItemID.FallenStar, out int starAvail))
+                {
+                    int minStars = (guard && !kiritoMaxed) ? 10 : 5;
+                    while (mc < 9 && starAvail >= minStars)
+                    {
+                        Item stars = MagicStorageBridge.WithdrawExact(heart, ItemID.FallenStar, 5);
+                        if (stars == null || stars.IsAir || stars.stack < 5)
+                            break;
+                        if (CompanionBridge.TryIncrementTerramateVital(m, "ManaCrystal", out int nv))
+                        {
+                            mc = nv;
+                            starAvail -= 5;
+                            counts[ItemID.FallenStar] = starAvail;
+                            if (rec != null) { rec.CrystalsUsed++; rec.ItemsCrafted++; }
+                            used++;
+                            if (cfg == null || cfg.ShowGuildChatUpdates)
+                                Main.NewText("[Guild] " + m.Name + " crafted & used a Mana Crystal from 5x Fallen Stars (" + nv + "/9 -> " + (20 + nv * 20) + " Mana)!", GearChatColor);
+                        }
+                        else
+                        {
+                            MagicStorageBridge.DepositOrDrop(heart, stars, owner);
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -1137,8 +1237,12 @@ namespace CalamityGuildAI3
             GuildStage st = CalamityProgressionDB.GetCurrentStage();
             TileEntity heart = MagicStorageBridge.FindStorageHeart();
 
-            Main.NewText("=== Calamity Guild AI v3.0 (" + st + ") ===", GuildChatColor);
-            Main.NewText("Slow Brain: " + lastBrainStatus + " | Magic Storage: " + (heart != null ? "Connected" : "No Heart Found"), Color.LightGray);
+            long goldCopper = heart != null ? MagicStorageBridge.GetTotalUnfavoritedCopper(heart) : 0L;
+            string bridgeInfo = AntigravityBridge.Instance != null ? AntigravityBridge.Instance.LastBridgeStatus : "Offline";
+            Main.NewText("=== Calamity Guild AI v3.1 (" + st + ") ===", GuildChatColor);
+            Main.NewText("Brain: " + lastBrainStatus + " | " + bridgeInfo + " | Storage: " + (heart != null ? (ReforgeManager.FormatCopper(goldCopper) + " avail") : "No Heart"), Color.LightGray);
+            if (AntigravityBridge.Instance != null && !string.IsNullOrWhiteSpace(AntigravityBridge.Instance.CurrentPriorityNote))
+                Main.NewText("Priority: " + AntigravityBridge.Instance.CurrentPriorityNote, new Color(110, 245, 255));
 
             foreach (GuildMember m in members)
             {
@@ -1175,6 +1279,7 @@ namespace CalamityGuildAI3
                 Main.NewText(
                     "- " + m.Name + " [" + r.Class + "] | Mats: " + r.MatsGathered +
                     " | Upgrades: " + r.GearUpgrades + " | Crafted: " + r.ItemsCrafted +
+                    (r.ItemsReforged > 0 ? (" | Reforged: " + r.ItemsReforged) : "") +
                     (r.CrystalsUsed > 0 ? (" | Crystals: " + r.CrystalsUsed) : ""),
                     new Color(230, 245, 255));
             }
@@ -1185,7 +1290,7 @@ namespace CalamityGuildAI3
     {
         public override CommandType Type => CommandType.Chat;
         public override string Command => "guild";
-        public override string Usage => "/guild [status|sao|explore|follow|tp <name>|class <name> <class>|rename <old> <new>|gear|think|stats|rally|rescan]";
+        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
         public override string Description => "Command your SAO Multi-Class Calamity AI Guild";
 
         private static string NormalizeName(string s)
@@ -1225,6 +1330,7 @@ namespace CalamityGuildAI3
             if (sub == "sao")
             {
                 bool applyAsunaVanity = args.Length > 1 && args[1].Equals("vanity", StringComparison.OrdinalIgnoreCase);
+                FastBrainRoamAndRally.Instance?.RepairTerramateExploreGambits(me);
                 string result = SaoPresetManager.ApplyFullSaoPreset(me, applyAsunaVanity);
                 Main.NewText("[Guild] SAO Raid Squad Activated! " + result, new Color(255, 225, 130));
                 int upgrades = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearAll(me) : 0;
@@ -1301,6 +1407,21 @@ namespace CalamityGuildAI3
             {
                 int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearAll(me) : 0;
                 Main.NewText("[Guild] Magic Storage gear/smelt/crystal pass complete (" + n + " upgrades equipped).", new Color(255, 220, 120));
+            }
+            else if (sub == "deposit" || sub == "bag" || sub == "bags" || sub == "dump")
+            {
+                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunDepositAllBags(me) : 0;
+                Main.NewText("[Guild] Deposited & sorted " + n + " stacks from all 6 guildmates into Magic Storage!", new Color(195, 175, 255));
+            }
+            else if (sub == "reforge" || sub == "goblin")
+            {
+                if (!NPC.savedGoblin)
+                {
+                    Main.NewText("[Guild] Rescue the Goblin Tinkerer underground first before auto-reforging!", new Color(255, 165, 120));
+                    return;
+                }
+                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunReforgeAll(me) : 0;
+                Main.NewText("[Guild] Goblin Tinkerer reforge pass complete (" + n + " pieces improved)!", new Color(255, 195, 95));
             }
             else if (sub == "think")
             {

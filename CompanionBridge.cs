@@ -8,7 +8,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI3
+namespace CalamityGuildAI4
 {
     public class GuildMember
     {
@@ -44,6 +44,7 @@ namespace CalamityGuildAI3
         private static PropertyInfo moreArmorProp;
         private static PropertyInfo moreAccProp;
         private static PropertyInfo moreHotbarProp;
+        private static PropertyInfo moreBackpackProp;
         private static PropertyInfo moreAmmoProp;
 
         // Terramate reflection
@@ -51,6 +52,7 @@ namespace CalamityGuildAI3
         private static MethodInfo tmateOfMethod;
         private static MethodInfo tmateEquipUnlockedMethod;
         private static MethodInfo tmatePortraitInvalidate;
+        private static MethodInfo tmateRefreshBagMethod;
         private static FieldInfo tmateEquipField;
         private static FieldInfo tmateInvField;
         private static FieldInfo tmateSummonField;
@@ -102,6 +104,7 @@ namespace CalamityGuildAI3
                         moreArmorProp = profType.GetProperty("Armor", any);
                         moreAccProp = profType.GetProperty("Accessories", any);
                         moreHotbarProp = profType.GetProperty("Hotbar", any);
+                        moreBackpackProp = profType.GetProperty("Backpack", any);
                         moreAmmoProp = profType.GetProperty("Ammo", any);
                         moreRenameMethod = profType.GetMethod("Rename", any, null, new Type[] { typeof(string) }, null);
                         moreApplyAppearance = profType.GetMethod("ApplyAppearanceTo", any);
@@ -120,6 +123,9 @@ namespace CalamityGuildAI3
                     Type portraitType = asm.GetType("AICompanion.Common.UI.CompanionPortrait");
                     if (portraitType != null)
                         tmatePortraitInvalidate = portraitType.GetMethod("Invalidate", any, null, new Type[] { typeof(int) }, null);
+                    Type bodySysType = asm.GetType("AICompanion.Common.Body.CompanionBodySystem");
+                    if (bodySysType != null)
+                        tmateRefreshBagMethod = bodySysType.GetMethod("RefreshBag", any);
 
                     if (tmatePlayerType != null)
                     {
@@ -617,7 +623,28 @@ namespace CalamityGuildAI3
 
         // Healing / Mana Potions & Ranger Ammo slots
         // Phantoms: Hotbar[8]=Heal, Hotbar[9]=Mana, Ammo[0]=Arrow/Bullet
-        // Terramate: Inventory[11]=Heal, Inventory[10]=Mana, Inventory[54]=Ammo
+        // Terramate: Dynamically locates Healing/Mana potion slot in Inventory[10..49] (sort-safe!) and Inventory[54]=Ammo
+        private static int FindTerramatePotionSlot(Item[] inv, int kind)
+        {
+            if (inv == null || inv.Length < 50)
+                return -1;
+            int firstEmpty = -1;
+            for (int i = 10; i < 50; i++)
+            {
+                Item it = inv[i];
+                if (it == null || it.IsAir)
+                {
+                    if (firstEmpty == -1) firstEmpty = i;
+                    continue;
+                }
+                if (kind == 0 && it.potion && it.healLife > 0)
+                    return i;
+                if (kind == 1 && it.healMana > 0 && it.consumable)
+                    return i;
+            }
+            return firstEmpty;
+        }
+
         public static Item GetPotionOrAmmo(GuildMember m, int kind) // 0=Heal, 1=Mana, 2=Ammo
         {
             try
@@ -626,8 +653,8 @@ namespace CalamityGuildAI3
                 {
                     Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
                     if (inv == null) return null;
-                    int idx = kind == 0 ? 11 : (kind == 1 ? 10 : 54);
-                    return idx < inv.Length ? inv[idx] : null;
+                    int idx = kind == 2 ? 54 : FindTerramatePotionSlot(inv, kind);
+                    return idx >= 0 && idx < inv.Length ? inv[idx] : null;
                 }
                 else
                 {
@@ -653,8 +680,8 @@ namespace CalamityGuildAI3
                 {
                     Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
                     if (inv == null) return null;
-                    int idx = kind == 0 ? 11 : (kind == 1 ? 10 : 54);
-                    if (idx < inv.Length)
+                    int idx = kind == 2 ? 54 : FindTerramatePotionSlot(inv, kind);
+                    if (idx >= 0 && idx < inv.Length)
                     {
                         old = inv[idx];
                         inv[idx] = newItem;
@@ -754,50 +781,346 @@ namespace CalamityGuildAI3
             return false;
         }
 
-        // Auto-offload Terramate's excess crafting mats/ores/blocks into Magic Storage when backpack gets nearly full!
-        public static int TryOffloadTerramateBag(GuildMember m, TileEntity heart)
+        // Consume LifeCrystal / ManaCrystal / LifeFruit / DemonHeart directly from Terramate's own backpack!
+        public static int TryConsumeBackpackCrystals(GuildMember m, GuildAIConfig cfg)
         {
-            if (m == null || !m.IsTerramate || m.RawProfile == null || heart == null || tmateInvField == null)
+            if (m == null || !m.IsTerramate || m.RawProfile == null || tmateInvField == null)
                 return 0;
+            if (!GetTerramateVitals(m, out int lc, out int lf, out int mc, out bool extraAcc))
+                return 0;
+
+            int used = 0;
             try
             {
                 Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
                 if (inv == null || inv.Length < 50)
                     return 0;
 
-                int emptySlots = 0;
-                for (int i = 12; i < 50; i++)
-                    if (inv[i] == null || inv[i].IsAir) emptySlots++;
-
-                if (emptySlots >= 6)
-                    return 0;
-
-                int offloaded = 0;
-                for (int i = 12; i < 50; i++)
+                MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                for (int i = 10; i < 50; i++)
                 {
                     Item it = inv[i];
                     if (it == null || it.IsAir || it.favorited || it.stack <= 0)
                         continue;
-                    // Only offload non-gear, non-potion, non-tool materials/blocks/ores
-                    if (it.damage > 0 || it.defense > 0 || it.accessory || it.vanity || it.healLife > 0 || it.healMana > 0 || it.pick > 0 || it.axe > 0 || it.hammer > 0 || it.buffType > 0)
-                        continue;
 
-                    if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
+                    while (it.type == ItemID.LifeCrystal && lc < 15 && it.stack > 0)
+                    {
+                        if (!TryIncrementTerramateVital(m, "LifeCrystal", out int nv)) break;
+                        lc = nv; it.stack--; used++;
+                        if (rec != null) rec.CrystalsUsed++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " used a Life Crystal from backpack (" + nv + "/15 -> " + (100 + nv * 20) + " HP)!", new Color(255, 220, 120));
+                    }
+                    while (it.type == ItemID.LifeFruit && lc >= 15 && lf < 20 && it.stack > 0)
+                    {
+                        if (!TryIncrementTerramateVital(m, "LifeFruit", out int nv)) break;
+                        lf = nv; it.stack--; used++;
+                        if (rec != null) rec.CrystalsUsed++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " ate a Life Fruit from backpack (" + nv + "/20 -> " + (400 + nv * 5) + " HP)!", new Color(255, 220, 120));
+                    }
+                    while (it.type == ItemID.ManaCrystal && mc < 9 && it.stack > 0)
+                    {
+                        if (!TryIncrementTerramateVital(m, "ManaCrystal", out int nv)) break;
+                        mc = nv; it.stack--; used++;
+                        if (rec != null) rec.CrystalsUsed++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " used a Mana Crystal from backpack (" + nv + "/9 -> " + (20 + nv * 20) + " Mana)!", new Color(255, 220, 120));
+                    }
+                    if (it.type == ItemID.DemonHeart && !extraAcc && Main.expertMode && m.Owner != null && m.Owner.extraAccessory && it.stack > 0)
+                    {
+                        if (TryIncrementTerramateVital(m, "DemonHeart", out _))
+                        {
+                            extraAcc = true; it.stack--; used++;
+                            if (rec != null) rec.CrystalsUsed++;
+                            if (cfg == null || cfg.ShowGuildChatUpdates)
+                                Main.NewText("[Guild] " + m.Name + " consumed a Demon Heart from backpack (6th accessory slot unlocked)!", new Color(255, 220, 120));
+                        }
+                    }
+
+                    if (it.stack <= 0)
                     {
                         inv[i] = new Item();
-                        if (m.Body != null) m.Body.inventory[i] = new Item();
-                        offloaded++;
+                        if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = new Item();
                     }
-                    else if (rem != null && rem.stack < it.stack)
-                    {
-                        inv[i] = rem;
-                        if (m.Body != null) m.Body.inventory[i] = rem;
+                }
+                if (used > 0 && tmateRefreshBagMethod != null && m.Body != null)
+                    tmateRefreshBagMethod.Invoke(null, new object[] { m.Body, m.RawProfile });
+            }
+            catch { }
+            return used;
+        }
+
+        // v3.1 Smart Continuous Bag Offload + Sort for BOTH Terramate & MoreAIPlayer Phantoms!
+        // Offloads ores, mats, blocks, Treasure Bags, spare gear, coins ([50..53]), and off-class ammo (Fallen Stars, Gel, stray arrows!)
+        public static int TryOffloadMemberBag(GuildMember m, GuildClass cls, TileEntity heart)
+        {
+            if (m == null || m.RawProfile == null || heart == null)
+                return 0;
+
+            return m.IsTerramate ? OffloadTerramateBag(m, cls, heart) : OffloadPhantomBag(m, cls, heart);
+        }
+
+        private static int OffloadTerramateBag(GuildMember m, GuildClass cls, TileEntity heart)
+        {
+            if (tmateInvField == null)
+                return 0;
+            try
+            {
+                Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                if (inv == null || inv.Length < 58)
+                    return 0;
+
+                // Gather hotbar weapon ammo needs & tools already in [0..9]
+                var activeAmmo = new HashSet<int>();
+                bool hasPickHotbar = false, hasAxeHotbar = false, hasHammerHotbar = false, hasTorchHotbar = false, usesMana = cls == GuildClass.Mage;
+                if (cls == GuildClass.Ranger) { activeAmmo.Add(AmmoID.Arrow); activeAmmo.Add(AmmoID.Bullet); }
+                for (int i = 0; i < 10; i++)
+                {
+                    Item h = inv[i];
+                    if (h == null || h.IsAir) continue;
+                    if (h.useAmmo > 0) activeAmmo.Add(h.useAmmo);
+                    if (h.mana > 0) usesMana = true;
+                    if (h.pick > 0) hasPickHotbar = true;
+                    if (h.axe > 0) hasAxeHotbar = true;
+                    if (h.hammer > 0) hasHammerHotbar = true;
+                    if (h.createTile == TileID.Torches) hasTorchHotbar = true;
+                }
+
+                // Pick best single Heal & Mana potion indices in [10..49] to keep
+                int keepHealIdx = -1, bestHealVal = 0;
+                int keepManaIdx = -1, bestManaVal = 0;
+                for (int i = 10; i < 50; i++)
+                {
+                    Item it = inv[i];
+                    if (it == null || it.IsAir || it.stack <= 0) continue;
+                    if (it.potion && it.healLife > bestHealVal) { bestHealVal = it.healLife; keepHealIdx = i; }
+                    if (usesMana && it.healMana > bestManaVal && it.consumable) { bestManaVal = it.healMana; keepManaIdx = i; }
+                }
+
+                var keptBuffTypes = new HashSet<int>();
+                bool keptTorch = hasTorchHotbar;
+                bool keptPick = hasPickHotbar, keptAxe = hasAxeHotbar, keptHammer = hasHammerHotbar;
+                int offloaded = 0;
+
+                // 1. Backpack [10..49]
+                for (int i = 10; i < 50; i++)
+                {
+                    Item it = inv[i];
+                    if (it == null || it.IsAir || it.favorited || it.stack <= 0)
+                        continue;
+
+                    if (i == keepHealIdx || i == keepManaIdx)
+                        continue;
+
+                    // Keep 1 stack per active buff potion (Ironskin, Swiftness, Regen, etc.)
+                    bool isBuffPotion = it.buffType > 0 && it.buffTime > 0 && !it.potion && it.damage <= 0 &&
+                                        it.mountType == -1 && it.createTile == -1 && it.createWall <= 0 && !it.accessory;
+                    if (isBuffPotion && keptBuffTypes.Add(it.buffType))
+                        continue;
+
+                    // Keep 1 stack of torches / missing basic tool if not in hotbar
+                    if (!keptTorch && it.createTile == TileID.Torches) { keptTorch = true; continue; }
+                    if (!keptPick && it.pick > 0) { keptPick = true; continue; }
+                    if (!keptAxe && it.axe > 0) { keptAxe = true; continue; }
+                    if (!keptHammer && it.hammer > 0) { keptHammer = true; continue; }
+
+                    // Offload EVERYTHING else (ores, mats, blocks, Boss Bags, spare gear/weapons/accs, extra potions, Fallen Stars!)
+                    if (DepositSlotToStorage(heart, inv, i, m.Body))
                         offloaded++;
-                    }
+                }
+
+                // 2. Coins [50..53] -> deposit straight into Magic Storage to fund Goblin Tinkerer reforging!
+                for (int i = 50; i < 54; i++)
+                {
+                    Item it = inv[i];
+                    if (it == null || it.IsAir || it.favorited || it.stack <= 0)
+                        continue;
+                    if (it.IsACoin && DepositSlotToStorage(heart, inv, i, m.Body))
+                        offloaded++;
+                }
+
+                // 3. Ammo [54..57] -> Terramate routes Fallen Stars, Gel & Sand here! Keep ONLY active weapon ammo!
+                for (int i = 54; i < 58; i++)
+                {
+                    Item it = inv[i];
+                    if (it == null || it.IsAir || it.favorited || it.stack <= 0)
+                        continue;
+                    bool isEndless = it.type == ItemID.EndlessQuiver || it.type == ItemID.EndlessMusketPouch;
+                    bool keep = (it.ammo > 0 && activeAmmo.Contains(it.ammo)) || (cls == GuildClass.Ranger && isEndless);
+                    if (!keep && DepositSlotToStorage(heart, inv, i, m.Body))
+                        offloaded++;
+                }
+
+                // 4. Cleanly merge & sort remaining backpack [10..49] and sync back to body!
+                SortTerramateBackpack(inv);
+                if (m.Body != null)
+                {
+                    if (tmateRefreshBagMethod != null)
+                        tmateRefreshBagMethod.Invoke(null, new object[] { m.Body, m.RawProfile });
+                    else
+                        for (int i = 10; i < 58 && i < m.Body.inventory.Length; i++) m.Body.inventory[i] = inv[i];
                 }
                 return offloaded;
             }
             catch { return 0; }
+        }
+
+        private static int OffloadPhantomBag(GuildMember m, GuildClass cls, TileEntity heart)
+        {
+            try
+            {
+                int offloaded = 0;
+                var activeAmmo = new HashSet<int>();
+                if (cls == GuildClass.Ranger) { activeAmmo.Add(AmmoID.Arrow); activeAmmo.Add(AmmoID.Bullet); }
+                Item[] hb = moreHotbarProp != null ? moreHotbarProp.GetValue(m.RawProfile) as Item[] : null;
+                if (hb != null)
+                {
+                    for (int i = 0; i < Math.Min(3, hb.Length); i++)
+                        if (hb[i] != null && !hb[i].IsAir && hb[i].useAmmo > 0) activeAmmo.Add(hb[i].useAmmo);
+                }
+
+                // 1. Backpack[0..39] (weapons/tools/potions/net/rod all live outside Backpack on Phantoms!)
+                Item[] bp = moreBackpackProp != null ? moreBackpackProp.GetValue(m.RawProfile) as Item[] : null;
+                if (bp != null)
+                {
+                    for (int i = 0; i < bp.Length; i++)
+                    {
+                        Item it = bp[i];
+                        if (it == null || it.IsAir || it.favorited || it.stack <= 0)
+                            continue;
+                        if (it.bait > 0 || it.type == ItemID.DontHurtCrittersBook || it.type == ItemID.DontHurtNatureBook || it.type == ItemID.DontHurtComboBook)
+                            continue;
+
+                        if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
+                        {
+                            bp[i] = new Item();
+                            if (m.Body != null && 10 + i < m.Body.inventory.Length) m.Body.inventory[10 + i] = bp[i];
+                            offloaded++;
+                        }
+                        else if (rem != null && rem.stack < it.stack)
+                        {
+                            bp[i] = rem;
+                            if (m.Body != null && 10 + i < m.Body.inventory.Length) m.Body.inventory[10 + i] = rem;
+                            offloaded++;
+                        }
+                    }
+
+                    // Compact empty gaps cleanly
+                    int write = 0;
+                    for (int r = 0; r < bp.Length; r++)
+                    {
+                        if (bp[r] != null && !bp[r].IsAir)
+                        {
+                            if (write != r) { bp[write] = bp[r]; bp[r] = new Item(); }
+                            write++;
+                        }
+                    }
+                }
+
+                // 2. Ammo[0..5] -> offload stray off-class ammo (arrows/gel/Fallen Stars on non-Rangers)
+                Item[] ammo = moreAmmoProp != null ? moreAmmoProp.GetValue(m.RawProfile) as Item[] : null;
+                if (ammo != null)
+                {
+                    for (int i = 0; i < ammo.Length; i++)
+                    {
+                        Item it = ammo[i];
+                        if (it == null || it.IsAir || it.favorited || it.stack <= 0)
+                            continue;
+                        bool isEndless = it.type == ItemID.EndlessQuiver || it.type == ItemID.EndlessMusketPouch;
+                        bool keep = (it.ammo > 0 && activeAmmo.Contains(it.ammo)) || (cls == GuildClass.Ranger && isEndless);
+                        if (!keep)
+                        {
+                            if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
+                            {
+                                ammo[i] = new Item();
+                                offloaded++;
+                            }
+                            else if (rem != null && rem.stack < it.stack)
+                            {
+                                ammo[i] = rem;
+                                offloaded++;
+                            }
+                        }
+                    }
+                }
+
+                if (offloaded > 0)
+                    SyncPhantomEquipment(m);
+                return offloaded;
+            }
+            catch { return 0; }
+        }
+
+        private static bool DepositSlotToStorage(TileEntity heart, Item[] inv, int idx, Player body)
+        {
+            Item it = inv[idx];
+            if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
+            {
+                inv[idx] = new Item();
+                if (body != null && idx < body.inventory.Length) body.inventory[idx] = inv[idx];
+                return true;
+            }
+            if (rem != null && rem.stack < it.stack)
+            {
+                inv[idx] = rem;
+                if (body != null && idx < body.inventory.Length) body.inventory[idx] = rem;
+                return true;
+            }
+            return false;
+        }
+
+        private static void SortTerramateBackpack(Item[] inv)
+        {
+            var kept = new List<Item>();
+            for (int i = 10; i < 50; i++)
+            {
+                Item it = inv[i];
+                if (it == null || it.IsAir || it.stack <= 0)
+                    continue;
+
+                // Merge into an existing compatible stack if possible
+                bool merged = false;
+                for (int k = 0; k < kept.Count; k++)
+                {
+                    Item dst = kept[k];
+                    if (dst.type == it.type && dst.prefix == it.prefix && dst.stack < dst.maxStack && ItemLoader.CanStack(dst, it))
+                    {
+                        int add = Math.Min(it.stack, dst.maxStack - dst.stack);
+                        dst.stack += add;
+                        it.stack -= add;
+                        if (it.stack <= 0) { merged = true; break; }
+                    }
+                }
+                if (!merged && it.stack > 0)
+                    kept.Add(it);
+            }
+
+            kept.Sort((a, b) =>
+            {
+                int ra = SortRank(a), rb = SortRank(b);
+                if (ra != rb) return ra.CompareTo(rb);
+                if (a.type != b.type) return a.type.CompareTo(b.type);
+                return b.stack.CompareTo(a.stack);
+            });
+
+            for (int i = 10; i < 50; i++)
+            {
+                int idx = i - 10;
+                inv[i] = idx < kept.Count ? kept[idx] : new Item();
+            }
+        }
+
+        private static int SortRank(Item it)
+        {
+            if (it.potion && it.healLife > 0) return 0;
+            if (it.healMana > 0 && it.consumable) return 1;
+            if (it.buffType > 0 && it.buffTime > 0) return 2;
+            if (it.pick > 0 || it.axe > 0 || it.hammer > 0) return 3;
+            if (it.damage > 0 && it.useStyle != 0) return 4;
+            if (it.accessory || it.headSlot >= 0 || it.bodySlot >= 0 || it.legSlot >= 0) return 5;
+            if (it.createTile > -1 || it.createWall >= 0) return 7;
+            return 6;
         }
     }
 }

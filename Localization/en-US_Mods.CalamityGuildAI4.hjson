@@ -1,14 +1,14 @@
 Mods: {
-	CalamityGuildAI3: {
+	CalamityGuildAI4: {
 		Configs: {
 			GuildAIConfig: {
-				DisplayName: Calamity Guild AI v3.0 (SAO Multi-Class)
+				DisplayName: Calamity Guild AI v3.1 (SAO Multi-Class)
 
 				Headers: {
 					FastBrain: Fast Brain (Whole-World Expeditions & Boss Rally)
-					GuildAutonomy: Autonomous Gathering, Multi-Class Gearing & Vitals
-					LocalLLMSlowBrain: Local Ollama Slow Brain (Async)
-					OverlayUI: Unified 6-Portrait Bar, Map TP & Red Team UI
+					GuildAutonomy: Autonomous Gathering, Multi-Class Gearing, Bag Offload & Reforging
+					LocalLLMSlowBrain: Antigravity Live Bridge & Local Ollama Slow Brain
+					OverlayUI: Unified 6-Portrait Bar, Quick Buttons, Map TP & Red Team UI
 				}
 
 				EnableFreeRoam: {
@@ -33,7 +33,7 @@ Mods: {
 
 				EnableBossRally: {
 					Label: Instant Boss Rally (All 6 + Boss Mode)
-					Tooltip: Instantly warps all 6 teammates onto Kirito, switches Phantoms to Attack & Asuna/Eugeo to Boss Mode, and sends them back out 3s after the fight!
+					Tooltip: Instantly warps all 6 teammates onto Kirito, switches Phantoms to Attack & Asuna/Eugeo to Boss Mode (with Survive/Flee idle stall fixed!), and sends them back out 3s after the fight!
 				}
 
 				EnableMapReveal: {
@@ -42,8 +42,8 @@ Mods: {
 				}
 
 				EnableBiomeGathering: {
-					Label: Passive Biome Gathering
-					Tooltip: Roaming teammates (>35 tiles away) bring back progression-gated, pickaxe-checked biome mats into Magic Storage.
+					Label: Passive Biome Gathering & Coin Hauls
+					Tooltip: Roaming teammates (>35 tiles away) bring back progression-gated biome mats AND stage-scaled mob coins into Magic Storage.
 				}
 
 				GatherIntervalSeconds: {
@@ -62,23 +62,38 @@ Mods: {
 				}
 
 				EnableAutoCrystalsAndPotions: {
-					Label: Auto-Consume Crystals + Stock Potions & Ranger Ammo
-					Tooltip: Asuna & Eugeo auto-use unfavorited Life/Mana Crystals, Life Fruits & Demon Heart; all 6 stock Healing/Mana potions and Rangers equip Endless Quiver/Musket Pouch or tiered ammo.
+					Label: Auto-Consume Crystals + Fallen Star Mana Craft + Potions & Ammo
+					Tooltip: Asuna & Eugeo auto-use backpack/storage Life & Mana Crystals (auto-crafting Mana Crystals from 5x Fallen Stars!), Life Fruits & Demon Heart; all 6 stock Healing/Mana potions and Rangers equip Endless Quiver/Musket Pouch or tiered ammo.
 				}
 
 				KiritoFirstCrystalGuard: {
 					Label: Kirito-First Crystal Reserve Guard
-					Tooltip: Keeps the last unfavorited Life/Mana Crystal or Life Fruit for Kirito until Kirito is maxed on that stat.
+					Tooltip: Keeps the last unfavorited Life/Mana Crystal, Fallen Star stack, or Life Fruit for Kirito until Kirito is maxed on that stat.
 				}
 
-				EnableTerramateBagOffload: {
-					Label: Auto-Offload Terramate Bags to Magic Storage
-					Tooltip: Automatically deposits Asuna & Eugeo's excess mats/ores/blocks into Magic Storage when their backpacks have <6 free slots.
+				EnableContinuousBagOffload: {
+					Label: Smart Continuous Bag & Coin Offload (All 6)
+					Tooltip: Automatically deposits & sorts ores, mats, blocks, Boss Bags, spare gear, coins, and off-class ammo (Fallen Stars/Gel/Arrows) from ALL 6 guildmates into Magic Storage every cycle!
+				}
+
+				EnableAutoReforge: {
+					Label: Autonomous Goblin Tinkerer Reforging (Weapons + Accs + Armor)
+					Tooltip: Once Goblin Tinkerer is rescued, teammates spend unfavorited Magic Storage coins (above Kirito's reserve) to reforge weapons, accessories & ArmorReforge armor to top class prefixes (Warding/Menacing/Lucky/Silent/Legendary/Unreal/Mythical/Flawless)!
+				}
+
+				GoldReserveForKirito: {
+					Label: Gold Reserve Kept For Kirito (Gold Coins)
+					Tooltip: Minimum unfavorited gold kept untouched in Magic Storage so guild auto-reforging never drains Kirito's wallet (default: 25 Gold).
+				}
+
+				EnableAntigravityBridge: {
+					Label: Direct Antigravity Live Brain Bridge
+					Tooltip: Exports live guild state to CalamityGuildBridge/state.json every 10s and hot-polls orders.json every 1s so Antigravity can directly command biomes, actions & live SAO chat!
 				}
 
 				EnableOllamaSlowBrain: {
 					Label: Enable Local Ollama Slow Brain
-					Tooltip: Uses your local Ollama LLM off-thread (zero FPS impact) for biome strategy, SAO personality chat, and post-boss victory cheers.
+					Tooltip: Uses your local Ollama LLM off-thread (zero FPS impact) for biome strategy, SAO personality chat, and post-boss victory cheers between Antigravity orders.
 				}
 
 				OllamaUrl: {
@@ -101,6 +116,11 @@ Mods: {
 					Tooltip: Hides Terramate's separate bar and merges Asuna & Eugeo into the top portrait bar with KO timers. Left-click opens panel, Right-click teleports to ANY of the 6!
 				}
 
+				ShowQuickCommandBar: {
+					Label: Quick-Action Micro Button Bar Under Portraits
+					Tooltip: Shows sleek [Explore][Follow][Rally][Gear][Deposit][Reforge] buttons centered right beneath the 6 portraits!
+				}
+
 				EnableRedTeamUI: {
 					Label: Red Team Nameplates, Edge Tags & Map Icons
 					Tooltip: Shows Red Team overhead names, de-overlapped off-screen distance + biome tags, and map icons.
@@ -118,7 +138,7 @@ Mods: {
 
 				ShowGuildChatUpdates: {
 					Label: Show Guild Chat Updates
-					Tooltip: Announces biome hauls, class gear crafts/upgrades, crystal uses, post-boss cheers, and Slow Brain plans.
+					Tooltip: Announces biome hauls, reforges, bag offloads, class gear crafts/upgrades, crystal uses, post-boss cheers, and live Brain plans.
 				}
 			}
 		}
