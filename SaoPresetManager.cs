@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
     public static class SaoPresetManager
     {

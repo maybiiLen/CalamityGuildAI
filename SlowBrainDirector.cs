@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -640,13 +640,18 @@ namespace CalamityGuildAI4
             if (m.IsTerramate)
                 CompanionBridge.ApplyClassCombatStyle(m, cls);
 
-            // 1. Class Armor (Head, Body, Legs)
+            // 1. Class Armor (Head, Body, Legs) with Set-Completion Synergy (+5 score if matching an equipped armor set!)
+            string helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
+            string bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
+            string legsSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 2));
             if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Helmets,
-                    CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg)) upgrades++;
+                    CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
+            helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
             if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Chestplates,
-                    CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg)) upgrades++;
+                    CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
+            bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
             if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Leggings,
-                    CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg)) upgrades++;
+                    CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
 
             // 2. Class Primary Weapon (Whip for Summoner; Sword/Bow-Gun/Staff-Tome/Rogue for other classes!)
             if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Weapons,
@@ -705,14 +710,42 @@ namespace CalamityGuildAI4
             return upgrades;
         }
 
+        private static string GetArmorSetPrefix(Item it)
+        {
+            if (it == null || it.IsAir)
+                return "";
+            string nm = Lang.GetItemNameValue(it.type);
+            if (string.IsNullOrWhiteSpace(nm))
+                return "";
+            int sp = nm.IndexOf(' ');
+            return sp > 2 ? nm.Substring(0, sp) : "";
+        }
+
+        private static int GetSetSynergyBonus(int itemType, string otherSet1, string otherSet2)
+        {
+            if (itemType <= 0 || (string.IsNullOrEmpty(otherSet1) && string.IsNullOrEmpty(otherSet2)))
+                return 0;
+            string nm = Lang.GetItemNameValue(itemType);
+            if (string.IsNullOrWhiteSpace(nm))
+                return 0;
+            int sp = nm.IndexOf(' ');
+            string pref = sp > 2 ? nm.Substring(0, sp) : "";
+            if (string.IsNullOrEmpty(pref))
+                return 0;
+            int bonus = 0;
+            if (!string.IsNullOrEmpty(otherSet1) && pref.Equals(otherSet1, StringComparison.OrdinalIgnoreCase)) bonus += 3;
+            if (!string.IsNullOrEmpty(otherSet2) && pref.Equals(otherSet2, StringComparison.OrdinalIgnoreCase)) bonus += 3;
+            return bonus;
+        }
+
         private bool TryUpgradeSlot(
             GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations,
             bool allowCraft, GuildStage stage, List<TieredItem> catalog, Item current,
-            Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "")
+            Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "", string setHint1 = "", string setHint2 = "")
         {
             int curType = (current != null && !current.IsAir) ? current.type : 0;
             // If current item belongs to a DIFFERENT class (after /guild class switch!), score it as 0 so they gladly switch!
-            int curScore = GetEffectiveScore(cls, curType, roleHint);
+            int curScore = GetEffectiveScore(cls, curType, roleHint) + GetSetSynergyBonus(curType, setHint1, setHint2);
 
             TieredItem bestDirect = null;
             int bestDirectScore = curScore;
@@ -723,7 +756,8 @@ namespace CalamityGuildAI4
             {
                 if (cand.ItemType == curType)
                     continue;
-                int sc = cand.Score + (!string.IsNullOrEmpty(roleHint) && cand.RoleHint == roleHint ? 4 : 0);
+                int sc = cand.Score + (!string.IsNullOrEmpty(roleHint) && cand.RoleHint == roleHint ? 4 : 0)
+                                    + GetSetSynergyBonus(cand.ItemType, setHint1, setHint2);
                 if (sc <= curScore)
                     continue;
 
@@ -1239,7 +1273,7 @@ namespace CalamityGuildAI4
 
             long goldCopper = heart != null ? MagicStorageBridge.GetTotalUnfavoritedCopper(heart) : 0L;
             string bridgeInfo = AntigravityBridge.Instance != null ? AntigravityBridge.Instance.LastBridgeStatus : "Offline";
-            Main.NewText("=== Calamity Guild AI v3.1 (" + st + ") ===", GuildChatColor);
+            Main.NewText("=== Calamity Guild AI v3.2 (" + st + ") ===", GuildChatColor);
             Main.NewText("Brain: " + lastBrainStatus + " | " + bridgeInfo + " | Storage: " + (heart != null ? (ReforgeManager.FormatCopper(goldCopper) + " avail") : "No Heart"), Color.LightGray);
             if (AntigravityBridge.Instance != null && !string.IsNullOrWhiteSpace(AntigravityBridge.Instance.CurrentPriorityNote))
                 Main.NewText("Priority: " + AntigravityBridge.Instance.CurrentPriorityNote, new Color(110, 245, 255));
@@ -1290,7 +1324,7 @@ namespace CalamityGuildAI4
     {
         public override CommandType Type => CommandType.Chat;
         public override string Command => "guild";
-        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
+        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|dps|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
         public override string Description => "Command your SAO Multi-Class Calamity AI Guild";
 
         private static string NormalizeName(string s)
@@ -1342,7 +1376,8 @@ namespace CalamityGuildAI4
             {
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(me) : 0;
                 Main.NewText("[Guild] Unleashed " + n + " guildmates on Whole-World Biome Expeditions! Hit M to watch them spread across the map!", new Color(135, 225, 255));
-                SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito unleashed the whole guild to explore across the entire world!", false);
+                if (AntigravityBridge.Instance == null || !AntigravityBridge.Instance.IsAntigravityOverrideActive)
+                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito unleashed the whole guild to explore across the entire world!", false);
             }
             else if (sub == "follow" || sub == "escort")
             {
@@ -1427,6 +1462,10 @@ namespace CalamityGuildAI4
             {
                 Main.NewText("[Guild] Consulting Slow Brain...", new Color(135, 225, 255));
                 SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito asked the SAO guild for a live plan update.", false);
+            }
+            else if (sub == "dps" || sub == "parse" || sub == "meters")
+            {
+                RaidDpsTracker.PrintParseToChat(RaidDpsTracker.LastParse);
             }
             else if (sub == "stats")
             {

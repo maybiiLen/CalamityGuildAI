@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
-    public class CalamityGuildAI4 : Mod
+    public class CalamityGuildAI5 : Mod
     {
     }
 
@@ -108,5 +108,8 @@ namespace CalamityGuildAI4
 
         [DefaultValue(true)]
         public bool ShowGuildChatUpdates;
+
+        [DefaultValue(true)]
+        public bool ShowRaidDpsParse;
     }
 }

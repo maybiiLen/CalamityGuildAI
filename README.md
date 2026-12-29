@@ -46,6 +46,7 @@ A custom **tModLoader (1.4.4)** mod that turns **MoreAIPlayer (Phantom Companion
 | `/guild gear` | Run an immediate Magic Storage equip/smelt/crystal/reforge pass |
 | `/guild deposit` | Instantly deposit & sort all 6 guildmates' bags & coins into Magic Storage |
 | `/guild reforge` | Run an immediate Goblin Tinkerer reforge pass (Weapons + Accs + ArmorReforge) |
+| `/guild dps` | Reprint the latest named SAO Raid DPS Parse Leaderboard |
 | `/guild think` | Trigger an immediate Ollama Slow Brain plan & chat update |
 | `/guild stats` | View persisted boss kills, mats gathered, upgrades, crafts, reforges & crystals |
 | `/guild rally` | Warp all 6 teammates to you immediately |
@@ -54,7 +55,7 @@ A custom **tModLoader (1.4.4)** mod that turns **MoreAIPlayer (Phantom Companion
 ---
 
 ## Installation
-1. Download the latest `.tmod` (`CalamityGuildAI4.tmod` for v3.1.0) from [**Releases**](../../releases).
+1. Download the latest `.tmod` (`CalamityGuildAI5.tmod` for v3.2.0) from [**Releases**](../../releases).
 2. Drop it into `Documents/My Games/Terraria/tModLoader/Mods/`.
 3. Recommended companion mods: `CalamityMod`, `MagicStorage`, `MoreAIPlayer`, `AICompanion` (Terramate), `CalamitySimpleWhipAddon`, `AnimeOverhaul`, `ArmorReforge`.
 4. *(Optional for LLM Slow Brain)* Install [Ollama](https://ollama.com/) and run `ollama pull qwen3:4b`.

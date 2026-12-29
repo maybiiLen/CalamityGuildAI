@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
     public enum GuildStage
     {
@@ -330,6 +330,7 @@ namespace CalamityGuildAI4
             AddClassItem(GuildClass.Summoner, "Helmet", "CalamityMod:VictideHeadSummon", 20, GuildStage.PostScourge);
             AddClassItem(GuildClass.Summoner, "Helmet", "Terraria:BeeHeadgear", 35, GuildStage.PostQueenBee);
             AddClassItem(GuildClass.Summoner, "Helmet", "CalamityMod:AerospecHeadSummon", 34, GuildStage.PostEvil);
+            AddClassItem(GuildClass.Summoner, "Helmet", "Terraria:ObsidianHelm", 44, GuildStage.PostSkeletron);
             AddClassItem(GuildClass.Summoner, "Helmet", "CalamityMod:StatigelHeadSummon", 50, GuildStage.PostSlimeGod);
             AddClassItem(GuildClass.Summoner, "Helmet", "Terraria:SpiderMask", 60, GuildStage.EarlyHardmode);
             AddClassItem(GuildClass.Summoner, "Helmet", "CalamityMod:MolluskShellmet", 62, GuildStage.EarlyHardmode);
@@ -351,6 +352,7 @@ namespace CalamityGuildAI4
             AddClassItem(GuildClass.Summoner, "Chestplate", "CalamityMod:VictideBreastplate", 20, GuildStage.PostScourge);
             AddClassItem(GuildClass.Summoner, "Chestplate", "Terraria:BeeBreastplate", 35, GuildStage.PostQueenBee);
             AddClassItem(GuildClass.Summoner, "Chestplate", "CalamityMod:AerospecBreastplate", 34, GuildStage.PostEvil);
+            AddClassItem(GuildClass.Summoner, "Chestplate", "Terraria:ObsidianShirt", 44, GuildStage.PostSkeletron);
             AddClassItem(GuildClass.Summoner, "Chestplate", "CalamityMod:StatigelArmor", 50, GuildStage.PostSlimeGod);
             AddClassItem(GuildClass.Summoner, "Chestplate", "Terraria:SpiderBreastplate", 60, GuildStage.EarlyHardmode);
             AddClassItem(GuildClass.Summoner, "Chestplate", "CalamityMod:MolluskShellplate", 62, GuildStage.EarlyHardmode);
@@ -372,6 +374,7 @@ namespace CalamityGuildAI4
             AddClassItem(GuildClass.Summoner, "Leggings", "CalamityMod:VictideGreaves", 20, GuildStage.PostScourge);
             AddClassItem(GuildClass.Summoner, "Leggings", "Terraria:BeeGreaves", 35, GuildStage.PostQueenBee);
             AddClassItem(GuildClass.Summoner, "Leggings", "CalamityMod:AerospecLeggings", 34, GuildStage.PostEvil);
+            AddClassItem(GuildClass.Summoner, "Leggings", "Terraria:ObsidianPants", 44, GuildStage.PostSkeletron);
             AddClassItem(GuildClass.Summoner, "Leggings", "CalamityMod:StatigelGreaves", 50, GuildStage.PostSlimeGod);
             AddClassItem(GuildClass.Summoner, "Leggings", "Terraria:SpiderGreaves", 60, GuildStage.EarlyHardmode);
             AddClassItem(GuildClass.Summoner, "Leggings", "CalamityMod:MolluskShelleggings", 62, GuildStage.EarlyHardmode);

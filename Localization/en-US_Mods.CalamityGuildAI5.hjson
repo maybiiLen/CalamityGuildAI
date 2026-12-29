@@ -1,14 +1,14 @@
 Mods: {
-	CalamityGuildAI4: {
+	CalamityGuildAI5: {
 		Configs: {
 			GuildAIConfig: {
-				DisplayName: Calamity Guild AI v3.1 (SAO Multi-Class)
+				DisplayName: Calamity Guild AI v3.2 (SAO Multi-Class)
 
 				Headers: {
 					FastBrain: Fast Brain (Whole-World Expeditions & Boss Rally)
 					GuildAutonomy: Autonomous Gathering, Multi-Class Gearing, Bag Offload & Reforging
 					LocalLLMSlowBrain: Antigravity Live Bridge & Local Ollama Slow Brain
-					OverlayUI: Unified 6-Portrait Bar, Quick Buttons, Map TP & Red Team UI
+					OverlayUI: Unified 6-Portrait Bar, Quick Buttons, DPS Parse & Red Team UI
 				}
 
 				EnableFreeRoam: {
@@ -52,8 +52,8 @@ Mods: {
 				}
 
 				EnableMagicStorageAutoGear: {
-					Label: Multi-Class Magic Storage Auto-Equip
-					Tooltip: Teammates grab the best prefixed unfavorited gear for their assigned class (Melee/Ranger/Mage/Rogue/Summoner) from Magic Storage. Favorited items are never touched!
+					Label: Multi-Class Magic Storage Auto-Equip (Set-Synergy)
+					Tooltip: Teammates grab the best prefixed unfavorited gear for their assigned class (with Armor Set-Completion Synergy!). Favorited items are never touched!
 				}
 
 				EnableMagicStorageAutoCraft: {
@@ -78,7 +78,7 @@ Mods: {
 
 				EnableAutoReforge: {
 					Label: Autonomous Goblin Tinkerer Reforging (Weapons + Accs + Armor)
-					Tooltip: Once Goblin Tinkerer is rescued, teammates spend unfavorited Magic Storage coins (above Kirito's reserve) to reforge weapons, accessories & ArmorReforge armor to top class prefixes (Warding/Menacing/Lucky/Silent/Legendary/Unreal/Mythical/Flawless)!
+					Tooltip: Once Goblin Tinkerer is rescued, teammates spend unfavorited Magic Storage coins (above Kirito's reserve) to reforge weapons, accessories & ArmorReforge armor to top class prefixes!
 				}
 
 				GoldReserveForKirito: {
@@ -88,7 +88,7 @@ Mods: {
 
 				EnableAntigravityBridge: {
 					Label: Direct Antigravity Live Brain Bridge
-					Tooltip: Exports live guild state to CalamityGuildBridge/state.json every 10s and hot-polls orders.json every 1s so Antigravity can directly command biomes, actions & live SAO chat!
+					Tooltip: Exports live guild state & boss parses to CalamityGuildBridge/state.json every 10s and hot-polls orders.json every 1s so Antigravity can directly command biomes, actions & live SAO chat!
 				}
 
 				EnableOllamaSlowBrain: {
@@ -139,6 +139,11 @@ Mods: {
 				ShowGuildChatUpdates: {
 					Label: Show Guild Chat Updates
 					Tooltip: Announces biome hauls, reforges, bag offloads, class gear crafts/upgrades, crystal uses, post-boss cheers, and live Brain plans.
+				}
+
+				ShowRaidDpsParse: {
+					Label: Built-In Named SAO Raid DPS Parse Leaderboard
+					Tooltip: Prints a clean named DPS breakdown (#1 MVP, damage, %, DPS) for Kirito + all 6 SAO teammates after every boss kill or attempt (/guild dps to reprint!).
 				}
 			}
 		}

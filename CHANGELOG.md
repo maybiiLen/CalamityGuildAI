@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.2.0 — Named SAO Raid DPS Parse Leaderboard & Set-Completion Synergy
+- **Built-In Named SAO Raid DPS Parse (`RaidDpsTracker.cs` + `/guild dps`):** Tracks real boss & boss-part damage (`OnHitByItem`/`OnHitByProjectile` + DoT delta) across all 7 named slots (`Kirito [Leader]`, `Asuna`, `Eugeo`, `Alice`, `Sinon`, `Yuuki`, `Silica`) — no more `"Disconnected player"` or `"Invalid index: 252"`! Prints a ranked MVP DPS leaderboard in chat on every boss kill/attempt AND exports `lastBossParse` into `CalamityGuildBridge/state.json`.
+- **Smarter Armor Gearing (`SlowBrainDirector.cs` + `CalamityProgressionDB.cs`):** Added **Armor Set-Completion Synergy (+3/+6 score bonus)** so teammates prioritize finishing matching armor sets (`Molten`, `Necro`, `Aerospec`, `Obsidian`, `Statigel`) instead of staying mixed, and added **Obsidian Armor** (`PostSkeletron` Summoner set) to the Summoner catalog.
+- **Antigravity Bridge Override Lock:** Clicking `[Explore]` on the Quick Bar or running `/guild explore` now preserves active Antigravity biome orders instead of letting periodic Ollama overwrite them.
+
 ## v3.1.0 — Auto-Reforge, Antigravity Live Brain Bridge, Quick Buttons & Combat Fixes
 - **Autonomous Goblin Tinkerer Reforging (`ReforgeManager.cs`):** Once `NPC.savedGoblin` is true, teammates spend real unfavorited Copper/Silver/Gold/Platinum coins from Magic Storage (with exact change return & configurable `GoldReserveForKirito`, default `25 Gold`) to reforge Weapons, Accessories, and **`ArmorReforge` armor** to top class prefixes (`Warding`/`Menacing`/`Lucky`/`Silent`/`Violent`/`Arcane`/`Dauntless`/`Invigorating` on armor & accessories; `Legendary`/`Unreal`/`Mythical`/`Flawless`/`Lethal`/`Ruthless`/`Godly` on weapons). Voucher-safe, `ResetPrefix`-safe, Calamity `RemoveReforgeRNG`-compatible + `/guild reforge`!
 - **Self-Funded Expedition Coin Hauls:** Roaming biome expeditions deposit stage-scaled mob coins into Magic Storage (`25–85s` Pre-HM, `1–4g` HM, `3–10g` Post-ML) alongside mats.

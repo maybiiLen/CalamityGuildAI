@@ -10,7 +10,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
     public class AntigravityBridge : ModSystem
     {
@@ -356,10 +356,20 @@ namespace CalamityGuildAI4
                     }
                 }
 
+                var parse = RaidDpsTracker.LastParse;
+                object lastParseDto = null;
+                if (parse != null && parse.Rows.Count > 0)
+                {
+                    var rowDtos = new List<object>();
+                    foreach (RaidParseRow r in parse.Rows)
+                        rowDtos.Add(new { name = r.Name, classTag = r.ClassTag, damage = r.Damage, percent = Math.Round(r.Percent, 1), dps = r.Dps });
+                    lastParseDto = new { bossName = parse.BossName, victory = parse.Victory, durationSeconds = parse.DurationSeconds, totalDamage = parse.TotalDamage, rows = rowDtos };
+                }
+
                 var payload = new
                 {
                     timestampUtc = DateTime.UtcNow.ToString("o"),
-                    modVersion = "3.1.0",
+                    modVersion = "3.2.0",
                     worldName = Main.worldName,
                     stage = stage.ToString(),
                     stageSummary = CalamityProgressionDB.GetStageSummary(),
@@ -372,6 +382,7 @@ namespace CalamityGuildAI4
                     master = Main.masterMode,
                     priorityNote = CurrentPriorityNote,
                     lastAppliedOrderId = lastAppliedOrderId,
+                    lastBossParse = lastParseDto,
                     kirito = new
                     {
                         name = owner.name,

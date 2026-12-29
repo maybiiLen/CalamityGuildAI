@@ -9,7 +9,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI4
+namespace CalamityGuildAI5
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -123,12 +123,12 @@ namespace CalamityGuildAI4
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI4: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
+                    Mod.Logger.Info("CalamityGuildAI5: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI4: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI5: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -176,12 +176,12 @@ namespace CalamityGuildAI4
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI4: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI5: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI4: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI5: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 
@@ -561,7 +561,8 @@ namespace CalamityGuildAI4
             {
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(me) : 0;
                 Main.NewText("[Guild] Unleashed " + n + " guildmates on Whole-World Biome Expeditions!", new Color(135, 225, 255));
-                SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito clicked Explore — guild spreading across the world!", false);
+                if (AntigravityBridge.Instance == null || !AntigravityBridge.Instance.IsAntigravityOverrideActive)
+                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito clicked Explore — guild spreading across the world!", false);
             }
             else if (id == "follow")
             {
