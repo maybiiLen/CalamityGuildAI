@@ -115,6 +115,46 @@ namespace CalamityGuildAI6
                 FallbackLegs = ItemID.FamiliarPants,
                 CapeId = 0,
                 DyeId = 0
+            },
+            // 5. Yui (ALO Navigation Pixie — Summoner; long dark hair & white-pink fairy dress!)
+            new SaoCharDef
+            {
+                Name = "Yui",
+                Class = GuildClass.Summoner,
+                SkinVariant = 9, // FemaleDress
+                Hair = 6,        // Long straight black hair
+                HairColor = new Color(24, 24, 34),
+                SkinColor = new Color(255, 228, 208),
+                EyeColor = new Color(40, 35, 55),
+                ShirtColor = new Color(250, 246, 252),
+                UnderShirtColor = new Color(255, 175, 205),
+                PantsColor = new Color(255, 205, 225),
+                ShoeColor = new Color(230, 145, 180),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = 0,
+                DyeId = 0
+            },
+            // 6. Leafa (Sylph Wind Mage — Mage; blonde ponytail & emerald-white sylph outfit!)
+            new SaoCharDef
+            {
+                Name = "Leafa",
+                Class = GuildClass.Mage,
+                SkinVariant = 7, // FemaleCoat
+                Hair = 21,       // Ponytail
+                HairColor = new Color(245, 215, 95),
+                SkinColor = new Color(255, 226, 202),
+                EyeColor = new Color(55, 185, 95),
+                ShirtColor = new Color(48, 175, 90),
+                UnderShirtColor = new Color(245, 248, 245),
+                PantsColor = new Color(240, 245, 240),
+                ShoeColor = new Color(40, 130, 70),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = 0,
+                DyeId = 0
             }
         };
 
