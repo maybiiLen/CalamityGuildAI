@@ -36,6 +36,11 @@ Mods: {
 					Tooltip: Instantly warps all 6 teammates onto Kirito, switches Phantoms to Attack & Asuna/Eugeo to Boss Mode (with Survive/Flee idle stall fixed!), and sends them back out 3s after the fight!
 				}
 
+				BossRespawnSeconds: {
+					Label: Boss Fight Respawn Timer (Seconds, 0 = Vanilla)
+					Tooltip: Sets high-stakes boss respawn timer (default: 30s) for Kirito AND all AI teammates while a boss is alive — makes deaths matter without inflating boss HP! Caps back down to 3s the instant the fight ends.
+				}
+
 				EnableMapReveal: {
 					Label: Passive Minimap & World Map Reveal
 					Tooltip: Automatically unveils fog-of-war around roaming teammates across the world.

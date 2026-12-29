@@ -43,6 +43,7 @@ namespace CalamityGuildAI6
         private static FieldInfo tupleRectField;
         private static FieldInfo tupleInstField;
         private static PropertyInfo instEntityProp;
+        private static FieldInfo instReviveTicksField;
         private static PropertyInfo instReviveTicksProp;
 
         // Terramate reflection
@@ -116,6 +117,7 @@ namespace CalamityGuildAI6
                 if (instType != null)
                 {
                     instEntityProp = instType.GetProperty("Entity", any);
+                    instReviveTicksField = instType.GetField("ReviveTicksLeft", any);
                     instReviveTicksProp = instType.GetProperty("ReviveTicksLeft", any);
                 }
 
@@ -298,7 +300,8 @@ namespace CalamityGuildAI6
 
                             if (phantomBody != null && phantomBody.dead)
                             {
-                                int revTicks = instReviveTicksProp != null ? (int)instReviveTicksProp.GetValue(inst) : 0;
+                                int revTicks = instReviveTicksField != null ? (int)instReviveTicksField.GetValue(inst)
+                                             : (instReviveTicksProp != null ? (int)instReviveTicksProp.GetValue(inst) : 0);
                                 DrawKoOverlay(r, revTicks);
                             }
 

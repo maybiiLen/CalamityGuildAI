@@ -37,6 +37,11 @@ namespace CalamityGuildAI6
         [DefaultValue(true)]
         public bool EnableBossRally;
 
+        [Range(0, 60)]
+        [DefaultValue(30)]
+        [Slider]
+        public int BossRespawnSeconds;
+
         [DefaultValue(true)]
         public bool EnableMapReveal;
 

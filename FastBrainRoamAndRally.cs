@@ -29,6 +29,24 @@ namespace CalamityGuildAI6
         }
     }
 
+    // Applies configurable BossRespawnSeconds (default 30s) to Kirito during active boss fights (normal fast respawn outside bosses!)
+    public class GuildRespawnPlayer : ModPlayer
+    {
+        public override void Kill(double damage, int hitDirection, bool pvp, Terraria.DataStructures.PlayerDeathReason damageSource)
+        {
+            if (Main.dedServ || Player.whoAmI != Main.myPlayer)
+                return;
+            var cfg = GuildAIConfig.Instance;
+            int bossSec = cfg != null ? cfg.BossRespawnSeconds : 30;
+            if (bossSec > 0 && FastBrainRoamAndRally.IsAnyBossAlive())
+            {
+                int targetTicks = bossSec * 60;
+                if (Player.respawnTimer < targetTicks)
+                    Player.respawnTimer = targetTicks;
+            }
+        }
+    }
+
     public class FastBrainRoamAndRally : ModSystem
     {
         private const float RallyThreshold = 35f * 16f;
@@ -73,13 +91,16 @@ namespace CalamityGuildAI6
         private MethodInfo getBySlotMethod;
         private MethodInfo tryGetContextMethod;
         private MethodInfo freeRoamWanderMethod;
+        private FieldInfo instReviveTicksField;
 
         // Terramate reflection handles
         private Type tmatePlayerType;
         private MethodInfo tmateOfMethod;
         private FieldInfo tmateIntentField;
         private FieldInfo tmateEffectiveIntentField;
+        private FieldInfo tmateRespawnTimerField;
         private FieldInfo tmateGambitsField;
+        private readonly HashSet<int> trackedDeadSlots = new HashSet<int>();
         private FieldInfo tmateBrainBodyField;
         private FieldInfo tmateBrainCpField;
         private FieldInfo tmateBrainPerField;
@@ -153,6 +174,7 @@ namespace CalamityGuildAI6
             bossWasAlive = false;
             returnToRoamTimer = 0;
             repairedGambitsThisWorld = false;
+            trackedDeadSlots.Clear();
             GuildBossTracker.BossKilledThisEncounter = false;
             GuildBossTracker.LastKilledBossName = "";
             RaidDpsTracker.ResetAll();
@@ -204,7 +226,10 @@ namespace CalamityGuildAI6
                 if (entitySysType != null)
                     getBySlotMethod = entitySysType.GetMethod("GetBySlot", any);
                 if (instanceType != null)
+                {
                     tryGetContextMethod = instanceType.GetMethod("TryGetContext", any);
+                    instReviveTicksField = instanceType.GetField("ReviveTicksLeft", any);
+                }
 
                 if (brainType == null)
                     return;
@@ -357,6 +382,7 @@ namespace CalamityGuildAI6
                     tmateOfMethod = tmatePlayerType.GetMethod("Of", BindingFlags.Public | BindingFlags.Static, null, new Type[] { typeof(Player), typeof(int) }, null);
                     tmateIntentField = tmatePlayerType.GetField("Intent", any);
                     tmateEffectiveIntentField = tmatePlayerType.GetField("EffectiveIntent", any);
+                    tmateRespawnTimerField = tmatePlayerType.GetField("RespawnTimer", any);
                     tmateGambitsField = tmatePlayerType.GetField("Gambits", any);
                 }
                 if (tmateIntentEnumType != null)
@@ -1196,6 +1222,7 @@ namespace CalamityGuildAI6
                 if (cfg == null || cfg.EnableBossRally)
                 {
                     bool bossAlive = IsAnyBossAlive();
+                    UpdateCompanionBossRespawnTimers(me, bossAlive, cfg);
                     if (bossAlive && !bossWasAlive)
                     {
                         GuildBossTracker.BossKilledThisEncounter = false;
@@ -1238,6 +1265,76 @@ namespace CalamityGuildAI6
                 }
             }
             catch { }
+        }
+
+        private void UpdateCompanionBossRespawnTimers(Player owner, bool bossAlive, GuildAIConfig cfg)
+        {
+            int bossSec = cfg != null ? cfg.BossRespawnSeconds : 30;
+            if (bossSec <= 0)
+            {
+                trackedDeadSlots.Clear();
+                return;
+            }
+            int targetTicks = bossSec * 60;
+
+            // 0. If the boss died/despawned (or raid wiped) while Kirito is waiting on the 30s timer, snap him back to 3s!
+            if (!bossAlive && owner.dead && owner.respawnTimer > 180)
+                owner.respawnTimer = 180;
+
+            // 1. Terramate (slots 254, 253)
+            if (tmateOfMethod != null && tmateRespawnTimerField != null)
+            {
+                for (int who = 0; who < 2; who++)
+                {
+                    int slot = who == 0 ? 254 : 253;
+                    try
+                    {
+                        object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                        if (cp == null) continue;
+                        int rt = (int)tmateRespawnTimerField.GetValue(cp);
+                        if (rt > 0)
+                        {
+                            if (bossAlive && trackedDeadSlots.Add(slot) && rt < targetTicks)
+                                tmateRespawnTimerField.SetValue(cp, targetTicks);
+                            else if (!bossAlive && rt > 180)
+                                tmateRespawnTimerField.SetValue(cp, 180); // Quick 3s revive once fight ends!
+                        }
+                        else
+                        {
+                            trackedDeadSlots.Remove(slot);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 2. MoreAIPlayer Phantoms (slots 0..252)
+            if (getBySlotMethod != null && instReviveTicksField != null)
+            {
+                for (int slot = Main.maxPlayers - 1; slot >= 0; slot--)
+                {
+                    if (slot == Main.myPlayer || CompanionBridge.IsTerramateSlot(slot))
+                        continue;
+                    try
+                    {
+                        object inst = getBySlotMethod.Invoke(null, new object[] { slot });
+                        if (inst == null) { trackedDeadSlots.Remove(slot); continue; }
+                        int rt = (int)instReviveTicksField.GetValue(inst);
+                        if (rt > 0)
+                        {
+                            if (bossAlive && trackedDeadSlots.Add(slot) && rt < targetTicks)
+                                instReviveTicksField.SetValue(inst, targetTicks);
+                            else if (!bossAlive && rt > 180)
+                                instReviveTicksField.SetValue(inst, 180); // Quick 3s revive once fight ends!
+                        }
+                        else
+                        {
+                            trackedDeadSlots.Remove(slot);
+                        }
+                    }
+                    catch { }
+                }
+            }
         }
 
         public static bool IsAnyBossAlive()
