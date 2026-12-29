@@ -81,7 +81,7 @@ def build():
         return bytes(out) + b
 
     info_bytes = (
-        wstr('sortAfter') + wstr('CalamityMod') + wstr('CalamitySimpleWhipAddon') + wstr('Clamity') + wstr('CalamityHunt') + wstr('AlchemistNPCLite') + wstr('Fargowiltas') + wstr('MagicStorage') + wstr('MoreAIPlayer') + wstr('AICompanion') + wstr('AnimeOverhaul') + wstr('ArmorReforge') + b'\x00' +
+        wstr('sortAfter') + wstr('CalamityMod') + wstr('CalamitySimpleWhipAddon') + wstr('Clamity') + wstr('CalamityHunt') + wstr('AlchemistNPCLite') + wstr('Fargowiltas') + wstr('ImproveGame') + wstr('MagicStorage') + wstr('MoreAIPlayer') + wstr('AICompanion') + wstr('AnimeOverhaul') + wstr('ArmorReforge') + b'\x00' +
         wstr('author') + wstr('Kirito') +
         wstr('version') + wstr(MOD_VERSION) +
         wstr('displayName') + wstr(DISPLAY_NAME) +

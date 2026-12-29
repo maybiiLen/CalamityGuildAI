@@ -45,6 +45,15 @@ namespace CalamityGuildAI7
                     Player.respawnTimer = targetTicks;
             }
         }
+
+        public override void UpdateDead()
+        {
+            if (Main.dedServ || Player.whoAmI != Main.myPlayer)
+                return;
+            int enforced = FastBrainRoamAndRally.GetEnforcedKiritoBossRespawnTicks();
+            if (enforced > 0 && FastBrainRoamAndRally.IsAnyBossAlive() && Player.respawnTimer < enforced)
+                Player.respawnTimer = enforced;
+        }
     }
 
     public class FastBrainRoamAndRally : ModSystem
@@ -55,6 +64,8 @@ namespace CalamityGuildAI7
         private bool bossWasAlive;
         private int returnToRoamTimer;
         private int mapRevealTick;
+        private bool kiritoWasDead;
+        private int kiritoBossRespawnTicks;
 
         private struct SavedPhantomMode
         {
@@ -134,6 +145,11 @@ namespace CalamityGuildAI7
 
         public static FastBrainRoamAndRally Instance { get; private set; }
 
+        public static int GetEnforcedKiritoBossRespawnTicks()
+        {
+            return Instance != null ? Instance.kiritoBossRespawnTicks : 0;
+        }
+
         private static bool IsWholeWorldEnabled()
         {
             var cfg = GuildAIConfig.Instance;
@@ -175,6 +191,8 @@ namespace CalamityGuildAI7
             bossWasAlive = false;
             returnToRoamTimer = 0;
             repairedGambitsThisWorld = false;
+            kiritoWasDead = false;
+            kiritoBossRespawnTicks = 0;
             trackedDeadSlots.Clear();
             GuildBossTracker.BossKilledThisEncounter = false;
             GuildBossTracker.LastKilledBossName = "";
@@ -1373,13 +1391,47 @@ namespace CalamityGuildAI7
             if (bossSec <= 0)
             {
                 trackedDeadSlots.Clear();
+                kiritoWasDead = owner != null && owner.dead;
+                kiritoBossRespawnTicks = 0;
                 return;
             }
             int targetTicks = bossSec * 60;
 
-            // 0. If the boss died/despawned (or raid wiped) while Kirito is waiting on the 30s timer, snap him back to 3s!
-            if (!bossAlive && owner.dead && owner.respawnTimer > 180)
-                owner.respawnTimer = 180;
+            // 0. Kirito ironclad boss respawn timer (enforced in PostUpdateEverything so Calamity/Fargo/ImproveGame UpdateDead cannot shorten it!)
+            if (owner.dead)
+            {
+                if (!kiritoWasDead)
+                {
+                    kiritoWasDead = true;
+                    kiritoBossRespawnTicks = (bossAlive || bossWasAlive) ? targetTicks : 0;
+                }
+
+                if (kiritoBossRespawnTicks > 0)
+                {
+                    if (bossAlive)
+                    {
+                        kiritoBossRespawnTicks--;
+                        if (owner.respawnTimer < kiritoBossRespawnTicks)
+                            owner.respawnTimer = kiritoBossRespawnTicks;
+                    }
+                    else
+                    {
+                        // Boss died or despawned (raid wipe) -> snap Kirito back down to <= 3s so you never sit dead on an empty screen!
+                        kiritoBossRespawnTicks = Math.Min(kiritoBossRespawnTicks, 180);
+                        if (owner.respawnTimer > 180)
+                            owner.respawnTimer = 180;
+                    }
+                }
+                else if (!bossAlive && owner.respawnTimer > 180)
+                {
+                    owner.respawnTimer = 180;
+                }
+            }
+            else
+            {
+                kiritoWasDead = false;
+                kiritoBossRespawnTicks = 0;
+            }
 
             // 1. Terramate (slots 254, 253)
             if (tmateOfMethod != null && tmateRespawnTimerField != null)
