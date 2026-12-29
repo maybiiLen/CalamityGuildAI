@@ -8,7 +8,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public class GuildMember
     {

@@ -8,7 +8,7 @@ using Terraria.GameContent.ItemDropRules;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public class BossLootManager : ModSystem
     {
@@ -50,11 +50,11 @@ namespace CalamityGuildAI6
                     MonoModHooks.Add(mObj, (Func<OrigNewItemObj, IEntitySource, int, int, int, int, Item, bool, bool, bool, int>)DetourNewItemObj);
 
                 hooksInstalled = true;
-                Mod.Logger.Info("CalamityGuildAI6: Hooked Item.NewItem for authentic Guild Boss Treasure Bag auto-opening.");
+                Mod.Logger.Info("CalamityGuildAI7: Hooked Item.NewItem for authentic Guild Boss Treasure Bag auto-opening.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI6: BossLootManager hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI7: BossLootManager hook skipped: " + ex.Message);
             }
         }
 

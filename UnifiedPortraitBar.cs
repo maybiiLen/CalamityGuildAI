@@ -9,7 +9,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -125,12 +125,12 @@ namespace CalamityGuildAI6
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI6: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
+                    Mod.Logger.Info("CalamityGuildAI7: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI6: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI7: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -178,12 +178,12 @@ namespace CalamityGuildAI6
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI6: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI7: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI6: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI7: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 

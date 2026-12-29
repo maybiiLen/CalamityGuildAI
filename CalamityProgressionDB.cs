@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public enum GuildStage
     {
@@ -607,6 +607,7 @@ namespace CalamityGuildAI6
                 Drop("Terraria:FallenStar", 1, 3, 0.40f),
                 Drop("Terraria:IronOre", 4, 10, 0.45f),
                 Drop("Terraria:GoldOre", 3, 8, 0.35f),
+                Drop("Terraria:TatteredCloth", 1, 2, 0.30f),
                 Drop("CalamityMod:WulfrumMetalScrap", 2, 5, 0.45f)));
 
             Goals.Add(MakeGoal("jungle_hunt", "Hunting Underground Jungle", "Jungle", GuildStage.EarlyPreHM, GuildStage.PostSlimeGod, 0,
@@ -633,6 +634,7 @@ namespace CalamityGuildAI6
                 Drop("CalamityMod:AerialiteOre", 5, 12, 0.75f, 65),
                 Drop("Terraria:Feather", 2, 4, 0.60f),
                 Drop("Terraria:SunplateBlock", 4, 10, 0.50f),
+                Drop("Terraria:RainCloud", 3, 7, 0.50f),
                 Drop("Terraria:SoulofFlight", 2, 5, 0.45f, 0, GuildStage.EarlyHardmode)));
 
             Goals.Add(MakeGoal("underworld_hellstone", "Mining Underworld Hellstone", "Hell", GuildStage.PostEvil, GuildStage.EarlyHardmode, 65,

@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -662,18 +662,53 @@ namespace CalamityGuildAI6
             if (m.IsTerramate)
                 CompanionBridge.ApplyClassCombatStyle(m, cls);
 
-            // 1. Class Armor (Head, Body, Legs) with Set-Completion Synergy + In-Place Upgrade + Town NPC Buying!
-            string helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
-            string bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
-            string legsSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 2));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Helmets,
-                    () => CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
-            helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Chestplates,
-                    () => CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
-            bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Leggings,
-                    () => CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
+            // 1. Class Armor (Head, Body, Legs): Atomic 3-Piece Set Upgrades when already wearing 3/3, else Piece-by-Piece w/ Set Synergy!
+            Item curHelm = CompanionBridge.GetArmor(m, 0);
+            Item curBody = CompanionBridge.GetArmor(m, 1);
+            Item curLegs = CompanionBridge.GetArmor(m, 2);
+            string helmSet = GetArmorSetPrefix(curHelm);
+            string bodySet = GetArmorSetPrefix(curBody);
+            string legsSet = GetArmorSetPrefix(curLegs);
+            bool hasFullSet = !string.IsNullOrEmpty(helmSet) &&
+                              helmSet.Equals(bodySet, StringComparison.OrdinalIgnoreCase) &&
+                              helmSet.Equals(legsSet, StringComparison.OrdinalIgnoreCase);
+
+            if (hasFullSet)
+            {
+                int setUpgrades = TryAtomicArmorSetUpgrade(m, cls, cat, helmSet, curHelm, curBody, curLegs,
+                    heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg);
+                if (setUpgrades > 0)
+                {
+                    upgrades += setUpgrades;
+                }
+                else
+                {
+                    // Hold active 3/3 set bonus unless current set isn't even a valid class catalog set
+                    int curSetScore = GetEffectiveScore(cls, curHelm.type, "") + GetEffectiveScore(cls, curBody.type, "") + GetEffectiveScore(cls, curLegs.type, "");
+                    if (curSetScore <= 36)
+                    {
+                        if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Helmets,
+                                () => CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
+                        helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
+                        if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Chestplates,
+                                () => CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
+                        bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
+                        if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Leggings,
+                                () => CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
+                    }
+                }
+            }
+            else
+            {
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Helmets,
+                        () => CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
+                helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Chestplates,
+                        () => CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
+                bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Leggings,
+                        () => CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
+            }
 
             // 2. Class Primary Weapon (in-place upgrades like Volcano -> Night's Edge + Town NPC buys like Minishark/Bandit/Sea King!)
             if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Weapons,
@@ -735,15 +770,174 @@ namespace CalamityGuildAI6
             return upgrades;
         }
 
-        private static string GetArmorSetPrefix(Item it)
+        private static string GetArmorSetPrefixByType(int itemType)
         {
-            if (it == null || it.IsAir)
+            if (itemType <= 0)
                 return "";
-            string nm = Lang.GetItemNameValue(it.type);
+            string nm = Lang.GetItemNameValue(itemType);
             if (string.IsNullOrWhiteSpace(nm))
                 return "";
             int sp = nm.IndexOf(' ');
             return sp > 2 ? nm.Substring(0, sp) : "";
+        }
+
+        private static string GetArmorSetPrefix(Item it)
+        {
+            return (it == null || it.IsAir) ? "" : GetArmorSetPrefixByType(it.type);
+        }
+
+        // Atomic 3-Piece Armor Set Upgrade: upgrades all 3 armor pieces together so active 3/3 set bonuses are never broken mid-craft!
+        private int TryAtomicArmorSetUpgrade(
+            GuildMember m, GuildClass cls, ClassCatalog cat, string curSetKey, Item curHelm, Item curBody, Item curLegs,
+            TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, TownShopSnapshot shops,
+            ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+        {
+            int curTotal = GetEffectiveScore(cls, curHelm.type, "") + GetEffectiveScore(cls, curBody.type, "") + GetEffectiveScore(cls, curLegs.type, "");
+
+            var helmBySet = new Dictionary<string, TieredItem>(StringComparer.OrdinalIgnoreCase);
+            var bodyBySet = new Dictionary<string, TieredItem>(StringComparer.OrdinalIgnoreCase);
+            var legsBySet = new Dictionary<string, TieredItem>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (TieredItem t in cat.Helmets)
+            {
+                string k = GetArmorSetPrefixByType(t.ItemType);
+                if (!string.IsNullOrEmpty(k) && (!helmBySet.TryGetValue(k, out TieredItem prev) || t.Score > prev.Score))
+                    helmBySet[k] = t;
+            }
+            foreach (TieredItem t in cat.Chestplates)
+            {
+                string k = GetArmorSetPrefixByType(t.ItemType);
+                if (!string.IsNullOrEmpty(k) && (!bodyBySet.TryGetValue(k, out TieredItem prev) || t.Score > prev.Score))
+                    bodyBySet[k] = t;
+            }
+            foreach (TieredItem t in cat.Leggings)
+            {
+                string k = GetArmorSetPrefixByType(t.ItemType);
+                if (!string.IsNullOrEmpty(k) && (!legsBySet.TryGetValue(k, out TieredItem prev) || t.Score > prev.Score))
+                    legsBySet[k] = t;
+            }
+
+            long totalBudget = ComputeUpgradeBudget(availCopper, reserveCopper, cfg);
+            string bestSetKey = null;
+            int bestSetScore = curTotal;
+            long bestSetCost = long.MaxValue;
+            TieredItem[] bestPieces = null;
+            CraftPlan[] bestPlans = null; // null entry = direct free withdraw from storage
+
+            foreach (var kv in helmBySet)
+            {
+                string setKey = kv.Key;
+                if (setKey.Equals(curSetKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!bodyBySet.TryGetValue(setKey, out TieredItem bPiece) || !legsBySet.TryGetValue(setKey, out TieredItem lPiece))
+                    continue;
+
+                TieredItem hPiece = kv.Value;
+                int setScore = hPiece.Score + bPiece.Score + lPiece.Score;
+                if (setScore <= curTotal || setScore < bestSetScore)
+                    continue;
+
+                // Simulate combined acquisition across all 3 pieces so we never run out of mats/gold mid-set!
+                var simCounts = new Dictionary<int, int>(counts);
+                long simBudget = totalBudget;
+                long simShopTotal = 0L;
+                TieredItem[] pieces = new TieredItem[] { hPiece, bPiece, lPiece };
+                CraftPlan[] plans = new CraftPlan[3];
+                bool allReady = true;
+
+                for (int s = 0; s < 3; s++)
+                {
+                    TieredItem p = pieces[s];
+                    if (simCounts.TryGetValue(p.ItemType, out int av) && av > 0)
+                    {
+                        simCounts[p.ItemType] = av - 1;
+                        plans[s] = null;
+                    }
+                    else if (p.MinStage <= stage && (allowCraft || shops != null))
+                    {
+                        CraftPlan pl = MagicStorageBridge.TryPlanAcquire(p.ItemType, simCounts, stations, shops, simBudget, null, 3, allowCraft, shops != null);
+                        if (pl == null)
+                        {
+                            allReady = false;
+                            break;
+                        }
+                        foreach (var w in pl.StorageToWithdraw)
+                        {
+                            if (simCounts.TryGetValue(w.Key, out int curAv))
+                                simCounts[w.Key] = Math.Max(0, curAv - w.Value);
+                        }
+                        long stepCost = pl.TotalShopCopper + pl.CoinIngredientCopper;
+                        simBudget = Math.Max(0L, simBudget - stepCost);
+                        simShopTotal += stepCost;
+                        plans[s] = pl;
+                    }
+                    else
+                    {
+                        allReady = false;
+                        break;
+                    }
+                }
+
+                if (allReady && (setScore > bestSetScore || (setScore == bestSetScore && simShopTotal < bestSetCost)))
+                {
+                    bestSetKey = setKey;
+                    bestSetScore = setScore;
+                    bestSetCost = simShopTotal;
+                    bestPieces = pieces;
+                    bestPlans = plans;
+                }
+            }
+
+            if (bestPieces == null)
+                return 0;
+
+            // Execute all 3 pieces atomically; roll back into Magic Storage if any piece unexpectedly fails!
+            Item[] acquired = new Item[3];
+            for (int s = 0; s < 3; s++)
+            {
+                if (bestPlans[s] == null)
+                {
+                    acquired[s] = MagicStorageBridge.WithdrawExact(heart, bestPieces[s].ItemType, 1);
+                    if (acquired[s] != null && counts.ContainsKey(bestPieces[s].ItemType))
+                        counts[bestPieces[s].ItemType] = Math.Max(0, counts[bestPieces[s].ItemType] - 1);
+                }
+                else
+                {
+                    acquired[s] = MagicStorageBridge.TryExecuteCraftPlan(heart, bestPlans[s], counts, reserveCopper, m.Owner);
+                    if (acquired[s] != null && (bestPlans[s].TotalShopCopper > 0 || bestPlans[s].CoinIngredientCopper > 0))
+                        availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                }
+
+                if (acquired[s] == null || acquired[s].IsAir)
+                {
+                    for (int r = 0; r < s; r++)
+                        if (acquired[r] != null && !acquired[r].IsAir)
+                            MagicStorageBridge.DepositOrDrop(heart, acquired[r], m.Owner);
+                    return 0;
+                }
+            }
+
+            int craftedCount = 0;
+            for (int s = 0; s < 3; s++)
+            {
+                Item old = CompanionBridge.SetArmor(m, s, acquired[s]);
+                if (old != null && !old.IsAir)
+                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                if (bestPlans[s] != null && !bestPlans[s].IsDirectNpcBuy)
+                    craftedCount++;
+            }
+
+            MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+            if (rec != null)
+            {
+                rec.ItemsCrafted += craftedCount;
+                rec.GearUpgrades += (3 - craftedCount);
+            }
+
+            if (cfg == null || cfg.ShowGuildChatUpdates)
+                Main.NewText("[Guild] " + m.Name + " (" + cls + ") upgraded full armor set -> " + bestSetKey + " Armor (3/3 Set Bonus)!", GearChatColor);
+
+            return 3;
         }
 
         private static int GetSetSynergyBonus(int itemType, string otherSet1, string otherSet2)
@@ -998,6 +1192,8 @@ namespace CalamityGuildAI6
                 return false;
 
             int seraphId = CalamityProgressionDB.ResolveItemType("CalamityMod:SeraphTracers");
+            int featherCrownId = CalamityProgressionDB.ResolveItemType("CalamityMod:FeatherCrown");
+            int maxDefenseAccs = (cls == GuildClass.Summoner) ? 1 : 2;
             bool wearingSeraph = false;
 
             var equippedTypes = new HashSet<int>();
@@ -1023,7 +1219,13 @@ namespace CalamityGuildAI6
                 if (seraphId > 0 && it.type == seraphId)
                     wearingSeraph = true;
 
-                if (CalamityProgressionDB.IsItemForClass(cls, it.type) && CalamityProgressionDB.TryGetTierInfo(cls, it.type, out TieredItem info))
+                if (m.IsTerramate && featherCrownId > 0 && it.type == featherCrownId)
+                {
+                    // FeatherCrown passive projectiles trigger Non-finite state errors on Terramate fake players -> swap it out ASAP!
+                    slotScore[i] = 1;
+                    if (1 < worstScore) { worstScore = 1; worstPos = i; }
+                }
+                else if (CalamityProgressionDB.IsItemForClass(cls, it.type) && CalamityProgressionDB.TryGetTierInfo(cls, it.type, out TieredItem info))
                 {
                     slotScore[i] = info.Score;
                     if (CalamityProgressionDB.IsCswaGrip(it.type)) { gripPos = i; gripScore = info.Score; }
@@ -1050,6 +1252,13 @@ namespace CalamityGuildAI6
                         worstPos = i;
                     }
                 }
+            }
+
+            // If wearing more Defense accessories than class cap (e.g. Summoner capped at 1 so Pygmy Necklace + Spirit Glyph stack!), free the weaker Defense slot!
+            if (defCount > maxDefenseAccs && worstDefPos >= 0 && worstScore > 2)
+            {
+                worstPos = worstDefPos;
+                worstScore = 2;
             }
 
             // Build Path B map: for EVERY equipped non-favorited accessory, find all craftable in-place upgrades within 4 recipe hops!
@@ -1080,6 +1289,8 @@ namespace CalamityGuildAI6
             {
                 if (equippedTypes.Contains(cand.ItemType))
                     continue;
+                if (m.IsTerramate && featherCrownId > 0 && cand.ItemType == featherCrownId)
+                    continue;
                 if (cand.AccCat == AccCategory.Boots && wearingSeraph)
                     continue;
 
@@ -1107,9 +1318,9 @@ namespace CalamityGuildAI6
                 }
                 else if (cand.AccCat == AccCategory.Defense)
                 {
-                    if (defCount >= 2 && worstDefPos >= 0 && cand.Score > worstDefScore) { stdSlotPos = worstDefPos; stdBaseScore = worstDefScore; }
-                    else if (defCount < 2 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (defCount < 2 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    if (defCount >= maxDefenseAccs && worstDefPos >= 0 && cand.Score > worstDefScore) { stdSlotPos = worstDefPos; stdBaseScore = worstDefScore; }
+                    else if (defCount < maxDefenseAccs && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (defCount < maxDefenseAccs && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else
                 {
@@ -1126,7 +1337,7 @@ namespace CalamityGuildAI6
                     if (candIsGrip && gripPos >= 0 && gripPos != k) catOk = false;
                     if (cand.AccCat == AccCategory.Boots && bootsPos >= 0 && bootsPos != k) catOk = false;
                     if (cand.AccCat == AccCategory.Wings && wingsPos >= 0 && wingsPos != k) catOk = false;
-                    if (cand.AccCat == AccCategory.Defense && defCount >= 2 && !isDefenseSlot[k]) catOk = false;
+                    if (cand.AccCat == AccCategory.Defense && defCount >= maxDefenseAccs && !isDefenseSlot[k]) catOk = false;
                     if (catOk && cand.Score > slotScore[k])
                     {
                         inPlacePos = k;

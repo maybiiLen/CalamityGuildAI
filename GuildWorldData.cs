@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public enum GuildClass
     {
@@ -32,6 +32,7 @@ namespace CalamityGuildAI6
         public static GuildWorldData Instance { get; private set; }
 
         public int BossKills;
+        public bool SquadExploreActive = true;
         public readonly Dictionary<string, MemberRecord> Records = new Dictionary<string, MemberRecord>(StringComparer.OrdinalIgnoreCase);
 
         public override void Load()
@@ -44,18 +45,21 @@ namespace CalamityGuildAI6
             Instance = null;
             Records.Clear();
             BossKills = 0;
+            SquadExploreActive = true;
         }
 
         public override void OnWorldLoad()
         {
             Records.Clear();
             BossKills = 0;
+            SquadExploreActive = true;
         }
 
         public override void OnWorldUnload()
         {
             Records.Clear();
             BossKills = 0;
+            SquadExploreActive = true;
         }
 
         public MemberRecord GetOrCreate(GuildMember m)
@@ -132,8 +136,9 @@ namespace CalamityGuildAI6
 
         public override void SaveWorldData(TagCompound tag)
         {
-            tag["Version"] = 1;
+            tag["Version"] = 2;
             tag["BossKills"] = BossKills;
+            tag["SquadExplore"] = SquadExploreActive;
             var list = new List<TagCompound>();
             foreach (var kv in Records)
             {
@@ -158,6 +163,7 @@ namespace CalamityGuildAI6
         {
             Records.Clear();
             BossKills = tag.ContainsKey("BossKills") ? tag.GetInt("BossKills") : 0;
+            SquadExploreActive = !tag.ContainsKey("SquadExplore") || tag.GetBool("SquadExplore");
             if (!tag.ContainsKey("Members"))
                 return;
 

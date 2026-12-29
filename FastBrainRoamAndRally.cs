@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI6
+namespace CalamityGuildAI7
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -122,6 +122,7 @@ namespace CalamityGuildAI6
         private object tmateIntentExploreValue;
         private object tmateIntentBossValue;
         private bool repairedGambitsThisWorld;
+        private int stickyExploreTick;
 
         private delegate Vector2 OrigPickFreeRoamGoal(Player me, Vector2 home, float ownerDistance, Rectangle? commandArea);
         private delegate void OrigFollowOwner(object brain, Player me, Player owner, float sideOffset, float idleReachX, int squadOrdinal, int squadCount, float spreadSpacing);
@@ -294,6 +295,35 @@ namespace CalamityGuildAI6
                             c.Emit(OpCodes.Pop);
                             c.EmitDelegate<Func<float>>(GetTeleportDistPx);
                         }
+                        if (profileModeField != null)
+                        {
+                            c.Index = 0;
+                            while (c.TryGotoNext(MoveType.Before, i => i.MatchStfld(profileModeField)))
+                            {
+                                c.Emit(OpCodes.Pop);
+                                c.Emit(OpCodes.Dup);
+                                c.EmitDelegate<Func<object, int>>(PreserveModeOnRevive);
+                                c.Index++;
+                            }
+                        }
+                    });
+                    patched++;
+                }
+
+                // v3.3.1 FIX: Stop MoreAIPlayer HandleDeathAndRevive from hardcoding profile.Mode = Attack(0) when Phantoms revive!
+                MethodInfo handleRevive = brainType.GetMethod("HandleDeathAndRevive", any);
+                if (handleRevive != null && profileModeField != null)
+                {
+                    MonoModHooks.Modify(handleRevive, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.Before, i => i.MatchStfld(profileModeField)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.Emit(OpCodes.Dup);
+                            c.EmitDelegate<Func<object, int>>(PreserveModeOnRevive);
+                            c.Index++;
+                        }
                     });
                     patched++;
                 }
@@ -336,11 +366,11 @@ namespace CalamityGuildAI6
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI6: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI7: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI6: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI7: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -542,11 +572,11 @@ namespace CalamityGuildAI6
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI6: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI7: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI6: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI7: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -564,6 +594,19 @@ namespace CalamityGuildAI6
                 return IsProfileRoaming(args[1]);
             }
             catch { return false; }
+        }
+
+        private int PreserveModeOnRevive(object profile)
+        {
+            try
+            {
+                var cfg = GuildAIConfig.Instance;
+                bool exploreWanted = GuildWorldData.Instance == null || GuildWorldData.Instance.SquadExploreActive;
+                if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && (exploreWanted || IsProfileRoaming(profile)))
+                    return 6; // CompanionMode.FreeRoam
+            }
+            catch { }
+            return 0; // CompanionMode.Attack
         }
 
         private bool IsProfileRoaming(object profile)
@@ -769,7 +812,7 @@ namespace CalamityGuildAI6
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI6: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI7: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -998,8 +1041,8 @@ namespace CalamityGuildAI6
                 if (st.HasTrackedPos && distToOwner < 20f * 16f && Vector2.Distance(p.position, st.TrackedPos) > 100f * 16f)
                     st.HasTrackedPos = false;
 
-                // Pause expedition navigation while actively fighting a close enemy on screen near Kirito
-                if (distToOwner < 48f * 16f && HasNearbyHostile(p.Center, 22f * 16f))
+                // Pause expedition navigation briefly only if a hostile mob is right on top of the companion near Kirito
+                if (distToOwner < 32f * 16f && HasNearbyHostile(p.Center, 12f * 16f))
                 {
                     st.TrackedPos = p.position;
                     st.HasTrackedPos = true;
@@ -1104,6 +1147,8 @@ namespace CalamityGuildAI6
         public int SetAllExploring(Player owner)
         {
             int count = 0;
+            if (GuildWorldData.Instance != null)
+                GuildWorldData.Instance.SquadExploreActive = true;
             try
             {
                 if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeFreeRoamValue != null)
@@ -1150,6 +1195,8 @@ namespace CalamityGuildAI6
         public int SetAllFollowing(Player owner)
         {
             int count = 0;
+            if (GuildWorldData.Instance != null)
+                GuildWorldData.Instance.SquadExploreActive = false;
             try
             {
                 if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeAttackValue != null)
@@ -1261,7 +1308,60 @@ namespace CalamityGuildAI6
                         }
                     }
 
+                    // v3.3.1 Sticky Explore Watchdog: if SquadExploreActive is true and no boss is alive, ensure revived/reloaded companions stay in Explore!
+                    if (!bossAlive && returnToRoamTimer == 0 && !me.dead && (cfg == null || cfg.EnableFreeRoam) &&
+                        GuildWorldData.Instance != null && GuildWorldData.Instance.SquadExploreActive &&
+                        ++stickyExploreTick >= 60)
+                    {
+                        stickyExploreTick = 0;
+                        EnforceStickyExplore(me);
+                    }
+
                     bossWasAlive = bossAlive;
+                }
+            }
+            catch { }
+        }
+
+        private void EnforceStickyExplore(Player owner)
+        {
+            try
+            {
+                if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeFreeRoamValue != null)
+                {
+                    ModPlayer mp = FindModPlayer(owner, companionPlayerType);
+                    if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                    {
+                        foreach (object prof in profiles)
+                        {
+                            if (prof == null) continue;
+                            int curMode = Convert.ToInt32(profileModeField.GetValue(prof));
+                            if (curMode == 0) // Reset to Attack/Follow by revive or reload -> restore FreeRoam!
+                            {
+                                profileModeField.SetValue(prof, modeFreeRoamValue);
+                                if (profileWheelActiveField != null)
+                                    profileWheelActiveField.SetValue(prof, false);
+                            }
+                        }
+                    }
+                }
+
+                if (tmateOfMethod != null && tmateIntentField != null && tmateIntentExploreValue != null)
+                {
+                    for (int who = 0; who < 2; who++)
+                    {
+                        int slot = who == 0 ? 254 : 253;
+                        if (!CompanionBridge.IsActiveCompanion(slot, out Player body) || body.dead)
+                            continue;
+                        object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                        if (cp == null) continue;
+                        int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
+                        if (curIntent == 1 || curIntent == 5) // Follow or lingering Boss intent -> restore Explore!
+                        {
+                            tmateIntentField.SetValue(cp, tmateIntentExploreValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentExploreValue);
+                        }
+                    }
                 }
             }
             catch { }
