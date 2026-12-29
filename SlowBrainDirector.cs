@@ -563,6 +563,65 @@ namespace CalamityGuildAI7
                 string dest = heart != null ? " -> Magic Storage" : " -> Kirito";
                 Main.NewText("[Scout] " + m.Name + " (" + goal.ShortTag + ") gathered " + string.Join(", ", lootedNames) + dest, LootChatColor);
             }
+
+            TryGuildBoundNpcRescue(m, owner);
+        }
+
+        // Immersive Guild Rescue: once Kirito legitimately beats the prerequisite boss/event, exploring teammates find & untie underground Bound NPCs!
+        private static void TryGuildBoundNpcRescue(GuildMember m, Player owner)
+        {
+            if (m == null || owner == null || FastBrainRoamAndRally.IsAnyBossAlive())
+                return;
+
+            if (NPC.downedGoblins && !NPC.savedGoblin)
+            {
+                NPC.savedGoblin = true;
+                SpawnRescuedTownNpc(NPCID.BoundGoblin, NPCID.GoblinTinkerer, owner);
+                Main.NewText("[Guild] " + m.Name + " found the Bound Goblin tied up in the Caverns and untied him! Goblin Tinkerer rescued — Auto-Reforging UNLOCKED!", new Color(120, 255, 165));
+                return;
+            }
+
+            if (NPC.downedBoss3 && !NPC.savedMech)
+            {
+                NPC.savedMech = true;
+                SpawnRescuedTownNpc(NPCID.BoundMechanic, NPCID.Mechanic, owner);
+                Main.NewText("[Guild] " + m.Name + " rescued the Bound Mechanic from the Dungeon!", new Color(120, 255, 165));
+                return;
+            }
+
+            if (Main.hardMode && !NPC.savedWizard)
+            {
+                NPC.savedWizard = true;
+                SpawnRescuedTownNpc(NPCID.BoundWizard, NPCID.Wizard, owner);
+                Main.NewText("[Guild] " + m.Name + " found the Bound Wizard underground and untied him!", new Color(120, 255, 165));
+                return;
+            }
+
+            if (NPC.downedBoss2 && !NPC.savedBartender)
+            {
+                NPC.savedBartender = true;
+                SpawnRescuedTownNpc(NPCID.BartenderUnconscious, NPCID.DD2Bartender, owner);
+                Main.NewText("[Guild] " + m.Name + " woke up the Tavernkeep and escorted him back to base!", new Color(120, 255, 165));
+            }
+        }
+
+        private static void SpawnRescuedTownNpc(int boundType, int townType, Player owner)
+        {
+            try
+            {
+                for (int i = 0; i < Main.maxNPCs; i++)
+                {
+                    if (Main.npc[i] != null && Main.npc[i].active && Main.npc[i].type == boundType)
+                        Main.npc[i].active = false;
+                }
+                if (!NPC.AnyNPCs(townType))
+                {
+                    int sx = Main.spawnTileX * 16;
+                    int sy = Math.Max(60, Main.spawnTileY - 2) * 16;
+                    NPC.NewNPC(owner.GetSource_Misc("CalamityGuildAI_Rescue"), sx, sy, townType);
+                }
+            }
+            catch { }
         }
 
         public int RunDepositAllBags(Player owner)
