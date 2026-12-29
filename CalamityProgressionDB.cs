@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI7
+namespace CalamityGuildAI8
 {
     public enum GuildStage
     {
@@ -117,6 +117,7 @@ namespace CalamityGuildAI7
             PopulateSummonerCatalog();
             PopulateMultiClassCatalogs(); // From GeneratedMultiClassDB.cs (781 Calamity/Vanilla items + 55 shared accs)
             PopulateModpackCatalogs();    // From GeneratedModpackDB.cs (210 Vanilla NPC, Calamity NPC, CSWA, Clamity & CalamityHunt items!)
+            PopulateWikiBiSCatalogs();    // From GeneratedWikiBiSDB.cs (+332 official calamitymod.wiki.gg ClassSetups items & 34 armor sets!)
             PopulateCswaGripSet();
             MergeSharedAccessoriesIntoAllClasses();
             PopulatePickaxes();
@@ -200,8 +201,10 @@ namespace CalamityGuildAI7
             int type = ResolveItemType(key);
             if (type <= 0)
                 return;
-            var entry = new TieredItem { Key = key, ItemType = type, Score = score, MinStage = stage, RoleHint = role, AccCat = AccCategory.ClassCore };
             ClassCatalog cat = Catalogs[cls];
+            if (cat.ScoreByType.ContainsKey(type))
+                return;
+            var entry = new TieredItem { Key = key, ItemType = type, Score = score, MinStage = stage, RoleHint = role, AccCat = AccCategory.ClassCore };
             if (slot == "Helmet") cat.Helmets.Add(entry);
             else if (slot == "Chestplate") cat.Chestplates.Add(entry);
             else if (slot == "Leggings") cat.Leggings.Add(entry);
@@ -211,13 +214,15 @@ namespace CalamityGuildAI7
                 GlobalScoreLookup[type] = entry;
         }
 
-        private static void AddClassAcc(GuildClass cls, string key, int score, GuildStage stage)
+        private static void AddClassAcc(GuildClass cls, string key, int score, GuildStage stage, AccCategory accCat = AccCategory.ClassCore)
         {
             int type = ResolveItemType(key);
             if (type <= 0)
                 return;
-            var entry = new TieredItem { Key = key, ItemType = type, Score = score, MinStage = stage, RoleHint = "", AccCat = AccCategory.ClassCore };
             ClassCatalog cat = Catalogs[cls];
+            if (cat.ScoreByType.ContainsKey(type))
+                return;
+            var entry = new TieredItem { Key = key, ItemType = type, Score = score, MinStage = stage, RoleHint = "", AccCat = accCat };
             cat.Accessories.Add(entry);
             cat.ScoreByType[type] = entry;
             if (!GlobalScoreLookup.ContainsKey(type))
@@ -229,6 +234,9 @@ namespace CalamityGuildAI7
             int type = ResolveItemType(key);
             if (type <= 0)
                 return;
+            foreach (TieredItem ex in SharedAccessories)
+                if (ex.ItemType == type)
+                    return;
             var entry = new TieredItem { Key = key, ItemType = type, Score = score, MinStage = stage, RoleHint = "", AccCat = accCat };
             SharedAccessories.Add(entry);
             GlobalScoreLookup[type] = entry;

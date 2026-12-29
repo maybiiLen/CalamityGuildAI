@@ -1,5 +1,5 @@
 Mods: {
-	CalamityGuildAI7: {
+	CalamityGuildAI8: {
 		Configs: {
 			GuildAIConfig: {
 				DisplayName: Calamity Guild AI v3.3 (SAO Multi-Class)
@@ -44,6 +44,11 @@ Mods: {
 				EnableMapReveal: {
 					Label: Passive Minimap & World Map Reveal
 					Tooltip: Automatically unveils fog-of-war around roaming teammates across the world.
+				}
+
+				KeepRunningWhenTabbedOut: {
+					Label: Keep Single Player Running When Alt-Tabbed
+					Tooltip: Prevents Single Player from auto-pausing when you Alt-Tab to Discord/Chrome so your guild keeps farming & gearing in the background (blocks stray clicks; Esc still pauses normally!).
 				}
 
 				EnableBiomeGathering: {

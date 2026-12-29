@@ -4,7 +4,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI7
+namespace CalamityGuildAI8
 {
     public sealed class ShopOffer
     {

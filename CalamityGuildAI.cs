@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI7
+namespace CalamityGuildAI8
 {
-    public class CalamityGuildAI7 : Mod
+    public class CalamityGuildAI8 : Mod
     {
     }
 
@@ -44,6 +44,9 @@ namespace CalamityGuildAI7
 
         [DefaultValue(true)]
         public bool EnableMapReveal;
+
+        [DefaultValue(true)]
+        public bool KeepRunningWhenTabbedOut;
 
         [Header("GuildAutonomy")]
         [DefaultValue(true)]

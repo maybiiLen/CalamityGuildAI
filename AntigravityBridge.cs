@@ -10,7 +10,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI7
+namespace CalamityGuildAI8
 {
     public class AntigravityBridge : ModSystem
     {
@@ -374,7 +374,7 @@ namespace CalamityGuildAI7
                 var payload = new
                 {
                     timestampUtc = DateTime.UtcNow.ToString("o"),
-                    modVersion = "3.3.0",
+                    modVersion = (Mod != null && Mod.Version != null) ? Mod.Version.ToString() : "3.4.0",
                     worldName = Main.worldName,
                     stage = stage.ToString(),
                     stageSummary = CalamityProgressionDB.GetStageSummary(),

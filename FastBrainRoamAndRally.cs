@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI7
+namespace CalamityGuildAI8
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -211,6 +211,49 @@ namespace CalamityGuildAI7
 
             PatchMoreAIPlayer();
             PatchTerramate();
+            PatchBackgroundRun();
+        }
+
+        private void PatchBackgroundRun()
+        {
+            try
+            {
+                MethodInfo doUpdate = typeof(Main).GetMethod("DoUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                FieldInfo hasFocusField = typeof(Main).GetField("hasFocus", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                FieldInfo netModeField = typeof(Main).GetField("netMode", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (doUpdate == null || hasFocusField == null || netModeField == null)
+                    return;
+
+                bool hooked = false;
+                MonoModHooks.Modify(doUpdate, il =>
+                {
+                    var c = new ILCursor(il);
+                    if (c.TryGotoNext(MoveType.After,
+                            i => i.MatchLdsfld(hasFocusField),
+                            i => i.MatchBrtrue(out _),
+                            i => i.MatchLdsfld(netModeField),
+                            i => i.MatchBrtrue(out _)))
+                    {
+                        c.Index -= 3; // Directly after ldsfld Main::hasFocus, before brtrue!
+                        c.EmitDelegate<Func<bool, bool>>(ShouldTreatFocusedForPause);
+                        hooked = true;
+                    }
+                });
+                if (hooked)
+                    Mod.Logger.Info("CalamityGuildAI8: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn("CalamityGuildAI8: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+            }
+        }
+
+        private static bool ShouldTreatFocusedForPause(bool hasFocus)
+        {
+            if (hasFocus)
+                return true;
+            var cfg = GuildAIConfig.Instance;
+            return !Main.gameMenu && Main.netMode == 0 && (cfg == null || cfg.KeepRunningWhenTabbedOut);
         }
 
         private void PatchMoreAIPlayer()
@@ -384,11 +427,11 @@ namespace CalamityGuildAI7
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI7: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI8: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI7: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI8: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -590,11 +633,11 @@ namespace CalamityGuildAI7
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI7: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI8: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI7: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI8: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -830,7 +873,7 @@ namespace CalamityGuildAI7
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI7: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI8: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
