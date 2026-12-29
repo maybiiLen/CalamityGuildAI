@@ -10,7 +10,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
     public class AntigravityBridge : ModSystem
     {
@@ -366,10 +366,15 @@ namespace CalamityGuildAI5
                     lastParseDto = new { bossName = parse.BossName, victory = parse.Victory, durationSeconds = parse.DurationSeconds, totalDamage = parse.TotalDamage, rows = rowDtos };
                 }
 
+                // Compact live Town NPC Shop intel (only notable gear, key stations & progression craft ingredients!)
+                TownShopSnapshot shopSnap = TownShopBridge.GetSnapshot(owner);
+                object aliveTownShopsDto = BuildTownShopsDto(shopSnap, stage);
+                int goldReserveCfg = GuildAIConfig.Instance != null ? GuildAIConfig.Instance.GoldReserveForKirito : 25;
+
                 var payload = new
                 {
                     timestampUtc = DateTime.UtcNow.ToString("o"),
-                    modVersion = "3.2.0",
+                    modVersion = "3.3.0",
                     worldName = Main.worldName,
                     stage = stage.ToString(),
                     stageSummary = CalamityProgressionDB.GetStageSummary(),
@@ -402,8 +407,10 @@ namespace CalamityGuildAI5
                     {
                         connected = heart != null,
                         unfavoritedGold = Math.Round(totalCopper / 10000.0, 2),
+                        goldReserve = goldReserveCfg,
                         highlights = storageHighlights
                     },
+                    aliveTownShops = aliveTownShopsDto,
                     members = memberDtos
                 };
 
@@ -436,6 +443,124 @@ namespace CalamityGuildAI5
             if (it == null || it.IsAir)
                 return "None";
             return it.AffixName();
+        }
+
+        private static readonly HashSet<int> KeyStationTiles = new HashSet<int>
+        {
+            TileID.TinkerersWorkbench, TileID.CrystalBall, TileID.ImbuingStation, TileID.Autohammer,
+            TileID.Blendomatic, TileID.HeavyWorkBench, TileID.SteampunkBoiler, TileID.MythrilAnvil,
+            TileID.AdamantiteForge, TileID.BewitchingTable, TileID.SharpeningStation, TileID.AmmoBox
+        };
+
+        private static readonly HashSet<int> KeyStackableIngredients = new HashSet<int>
+        {
+            ItemID.IllegalGunParts, ItemID.SpellTome, ItemID.DarkShard, ItemID.LightShard,
+            ItemID.SoulofLight, ItemID.SoulofNight, ItemID.SoulofFlight, ItemID.LifeCrystal, ItemID.LifeFruit
+        };
+
+        private sealed class NotableOfferRow
+        {
+            public int Priority; // 3=gear, 2=station, 1=ingredient
+            public int Score;
+            public long Copper;
+            public object Dto;
+        }
+
+        private static object BuildTownShopsDto(TownShopSnapshot snap, GuildStage stage)
+        {
+            if (snap == null)
+                return new { npcCount = 0, allAliveNpcs = new List<string>(), vendors = new List<object>() };
+
+            GuildStage maxStage = (GuildStage)Math.Min((int)GuildStage.Endgame, (int)stage + 1);
+            var vendorDtos = new List<object>();
+            int globalCount = 0;
+
+            for (int v = 0; v < snap.Vendors.Count && globalCount < 60; v++)
+            {
+                AliveVendorInfo vend = snap.Vendors[v];
+                var rows = new List<NotableOfferRow>();
+
+                for (int i = 0; i < vend.Offers.Count; i++)
+                {
+                    ShopOffer off = vend.Offers[i];
+                    if (off.ItemType <= 0 || !ContentSamples.ItemsByType.TryGetValue(off.ItemType, out Item sample) || sample == null)
+                        continue;
+
+                    string nm = Lang.GetItemNameValue(off.ItemType);
+                    if (string.IsNullOrWhiteSpace(nm))
+                        continue;
+
+                    double gold = Math.Round(off.CopperPrice / 10000.0, 2);
+
+                    if (CalamityProgressionDB.TryGetGlobalTierInfo(off.ItemType, out TieredItem ti) && ti.MinStage <= maxStage)
+                    {
+                        rows.Add(new NotableOfferRow
+                        {
+                            Priority = 3,
+                            Score = ti.Score,
+                            Copper = off.CopperPrice,
+                            Dto = new { item = nm, gold = gold, kind = "gear" }
+                        });
+                        continue;
+                    }
+
+                    if (sample.createTile >= 0 && KeyStationTiles.Contains(sample.createTile))
+                    {
+                        rows.Add(new NotableOfferRow
+                        {
+                            Priority = 2,
+                            Score = 100,
+                            Copper = off.CopperPrice,
+                            Dto = new { item = nm, gold = gold, kind = "station" }
+                        });
+                        continue;
+                    }
+
+                    bool nonJunk = sample.accessory || sample.damage > 0 || KeyStackableIngredients.Contains(off.ItemType);
+                    if (nonJunk && MagicStorageBridge.TryFindHighestStageUsage(off.ItemType, maxStage, out string usedFor, out int targetScore))
+                    {
+                        rows.Add(new NotableOfferRow
+                        {
+                            Priority = 1,
+                            Score = targetScore,
+                            Copper = off.CopperPrice,
+                            Dto = new { item = nm, gold = gold, kind = "ingredient", usedFor = usedFor }
+                        });
+                    }
+                }
+
+                if (rows.Count == 0)
+                    continue;
+
+                rows.Sort((a, b) =>
+                {
+                    if (a.Priority != b.Priority) return b.Priority.CompareTo(a.Priority);
+                    if (a.Score != b.Score) return b.Score.CompareTo(a.Score);
+                    return a.Copper.CompareTo(b.Copper);
+                });
+
+                var notable = new List<object>();
+                int cap = Math.Min(12, Math.Min(rows.Count, 60 - globalCount));
+                for (int r = 0; r < cap; r++)
+                {
+                    notable.Add(rows[r].Dto);
+                    globalCount++;
+                }
+
+                vendorDtos.Add(new
+                {
+                    npc = vend.NpcName,
+                    priceMult = vend.PriceMult,
+                    notable = notable
+                });
+            }
+
+            return new
+            {
+                npcCount = snap.AllAliveTownNpcNames.Count,
+                allAliveNpcs = snap.AllAliveTownNpcNames,
+                vendors = vendorDtos
+            };
         }
     }
 }

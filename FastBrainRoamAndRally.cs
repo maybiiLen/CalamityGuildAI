@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -24,6 +24,7 @@ namespace CalamityGuildAI5
             {
                 BossKilledThisEncounter = true;
                 LastKilledBossName = !string.IsNullOrWhiteSpace(npc.GivenOrTypeName) ? npc.GivenOrTypeName : "the boss";
+                BossLootManager.OnBossNpcKilled(npc);
             }
         }
     }
@@ -310,11 +311,11 @@ namespace CalamityGuildAI5
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI5: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI6: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI5: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI6: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -515,11 +516,11 @@ namespace CalamityGuildAI5
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI5: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI6: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI5: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI6: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -742,7 +743,7 @@ namespace CalamityGuildAI5
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI5: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI6: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1200,6 +1201,7 @@ namespace CalamityGuildAI5
                         GuildBossTracker.BossKilledThisEncounter = false;
                         GuildBossTracker.LastKilledBossName = "";
                         returnToRoamTimer = 0;
+                        BossLootManager.ResetEncounter();
                         RaidDpsTracker.BeginEncounter(me);
                         RallySquadToOwner(me, true);
                     }

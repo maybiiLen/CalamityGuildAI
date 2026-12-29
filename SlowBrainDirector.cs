@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -56,6 +56,8 @@ namespace CalamityGuildAI5
             Instance = null;
             CalamityProgressionDB.Reset();
             ReforgeManager.Reset();
+            MagicStorageBridge.Reset();
+            TownShopBridge.Reset();
         }
 
         public override void PostSetupContent()
@@ -63,11 +65,17 @@ namespace CalamityGuildAI5
             CalamityProgressionDB.Initialize();
         }
 
+        public override void PostAddRecipes()
+        {
+            MagicStorageBridge.BuildRecipeIndex();
+        }
+
         public override void OnWorldLoad()
         {
             worldSessionId++;
             nameToGoalCache.Clear();
             postBossGearCountdown = 0;
+            TownShopBridge.ClearCache();
         }
 
         public override void OnWorldUnload()
@@ -79,6 +87,7 @@ namespace CalamityGuildAI5
             gearTickCounter = 0;
             llmTickCounter = 0;
             postBossGearCountdown = 0;
+            TownShopBridge.ClearCache();
             while (pendingLlmResults.TryDequeue(out _)) { }
         }
 
@@ -591,15 +600,17 @@ namespace CalamityGuildAI5
         {
             var members = CompanionBridge.GetAllActiveMembers(owner);
             var cfg = GuildAIConfig.Instance;
+            bool allowShop = cfg == null || cfg.EnableNpcShopAutoBuy;
+            TownShopSnapshot sharedShops = allowShop ? TownShopBridge.GetSnapshot(owner, true) : null;
             int total = 0;
             foreach (GuildMember m in members)
-                total += AutoGearMember(m, cfg);
+                total += AutoGearMember(m, cfg, sharedShops);
             return total;
         }
 
         public int RunAutoGearSingle(GuildMember m)
         {
-            return AutoGearMember(m, GuildAIConfig.Instance);
+            return AutoGearMember(m, GuildAIConfig.Instance, null);
         }
 
         private void RunAutoGearForOne(Player owner, GuildAIConfig cfg)
@@ -609,10 +620,18 @@ namespace CalamityGuildAI5
                 return;
             GuildMember m = members[nextGearIdx % members.Count];
             nextGearIdx++;
-            AutoGearMember(m, cfg);
+            AutoGearMember(m, cfg, null);
         }
 
-        private int AutoGearMember(GuildMember m, GuildAIConfig cfg)
+        private static long ComputeUpgradeBudget(long availCopper, long reserveCopper, GuildAIConfig cfg)
+        {
+            long spendable = Math.Max(0L, availCopper - reserveCopper);
+            if (cfg != null && cfg.MaxGoldPerNpcUpgrade > 0)
+                spendable = Math.Min(spendable, cfg.MaxGoldPerNpcUpgrade * 10000L);
+            return spendable;
+        }
+
+        private int AutoGearMember(GuildMember m, GuildAIConfig cfg, TownShopSnapshot sharedShops = null)
         {
             TileEntity heart = MagicStorageBridge.FindStorageHeart();
             if (heart == null || m == null || m.Body == null || m.Body.dead)
@@ -620,8 +639,7 @@ namespace CalamityGuildAI5
 
             GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
 
-            // v3.1 Continuous Bag Offload & Sort (Terramate + Phantoms: mats, Boss Bags, spare gear, coins & off-class ammo/Fallen Stars!)
-            // Runs BEFORE storage count scan so newly deposited coins & Fallen Stars are immediately available for crafting & reforging!
+            // Continuous Bag Offload & Sort (Terramate + Phantoms: mats, Boss Bags, spare gear, coins & off-class ammo/Fallen Stars!)
             if (cfg == null || cfg.EnableContinuousBagOffload)
             {
                 int offloaded = CompanionBridge.TryOffloadMemberBag(m, cls, heart);
@@ -631,41 +649,45 @@ namespace CalamityGuildAI5
 
             var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             bool allowCraft = cfg == null || cfg.EnableMagicStorageAutoCraft;
-            HashSet<int> stations = allowCraft ? MagicStorageBridge.GetAvailableStationTiles(heart) : null;
+            bool allowShop = cfg == null || cfg.EnableNpcShopAutoBuy;
+            CraftingContext stations = allowCraft ? MagicStorageBridge.GetAvailableStations(heart) : null;
+            TownShopSnapshot shops = allowShop ? (sharedShops ?? TownShopBridge.GetSnapshot(m.Owner)) : null;
+            long reserveCopper = (cfg != null ? Math.Max(0, cfg.GoldReserveForKirito) : 25) * 10000L;
+            long availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+
             GuildStage stage = CalamityProgressionDB.GetCurrentStage();
             ClassCatalog cat = CalamityProgressionDB.GetCatalog(cls);
             int upgrades = 0;
 
-            // Keep Terramate's CombatStyle aligned with class (Melee=1, Mage/Ranger/Rogue=2, Summoner=3)
             if (m.IsTerramate)
                 CompanionBridge.ApplyClassCombatStyle(m, cls);
 
-            // 1. Class Armor (Head, Body, Legs) with Set-Completion Synergy (+5 score if matching an equipped armor set!)
+            // 1. Class Armor (Head, Body, Legs) with Set-Completion Synergy + In-Place Upgrade + Town NPC Buying!
             string helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
             string bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
             string legsSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 2));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Helmets,
-                    CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Helmets,
+                    () => CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
             helmSet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 0));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Chestplates,
-                    CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Chestplates,
+                    () => CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg, "", helmSet, legsSet)) upgrades++;
             bodySet = GetArmorSetPrefix(CompanionBridge.GetArmor(m, 1));
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Leggings,
-                    CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Leggings,
+                    () => CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
 
-            // 2. Class Primary Weapon (Whip for Summoner; Sword/Bow-Gun/Staff-Tome/Rogue for other classes!)
-            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Weapons,
-                    CompanionBridge.GetPrimaryWeapon(m), it => CompanionBridge.SetPrimaryWeapon(m, it), cfg)) upgrades++;
+            // 2. Class Primary Weapon (in-place upgrades like Volcano -> Night's Edge + Town NPC buys like Minishark/Bandit/Sea King!)
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Weapons,
+                    () => CompanionBridge.GetPrimaryWeapon(m), it => CompanionBridge.SetPrimaryWeapon(m, it), cfg)) upgrades++;
 
-            // 3. Summoner Minion & Sentry Staffs (Summoner class equips; non-Summoners return leftover staffs to Magic Storage!)
+            // 3. Summoner Minion & Sentry Staffs
             if (cls == GuildClass.Summoner)
             {
-                if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, CalamityProgressionDB.Minions,
-                        CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, m.RoleHint)) upgrades++;
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, CalamityProgressionDB.Minions,
+                        () => CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, m.RoleHint)) upgrades++;
                 if (!m.IsTerramate)
                 {
-                    if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, CalamityProgressionDB.Sentries,
-                            CompanionBridge.GetSentryStaff(m), it => CompanionBridge.SetSentryStaff(m, it), cfg)) upgrades++;
+                    if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, CalamityProgressionDB.Sentries,
+                            () => CompanionBridge.GetSentryStaff(m), it => CompanionBridge.SetSentryStaff(m, it), cfg)) upgrades++;
                 }
             }
             else
@@ -687,21 +709,24 @@ namespace CalamityGuildAI5
                 }
             }
 
-            // 4. Pickaxe (compares direct vs craftable properly!)
-            if (TryUpgradePickaxe(m, heart, counts, stations, allowCraft, stage, cfg)) upgrades++;
+            // 4. Pickaxe (in-place upgrades + Town NPC buys)
+            if (TryUpgradePickaxe(m, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg)) upgrades++;
 
-            // 5. Class + Shared Accessories
-            if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, allowCraft, stage, cfg)) upgrades++;
+            // 5. Class + Shared Accessories (Two-Path: Standard Slot + In-Place Equipped Upgrade like Spectre -> Lightning -> Frostspark -> Terraspark Boots!)
+            if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg)) upgrades++;
 
-            // 6. Auto-Consume Permanent Crystals/Fruits (Terramate: own bag + Magic Storage + auto-craft Mana Crystal from Fallen Stars!) + Potions & Ammo
+            // 6. Auto-Consume Permanent Crystals/Fruits + Potions, Ammo & AlchemistNPCLite Buff Combos (Terramate!)
             if (cfg == null || cfg.EnableAutoCrystalsAndPotions)
             {
                 if (m.IsTerramate)
+                {
                     upgrades += TryConsumeTerramateCrystals(m, heart, counts, cfg);
+                    TryStockTerramateAlchemistBuffs(m, cls, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+                }
                 TryStockPotionsAndAmmo(m, cls, heart, counts, stations, allowCraft, cfg);
             }
 
-            // 7. v3.1 Autonomous Goblin Tinkerer Reforging (Weapons + Accessories + ArmorReforge Armor, strictly unfavorited coins with Kirito Gold Reserve!)
+            // 7. Autonomous Goblin Tinkerer Reforging
             if ((cfg == null || cfg.EnableAutoReforge) && NPC.savedGoblin)
             {
                 upgrades += ReforgeManager.TryReforgeMember(m, cls, heart, cfg, 5);
@@ -738,19 +763,53 @@ namespace CalamityGuildAI5
             return bonus;
         }
 
-        private bool TryUpgradeSlot(
-            GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations,
-            bool allowCraft, GuildStage stage, List<TieredItem> catalog, Item current,
-            Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "", string setHint1 = "", string setHint2 = "")
+        private static string FormatAcquireMessage(string memberName, string clsTag, Item acquired, CraftPlan plan, string replacedName)
         {
+            string tag = string.IsNullOrEmpty(clsTag) ? "" : (" (" + clsTag + ")");
+            if (plan == null)
+                return "[Guild] " + memberName + tag + " grabbed " + acquired.Name + " from Magic Storage!";
+
+            int shopItems = 0;
+            foreach (var kv in plan.ShopToBuy) shopItems += kv.Value;
+
+            if (plan.IsDirectNpcBuy)
+            {
+                string vend = !string.IsNullOrEmpty(plan.DirectNpcName) ? plan.DirectNpcName : "Town NPC";
+                return "[Guild] " + memberName + tag + " bought " + acquired.Name + " from " + vend + " (" + ReforgeManager.FormatCopper(plan.TotalShopCopper) + ")!";
+            }
+            if (plan.UsesEquippedItem && !string.IsNullOrEmpty(replacedName))
+            {
+                string costTail = plan.TotalShopCopper > 0
+                    ? (" (bought " + shopItems + " NPC " + (shopItems == 1 ? "item" : "items") + " for " + ReforgeManager.FormatCopper(plan.TotalShopCopper) + ")")
+                    : " via Magic Storage";
+                return "[Guild] " + memberName + tag + " upgraded " + replacedName + " -> " + acquired.Name + costTail + "!";
+            }
+            if (plan.TotalShopCopper > 0)
+            {
+                return "[Guild] " + memberName + tag + " crafted " + acquired.Name + " (bought " + shopItems + " NPC " + (shopItems == 1 ? "item" : "items") + " for " + ReforgeManager.FormatCopper(plan.TotalShopCopper) + ")!";
+            }
+            return "[Guild] " + memberName + tag + " crafted " + acquired.Name + " from Magic Storage!";
+        }
+
+        private bool TryUpgradeSlot(
+            GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, TownShopSnapshot shops,
+            ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, List<TieredItem> catalog,
+            Func<Item> getSlotFn, Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "", string setHint1 = "", string setHint2 = "")
+        {
+            Item current = getSlotFn();
             int curType = (current != null && !current.IsAir) ? current.type : 0;
-            // If current item belongs to a DIFFERENT class (after /guild class switch!), score it as 0 so they gladly switch!
+            string curName = curType > 0 ? current.Name : "";
             int curScore = GetEffectiveScore(cls, curType, roleHint) + GetSetSynergyBonus(curType, setHint1, setHint2);
+
+            HashSet<int> inPlaceTargets = (curType > 0 && current != null && !current.favorited)
+                ? MagicStorageBridge.GetInPlaceUpgradeTargets(curType, 4)
+                : null;
+            long budget = ComputeUpgradeBudget(availCopper, reserveCopper, cfg);
 
             TieredItem bestDirect = null;
             int bestDirectScore = curScore;
-            TieredItem bestCraft = null;
-            int bestCraftScore = curScore;
+            CraftPlan bestPlan = null;
+            int bestPlanScore = curScore;
 
             foreach (TieredItem cand in catalog)
             {
@@ -769,28 +828,39 @@ namespace CalamityGuildAI5
                         bestDirect = cand;
                     }
                 }
-                else if (allowCraft && cand.MinStage <= stage && sc > bestCraftScore &&
-                         MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations))
+                else if (cand.MinStage <= stage && sc >= bestDirectScore && sc >= bestPlanScore && (allowCraft || shops != null))
                 {
-                    bestCraftScore = sc;
-                    bestCraft = cand;
+                    Item eqCandidate = (inPlaceTargets != null && inPlaceTargets.Contains(cand.ItemType)) ? current : null;
+                    CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
+                        cand.ItemType, counts, stations, shops, budget, eqCandidate, 3, allowCraft, shops != null);
+                    if (plan != null && (sc > bestPlanScore || (sc == bestPlanScore && (bestPlan == null || plan.TotalShopCopper < bestPlan.TotalShopCopper))))
+                    {
+                        bestPlanScore = sc;
+                        bestPlan = plan;
+                    }
                 }
             }
 
             Item acquired = null;
-            bool wasCrafted = false;
+            CraftPlan executedPlan = null;
 
-            if (bestDirect != null && (bestCraft == null || bestDirectScore >= bestCraftScore))
+            // Free Magic Storage item wins on tie against craft/NPC purchase!
+            if (bestDirect != null && (bestPlan == null || bestDirectScore >= bestPlanScore))
             {
                 acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
                 if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
                     counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
             }
 
-            if (acquired == null && bestCraft != null && allowCraft)
+            if (acquired == null && bestPlan != null)
             {
-                acquired = MagicStorageBridge.TryCraftFromStorage(heart, bestCraft.ItemType, counts, stations);
-                wasCrafted = acquired != null;
+                acquired = MagicStorageBridge.TryExecuteCraftPlan(heart, bestPlan, counts, reserveCopper, m.Owner);
+                if (acquired != null)
+                {
+                    executedPlan = bestPlan;
+                    if (bestPlan.TotalShopCopper > 0 || bestPlan.CoinIngredientCopper > 0)
+                        availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                }
             }
 
             if (acquired == null && bestDirect != null)
@@ -804,28 +874,46 @@ namespace CalamityGuildAI5
                 return false;
 
             Item old = equipFn(acquired);
-            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+            Item verified = getSlotFn();
+            if (verified == null || verified.IsAir || verified.type != acquired.type)
+            {
+                MagicStorageBridge.DepositOrDrop(heart, acquired, m.Owner);
+                return false;
+            }
+
+            // Anti-dupe invariant: if equipped item was consumed in-place to craft acquired, do NOT deposit old back!
+            bool consumedOld = executedPlan != null && executedPlan.UsesEquippedItem && old != null && !old.IsAir && old.type == executedPlan.EquippedItemType;
+            if (!consumedOld)
+                MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
 
             MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
             if (rec != null)
             {
-                if (wasCrafted) rec.ItemsCrafted++;
+                if (executedPlan != null && !executedPlan.IsDirectNpcBuy) rec.ItemsCrafted++;
                 else rec.GearUpgrades++;
             }
 
             if (cfg == null || cfg.ShowGuildChatUpdates)
-            {
-                string verb = wasCrafted ? "crafted" : "grabbed";
-                Main.NewText("[Guild] " + m.Name + " (" + cls + ") " + verb + " " + acquired.Name + " from Magic Storage!", GearChatColor);
-            }
+                Main.NewText(FormatAcquireMessage(m.Name, cls.ToString(), acquired, executedPlan, curName), GearChatColor);
             return true;
         }
 
-        private bool TryUpgradePickaxe(GuildMember m, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+        private bool TryUpgradePickaxe(GuildMember m, TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, TownShopSnapshot shops,
+            ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
         {
+            Item curItem = CompanionBridge.GetPickaxe(m);
+            int curType = (curItem != null && !curItem.IsAir) ? curItem.type : 0;
+            string curName = curType > 0 ? curItem.Name : "";
             int curPick = CompanionBridge.GetPickaxePower(m);
+
+            HashSet<int> inPlaceTargets = (curType > 0 && curItem != null && !curItem.favorited)
+                ? MagicStorageBridge.GetInPlaceUpgradeTargets(curType, 4)
+                : null;
+            long budget = ComputeUpgradeBudget(availCopper, reserveCopper, cfg);
+
             TieredItem bestDirect = null;
-            TieredItem bestCraft = null;
+            CraftPlan bestPlan = null;
+            int bestPlanScore = curPick;
 
             foreach (TieredItem cand in CalamityProgressionDB.Pickaxes)
             {
@@ -836,28 +924,37 @@ namespace CalamityGuildAI5
                     if (bestDirect == null || cand.Score > bestDirect.Score)
                         bestDirect = cand;
                 }
-                else if (allowCraft && cand.MinStage <= stage &&
-                         (bestCraft == null || cand.Score > bestCraft.Score) &&
-                         MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations))
+                else if (cand.MinStage <= stage && (bestDirect == null || cand.Score >= bestDirect.Score) && cand.Score >= bestPlanScore && (allowCraft || shops != null))
                 {
-                    bestCraft = cand;
+                    Item eqCand = (inPlaceTargets != null && inPlaceTargets.Contains(cand.ItemType)) ? curItem : null;
+                    CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
+                        cand.ItemType, counts, stations, shops, budget, eqCand, 3, allowCraft, shops != null);
+                    if (plan != null && (cand.Score > bestPlanScore || (cand.Score == bestPlanScore && (bestPlan == null || plan.TotalShopCopper < bestPlan.TotalShopCopper))))
+                    {
+                        bestPlanScore = cand.Score;
+                        bestPlan = plan;
+                    }
                 }
             }
 
-            // P1 FIX #8B: Compare bestDirect.Score vs bestCraft.Score instead of blindly taking weak direct pickaxe!
             Item acquired = null;
-            bool wasCrafted = false;
+            CraftPlan executedPlan = null;
 
-            if (bestDirect != null && (bestCraft == null || bestDirect.Score >= bestCraft.Score))
+            if (bestDirect != null && (bestPlan == null || bestDirect.Score >= bestPlanScore))
             {
                 acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
                 if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
                     counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
             }
-            if (acquired == null && bestCraft != null && allowCraft)
+            if (acquired == null && bestPlan != null)
             {
-                acquired = MagicStorageBridge.TryCraftFromStorage(heart, bestCraft.ItemType, counts, stations);
-                wasCrafted = acquired != null;
+                acquired = MagicStorageBridge.TryExecuteCraftPlan(heart, bestPlan, counts, reserveCopper, m.Owner);
+                if (acquired != null)
+                {
+                    executedPlan = bestPlan;
+                    if (bestPlan.TotalShopCopper > 0 || bestPlan.CoinIngredientCopper > 0)
+                        availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                }
             }
             if (acquired == null && bestDirect != null)
             {
@@ -870,24 +967,31 @@ namespace CalamityGuildAI5
                 return false;
 
             Item old = CompanionBridge.SetPickaxe(m, acquired);
-            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+            Item verified = CompanionBridge.GetPickaxe(m);
+            if (verified == null || verified.IsAir || verified.type != acquired.type)
+            {
+                MagicStorageBridge.DepositOrDrop(heart, acquired, m.Owner);
+                return false;
+            }
+
+            bool consumedOld = executedPlan != null && executedPlan.UsesEquippedItem && old != null && !old.IsAir && old.type == executedPlan.EquippedItemType;
+            if (!consumedOld)
+                MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
 
             MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
             if (rec != null)
             {
-                if (wasCrafted) rec.ItemsCrafted++;
+                if (executedPlan != null && !executedPlan.IsDirectNpcBuy) rec.ItemsCrafted++;
                 else rec.GearUpgrades++;
             }
 
             if (cfg == null || cfg.ShowGuildChatUpdates)
-            {
-                string verb = wasCrafted ? "crafted" : "grabbed";
-                Main.NewText("[Guild] " + m.Name + " " + verb + " " + acquired.Name + " (Pick " + acquired.pick + "%)!", GearChatColor);
-            }
+                Main.NewText(FormatAcquireMessage(m.Name, "", acquired, executedPlan, curName) + " (Pick " + acquired.pick + "%)", GearChatColor);
             return true;
         }
 
-        private bool TryUpgradeAccessory(GuildMember m, GuildClass cls, ClassCatalog cat, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+        private bool TryUpgradeAccessory(GuildMember m, GuildClass cls, ClassCatalog cat, TileEntity heart, Dictionary<int, int> counts,
+            CraftingContext stations, TownShopSnapshot shops, ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
         {
             var equipped = CompanionBridge.GetUnlockedAccessories(m, out List<int> slotIndices);
             if (equipped.Count == 0)
@@ -897,11 +1001,14 @@ namespace CalamityGuildAI5
             bool wearingSeraph = false;
 
             var equippedTypes = new HashSet<int>();
+            int[] slotScore = new int[equipped.Count];
+            bool[] isDefenseSlot = new bool[equipped.Count];
             int emptySlotPos = -1;
             int worstPos = -1;
             int worstScore = int.MaxValue;
             int wingsPos = -1, wingsScore = 0;
             int bootsPos = -1, bootsScore = 0;
+            int gripPos = -1, gripScore = 0;
             int defCount = 0, worstDefPos = -1, worstDefScore = int.MaxValue;
 
             for (int i = 0; i < equipped.Count; i++)
@@ -918,10 +1025,13 @@ namespace CalamityGuildAI5
 
                 if (CalamityProgressionDB.IsItemForClass(cls, it.type) && CalamityProgressionDB.TryGetTierInfo(cls, it.type, out TieredItem info))
                 {
-                    if (info.AccCat == AccCategory.Wings) { wingsPos = i; wingsScore = info.Score; }
+                    slotScore[i] = info.Score;
+                    if (CalamityProgressionDB.IsCswaGrip(it.type)) { gripPos = i; gripScore = info.Score; }
+                    else if (info.AccCat == AccCategory.Wings) { wingsPos = i; wingsScore = info.Score; }
                     else if (info.AccCat == AccCategory.Boots) { bootsPos = i; bootsScore = info.Score; }
                     else if (info.AccCat == AccCategory.Defense)
                     {
+                        isDefenseSlot[i] = true;
                         defCount++;
                         if (info.Score < worstDefScore) { worstDefScore = info.Score; worstDefPos = i; }
                     }
@@ -933,7 +1043,7 @@ namespace CalamityGuildAI5
                 }
                 else
                 {
-                    // Unknown / off-class filler accessory -> easy swap target!
+                    slotScore[i] = 12;
                     if (12 < worstScore)
                     {
                         worstScore = 12;
@@ -942,10 +1052,29 @@ namespace CalamityGuildAI5
                 }
             }
 
+            // Build Path B map: for EVERY equipped non-favorited accessory, find all craftable in-place upgrades within 4 recipe hops!
+            var inPlaceSlotByTarget = new Dictionary<int, int>();
+            for (int k = 0; k < equipped.Count; k++)
+            {
+                Item eq = equipped[k];
+                if (eq == null || eq.IsAir || eq.favorited)
+                    continue;
+                HashSet<int> targets = MagicStorageBridge.GetInPlaceUpgradeTargets(eq.type, 4);
+                foreach (int t in targets)
+                {
+                    if (!inPlaceSlotByTarget.TryGetValue(t, out int prevK) || slotScore[k] < slotScore[prevK])
+                        inPlaceSlotByTarget[t] = k;
+                }
+            }
+
+            long budget = ComputeUpgradeBudget(availCopper, reserveCopper, cfg);
+
             TieredItem chosen = null;
             int targetPos = -1;
             bool isDirect = false;
+            CraftPlan chosenPlan = null;
             int bestGain = 0;
+            long bestCost = long.MaxValue;
 
             foreach (TieredItem cand in cat.Accessories)
             {
@@ -954,80 +1083,158 @@ namespace CalamityGuildAI5
                 if (cand.AccCat == AccCategory.Boots && wearingSeraph)
                     continue;
 
-                bool directAvail = counts.TryGetValue(cand.ItemType, out int avail) && avail > 0;
-                bool craftCand = !directAvail && allowCraft && cand.MinStage <= stage &&
-                                 MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations);
-                if (!directAvail && !craftCand)
-                    continue;
-
-                int slotPos = -1;
-                int baseScore = 0;
-
-                if (cand.AccCat == AccCategory.Wings)
+                // Path A: Standard category slot selection (including CSWA 1-Grip mutual exclusivity!)
+                bool candIsGrip = CalamityProgressionDB.IsCswaGrip(cand.ItemType);
+                int stdSlotPos = -1;
+                int stdBaseScore = 0;
+                if (candIsGrip)
                 {
-                    if (wingsPos >= 0 && cand.Score > wingsScore) { slotPos = wingsPos; baseScore = wingsScore; }
-                    else if (wingsPos == -1 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
-                    else if (wingsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                    if (gripPos >= 0 && cand.Score > gripScore) { stdSlotPos = gripPos; stdBaseScore = gripScore; }
+                    else if (gripPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (gripPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                }
+                else if (cand.AccCat == AccCategory.Wings)
+                {
+                    if (wingsPos >= 0 && cand.Score > wingsScore) { stdSlotPos = wingsPos; stdBaseScore = wingsScore; }
+                    else if (wingsPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (wingsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else if (cand.AccCat == AccCategory.Boots)
                 {
-                    if (bootsPos >= 0 && cand.Score > bootsScore) { slotPos = bootsPos; baseScore = bootsScore; }
-                    else if (bootsPos == -1 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
-                    else if (bootsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                    if (bootsPos >= 0 && cand.Score > bootsScore) { stdSlotPos = bootsPos; stdBaseScore = bootsScore; }
+                    else if (bootsPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (bootsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else if (cand.AccCat == AccCategory.Defense)
                 {
-                    if (defCount >= 2 && worstDefPos >= 0 && cand.Score > worstDefScore) { slotPos = worstDefPos; baseScore = worstDefScore; }
-                    else if (defCount < 2 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
-                    else if (defCount < 2 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                    if (defCount >= 2 && worstDefPos >= 0 && cand.Score > worstDefScore) { stdSlotPos = worstDefPos; stdBaseScore = worstDefScore; }
+                    else if (defCount < 2 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (defCount < 2 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else
                 {
-                    if (emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
-                    else if (worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                    if (emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
+                    else if (worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
 
-                if (slotPos < 0)
+                // Path B: In-Place upgrade of an equipped accessory (even if an empty slot exists!)
+                int inPlacePos = -1;
+                int inPlaceBaseScore = 0;
+                if (inPlaceSlotByTarget.TryGetValue(cand.ItemType, out int k))
+                {
+                    bool catOk = true;
+                    if (candIsGrip && gripPos >= 0 && gripPos != k) catOk = false;
+                    if (cand.AccCat == AccCategory.Boots && bootsPos >= 0 && bootsPos != k) catOk = false;
+                    if (cand.AccCat == AccCategory.Wings && wingsPos >= 0 && wingsPos != k) catOk = false;
+                    if (cand.AccCat == AccCategory.Defense && defCount >= 2 && !isDefenseSlot[k]) catOk = false;
+                    if (catOk && cand.Score > slotScore[k])
+                    {
+                        inPlacePos = k;
+                        inPlaceBaseScore = slotScore[k];
+                    }
+                }
+
+                if (stdSlotPos < 0 && inPlacePos < 0)
                     continue;
 
-                int gain = cand.Score - baseScore + (directAvail ? 5 : 0);
-                if (gain > bestGain)
+                bool directAvail = counts.TryGetValue(cand.ItemType, out int avail) && avail > 0;
+
+                // Option 1: Direct free withdraw from Magic Storage
+                if (stdSlotPos >= 0 && directAvail)
                 {
-                    bestGain = gain;
-                    chosen = cand;
-                    targetPos = slotPos;
-                    isDirect = directAvail;
+                    int gain = cand.Score - stdBaseScore + 5;
+                    if (gain > bestGain || (gain == bestGain && 0L < bestCost))
+                    {
+                        bestGain = gain;
+                        bestCost = 0L;
+                        chosen = cand;
+                        targetPos = stdSlotPos;
+                        isDirect = true;
+                        chosenPlan = null;
+                    }
+                    continue;
+                }
+
+                if (cand.MinStage > stage)
+                    continue;
+
+                // Option 2: Path B In-Place Equipped Upgrade (e.g. Spectre Boots -> Lightning -> Frostspark -> Terraspark Boots!)
+                if (inPlacePos >= 0 && allowCraft && (cand.Score - inPlaceBaseScore + 2) >= bestGain)
+                {
+                    CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
+                        cand.ItemType, counts, stations, shops, budget, equipped[inPlacePos], 3, true, false);
+                    if (plan != null)
+                    {
+                        int gain = cand.Score - inPlaceBaseScore + (plan.UsesEquippedItem ? 2 : 0);
+                        if (gain > bestGain || (gain == bestGain && plan.TotalShopCopper < bestCost))
+                        {
+                            bestGain = gain;
+                            bestCost = plan.TotalShopCopper;
+                            chosen = cand;
+                            targetPos = inPlacePos;
+                            isDirect = false;
+                            chosenPlan = plan;
+                        }
+                    }
+                }
+
+                // Option 3: Path A Pure Storage/Shop Craft or Direct Town NPC Buy (e.g. Pygmy Necklace from Witch Doctor!)
+                if (stdSlotPos >= 0 && (allowCraft || shops != null) && (cand.Score - stdBaseScore) >= bestGain)
+                {
+                    CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
+                        cand.ItemType, counts, stations, shops, budget, null, 3, allowCraft, shops != null);
+                    if (plan != null)
+                    {
+                        int gain = cand.Score - stdBaseScore;
+                        if (gain > bestGain || (gain == bestGain && plan.TotalShopCopper < bestCost))
+                        {
+                            bestGain = gain;
+                            bestCost = plan.TotalShopCopper;
+                            chosen = cand;
+                            targetPos = stdSlotPos;
+                            isDirect = false;
+                            chosenPlan = plan;
+                        }
+                    }
                 }
             }
 
             if (chosen == null || targetPos < 0)
                 return false;
 
-            Item acquired = isDirect
-                ? MagicStorageBridge.WithdrawExact(heart, chosen.ItemType, 1)
-                : MagicStorageBridge.TryCraftFromStorage(heart, chosen.ItemType, counts, stations);
+            string replacedName = (equipped[targetPos] != null && !equipped[targetPos].IsAir) ? equipped[targetPos].Name : "";
+            Item acquired;
+            if (isDirect)
+            {
+                acquired = MagicStorageBridge.WithdrawExact(heart, chosen.ItemType, 1);
+                if (acquired != null && counts.ContainsKey(chosen.ItemType))
+                    counts[chosen.ItemType] = Math.Max(0, counts[chosen.ItemType] - 1);
+            }
+            else
+            {
+                acquired = MagicStorageBridge.TryExecuteCraftPlan(heart, chosenPlan, counts, reserveCopper, m.Owner);
+                if (acquired != null && (chosenPlan.TotalShopCopper > 0 || chosenPlan.CoinIngredientCopper > 0))
+                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+            }
 
             if (acquired == null || acquired.IsAir)
                 return false;
 
-            if (isDirect && counts.ContainsKey(chosen.ItemType))
-                counts[chosen.ItemType] = Math.Max(0, counts[chosen.ItemType] - 1);
-
             Item old = CompanionBridge.SetAccessory(m, slotIndices[targetPos], acquired);
-            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+            bool consumedOld = !isDirect && chosenPlan != null && chosenPlan.UsesEquippedItem &&
+                               old != null && !old.IsAir && old.type == chosenPlan.EquippedItemType;
+            if (!consumedOld)
+                MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
 
             MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
             if (rec != null)
             {
-                if (isDirect) rec.GearUpgrades++;
+                if (isDirect || (chosenPlan != null && chosenPlan.IsDirectNpcBuy)) rec.GearUpgrades++;
                 else rec.ItemsCrafted++;
             }
 
             if (cfg == null || cfg.ShowGuildChatUpdates)
-            {
-                string verb = isDirect ? "equipped" : "crafted & equipped";
-                Main.NewText("[Guild] " + m.Name + " (" + cls + ") " + verb + " " + acquired.Name + " from Magic Storage!", GearChatColor);
-            }
+                Main.NewText(FormatAcquireMessage(m.Name, cls.ToString(), acquired, isDirect ? null : chosenPlan, replacedName), GearChatColor);
             return true;
         }
 
@@ -1144,7 +1351,89 @@ namespace CalamityGuildAI5
             return used;
         }
 
-        private void TryStockPotionsAndAmmo(GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildAIConfig cfg)
+        // Provisions Asuna & Eugeo's Terramate bags with AlchemistNPCLite UltimaCake & Class/Universal/Calamity Buff Combinations!
+        // (Phantoms automatically mirror Kirito's buffs every tick via MoreAIPlayer's MirrorOwnerBeneficialBuffs!)
+        private static void TryStockTerramateAlchemistBuffs(GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts,
+            TownShopSnapshot shops, ref long availCopper, long reserveCopper, GuildAIConfig cfg)
+        {
+            if (!ModLoader.HasMod("AlchemistNPCLite"))
+                return;
+
+            // 1. Infinite UltimaCake (1 item = permanent 30-min arena stations on every boss!)
+            int cakeId = CalamityProgressionDB.ResolveItemType("AlchemistNPCLite:UltimaCake");
+            if (cakeId > 0)
+                TryProvisionSingleBuff(m, cakeId, 1, 1, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+
+            // 2. UniversalCombination (Post-ML) OR BattleCombination + Class Combination
+            int univId = CalamityProgressionDB.ResolveItemType("AlchemistNPCLite:UniversalCombination");
+            bool hasUniv = univId > 0 && TryProvisionSingleBuff(m, univId, 2, 1, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+
+            if (!hasUniv)
+            {
+                int battleId = CalamityProgressionDB.ResolveItemType("AlchemistNPCLite:BattleCombination");
+                if (battleId > 0)
+                    TryProvisionSingleBuff(m, battleId, 2, 1, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+
+                string clsComboKey = cls == GuildClass.Mage ? "AlchemistNPCLite:MageCombination"
+                                   : cls == GuildClass.Ranger ? "AlchemistNPCLite:RangerCombination"
+                                   : cls == GuildClass.Summoner ? "AlchemistNPCLite:SummonerCombination"
+                                   : "AlchemistNPCLite:TankCombination";
+                int clsComboId = CalamityProgressionDB.ResolveItemType(clsComboKey);
+                if (clsComboId > 0)
+                    TryProvisionSingleBuff(m, clsComboId, 2, 1, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+            }
+
+            // 3. CalamityCombination (stacks with UniversalCombination!)
+            int calComboId = CalamityProgressionDB.ResolveItemType("AlchemistNPCLite:CalamityCombination");
+            if (calComboId > 0)
+                TryProvisionSingleBuff(m, calComboId, 2, 1, heart, counts, shops, ref availCopper, reserveCopper, cfg);
+        }
+
+        private static bool TryProvisionSingleBuff(GuildMember m, int itemType, int targetStack, int kiritoReserve,
+            TileEntity heart, Dictionary<int, int> counts, TownShopSnapshot shops, ref long availCopper, long reserveCopper, GuildAIConfig cfg)
+        {
+            if (CompanionBridge.HasTerramateBackpackItem(m, itemType, targetStack))
+                return true;
+
+            // Prefer free spare from Magic Storage first (keeping kiritoReserve for Kirito!)
+            if (counts.TryGetValue(itemType, out int avail) && avail > kiritoReserve)
+            {
+                int take = Math.Min(targetStack, avail - kiritoReserve);
+                Item w = MagicStorageBridge.WithdrawExact(heart, itemType, take);
+                if (w != null && !w.IsAir)
+                {
+                    counts[itemType] = Math.Max(0, avail - w.stack);
+                    if (CompanionBridge.TryAddTerramateBackpackItem(m, w))
+                        return true;
+                    MagicStorageBridge.DepositOrDrop(heart, w, m.Owner);
+                }
+            }
+
+            // Otherwise buy from alive AlchemistNPCLite vendor if comfortably within budget!
+            if (shops != null && shops.CheapestByItem.TryGetValue(itemType, out ShopOffer offer))
+            {
+                long totalCost = offer.CopperPrice * targetStack;
+                long budget = ComputeUpgradeBudget(availCopper, reserveCopper, cfg);
+                if (totalCost > 0 && totalCost <= budget && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, totalCost, reserveCopper, m.Owner))
+                {
+                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                    Item bought = new Item();
+                    bought.SetDefaults(itemType);
+                    bought.stack = targetStack;
+                    if (!bought.IsAir && CompanionBridge.TryAddTerramateBackpackItem(m, bought))
+                    {
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " bought " + targetStack + "x " + bought.Name + " from " + offer.NpcName + " (" + ReforgeManager.FormatCopper(totalCost) + ")!", GearChatColor);
+                        return true;
+                    }
+                    MagicStorageBridge.DepositOrDrop(heart, bought, m.Owner);
+                }
+            }
+
+            return false;
+        }
+
+        private void TryStockPotionsAndAmmo(GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, bool allowCraft, GuildAIConfig cfg)
         {
             // 1. Healing Potions (all 6 teammates, keep 10 reserve for Kirito!)
             TopUpConsumableSlot(m, 0, CalamityProgressionDB.HealingPotionOrder, 15, 10, heart, counts);
@@ -1273,7 +1562,7 @@ namespace CalamityGuildAI5
 
             long goldCopper = heart != null ? MagicStorageBridge.GetTotalUnfavoritedCopper(heart) : 0L;
             string bridgeInfo = AntigravityBridge.Instance != null ? AntigravityBridge.Instance.LastBridgeStatus : "Offline";
-            Main.NewText("=== Calamity Guild AI v3.2 (" + st + ") ===", GuildChatColor);
+            Main.NewText("=== Calamity Guild AI v3.3 (" + st + ") ===", GuildChatColor);
             Main.NewText("Brain: " + lastBrainStatus + " | " + bridgeInfo + " | Storage: " + (heart != null ? (ReforgeManager.FormatCopper(goldCopper) + " avail") : "No Heart"), Color.LightGray);
             if (AntigravityBridge.Instance != null && !string.IsNullOrWhiteSpace(AntigravityBridge.Instance.CurrentPriorityNote))
                 Main.NewText("Priority: " + AntigravityBridge.Instance.CurrentPriorityNote, new Color(110, 245, 255));
@@ -1324,7 +1613,7 @@ namespace CalamityGuildAI5
     {
         public override CommandType Type => CommandType.Chat;
         public override string Command => "guild";
-        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|dps|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
+        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|shops|dps|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
         public override string Description => "Command your SAO Multi-Class Calamity AI Guild";
 
         private static string NormalizeName(string s)
@@ -1462,6 +1751,31 @@ namespace CalamityGuildAI5
             {
                 Main.NewText("[Guild] Consulting Slow Brain...", new Color(135, 225, 255));
                 SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito asked the SAO guild for a live plan update.", false);
+            }
+            else if (sub == "shops" || sub == "shop" || sub == "vendors")
+            {
+                TownShopSnapshot snap = TownShopBridge.GetSnapshot(me, true);
+                Main.NewText("=== Live Town NPC Shops (" + snap.Vendors.Count + " vendors · " + snap.CheapestByItem.Count + " buyable items) ===", new Color(135, 225, 255));
+                GuildStage st = CalamityProgressionDB.GetCurrentStage();
+                GuildStage maxSt = (GuildStage)Math.Min((int)GuildStage.Endgame, (int)st + 1);
+                int shownVendors = 0;
+                foreach (AliveVendorInfo v in snap.Vendors)
+                {
+                    var picks = new List<string>();
+                    foreach (ShopOffer o in v.Offers)
+                    {
+                        if (CalamityProgressionDB.TryGetGlobalTierInfo(o.ItemType, out TieredItem ti) && ti.MinStage <= maxSt)
+                            picks.Add(Lang.GetItemNameValue(o.ItemType) + " (" + ReforgeManager.FormatCopper(o.CopperPrice) + ")");
+                        else if (picks.Count < 4 && MagicStorageBridge.TryFindHighestStageUsage(o.ItemType, maxSt, out string usedFor, out _))
+                            picks.Add(Lang.GetItemNameValue(o.ItemType) + "->" + usedFor + " (" + ReforgeManager.FormatCopper(o.CopperPrice) + ")");
+                        if (picks.Count >= 4) break;
+                    }
+                    if (picks.Count > 0)
+                    {
+                        Main.NewText("- " + v.NpcName + " (x" + v.PriceMult.ToString("0.00") + "): " + string.Join(", ", picks), new Color(230, 240, 255));
+                        if (++shownVendors >= 8) break;
+                    }
+                }
             }
             else if (sub == "dps" || sub == "parse" || sub == "meters")
             {

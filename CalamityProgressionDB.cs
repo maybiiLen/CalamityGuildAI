@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
     public enum GuildStage
     {
@@ -87,6 +87,7 @@ namespace CalamityGuildAI5
         public static readonly List<int> ManaPotionOrder = new List<int>();
         public static readonly List<int> ArrowOrder = new List<int>();
         public static readonly List<int> BulletOrder = new List<int>();
+        public static readonly HashSet<int> CswaGripTypes = new HashSet<int>();
         public static readonly List<GuildGoalDef> Goals = new List<GuildGoalDef>();
 
         private static readonly Dictionary<int, TieredItem> GlobalScoreLookup = new Dictionary<int, TieredItem>();
@@ -107,17 +108,48 @@ namespace CalamityGuildAI5
 
             Minions.Clear(); Sentries.Clear(); Pickaxes.Clear(); SharedAccessories.Clear();
             HealingPotionOrder.Clear(); ManaPotionOrder.Clear(); ArrowOrder.Clear(); BulletOrder.Clear();
+            CswaGripTypes.Clear();
             Goals.Clear(); GlobalScoreLookup.Clear(); NameToTypeCache.Clear(); BossGetterCache.Clear();
 
             if (ModLoader.TryGetMod("CalamityMod", out Mod cal) && cal.Code != null)
                 downedBossSystemType = cal.Code.GetType("CalamityMod.DownedBossSystem");
 
             PopulateSummonerCatalog();
-            PopulateMultiClassCatalogs(); // From GeneratedMultiClassDB.cs (781 class items + 55 shared accs!)
+            PopulateMultiClassCatalogs(); // From GeneratedMultiClassDB.cs (781 Calamity/Vanilla items + 55 shared accs)
+            PopulateModpackCatalogs();    // From GeneratedModpackDB.cs (210 Vanilla NPC, Calamity NPC, CSWA, Clamity & CalamityHunt items!)
+            PopulateCswaGripSet();
             MergeSharedAccessoriesIntoAllClasses();
             PopulatePickaxes();
             PopulatePotionsAndAmmo();
             PopulateGoals();
+        }
+
+        private static void PopulateCswaGripSet()
+        {
+            string[] grips = new string[]
+            {
+                "CalamitySimpleWhipAddon:LeatherGrip",
+                "CalamitySimpleWhipAddon:SilkGrip",
+                "CalamitySimpleWhipAddon:RubberGrip",
+                "CalamitySimpleWhipAddon:NecromanticGrip",
+                "CalamitySimpleWhipAddon:EmperorsGrip"
+            };
+            foreach (string g in grips)
+            {
+                int id = ResolveItemType(g);
+                if (id > 0) CswaGripTypes.Add(id);
+            }
+        }
+
+        public static bool IsCswaGrip(int itemType)
+        {
+            return itemType > 0 && CswaGripTypes.Contains(itemType);
+        }
+
+        public static bool TryGetGlobalTierInfo(int itemType, out TieredItem info)
+        {
+            Initialize();
+            return GlobalScoreLookup.TryGetValue(itemType, out info);
         }
 
         public static void Reset()
@@ -405,9 +437,9 @@ namespace CalamityGuildAI5
             AddClassItem(GuildClass.Summoner, "Weapon", "Terraria:ScytheWhip", 98, GuildStage.PostPlantera);
             AddClassItem(GuildClass.Summoner, "Weapon", "Terraria:MaceWhip", 102, GuildStage.PostPlantera);
             AddClassItem(GuildClass.Summoner, "Weapon", "Terraria:RainbowWhip", 118, GuildStage.PostGolem);
-            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:AurelianSanctum", 145, GuildStage.PostProvidence);
-            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:Milkyway", 175, GuildStage.PostDoG);
-            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:CrackoftheUniverse", 205, GuildStage.Endgame);
+            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:CrackoftheUniverse", 174, GuildStage.PostDoG);
+            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:Milkyway", 208, GuildStage.Endgame);
+            AddClassItem(GuildClass.Summoner, "Weapon", "CalamitySimpleWhipAddon:AurelianSanctum", 216, GuildStage.Endgame);
 
             // Summoner Core Accessories
             AddClassAcc(GuildClass.Summoner, "CalamityMod:WulfrumBattery", 15, GuildStage.EarlyPreHM);
@@ -417,6 +449,7 @@ namespace CalamityGuildAI5
             AddClassAcc(GuildClass.Summoner, "CalamityMod:SpiritGlyph", 46, GuildStage.PostSkeletron);
             AddClassAcc(GuildClass.Summoner, "Terraria:SummonerEmblem", 62, GuildStage.EarlyHardmode);
             AddClassAcc(GuildClass.Summoner, "CalamityMod:JellyChargedBattery", 70, GuildStage.PostCryogenOrMech);
+            AddClassAcc(GuildClass.Summoner, "CalamityMod:NuclearFuelRod", 74, GuildStage.PostCryogenOrMech);
             AddClassAcc(GuildClass.Summoner, "CalamityMod:HallowedRune", 76, GuildStage.PostAllMechs);
             AddClassAcc(GuildClass.Summoner, "Terraria:HerculesBeetle", 85, GuildStage.PostPlantera);
             AddClassAcc(GuildClass.Summoner, "Terraria:NecromanticScroll", 92, GuildStage.PostPlantera);
@@ -428,7 +461,6 @@ namespace CalamityGuildAI5
             AddClassAcc(GuildClass.Summoner, "CalamityMod:PhantomicArtifact", 160, GuildStage.PostDoG);
             AddClassAcc(GuildClass.Summoner, "CalamityMod:Nucleogenesis", 165, GuildStage.PostDoG);
             AddClassAcc(GuildClass.Summoner, "CalamityMod:DarkSunRing", 172, GuildStage.PostDoG);
-            AddClassAcc(GuildClass.Summoner, "CalamityMod:NuclearFuelRod", 178, GuildStage.PostDoG);
 
             // Summoner Minion Staffs
             AddGlobal(Minions, "CalamityMod:WulfrumController", 12, GuildStage.EarlyPreHM, "Main");
@@ -471,10 +503,10 @@ namespace CalamityGuildAI5
 
             // Summoner Sentries
             AddGlobal(Sentries, "CalamityMod:RustyBeaconPrototype", 20, GuildStage.PostScourge);
+            AddGlobal(Sentries, "CalamityMod:PolypLauncher", 26, GuildStage.PostScourge);
             AddGlobal(Sentries, "Terraria:HoundiusShootius", 30, GuildStage.PostEvil);
             AddGlobal(Sentries, "Terraria:DD2BallistraTowerT1Popper", 38, GuildStage.PostEvil);
             AddGlobal(Sentries, "Terraria:QueenSpiderStaff", 60, GuildStage.EarlyHardmode);
-            AddGlobal(Sentries, "CalamityMod:PolypLauncher", 66, GuildStage.EarlyHardmode);
             AddGlobal(Sentries, "Terraria:StaffoftheFrostHydra", 98, GuildStage.PostPlantera);
             AddGlobal(Sentries, "CalamityMod:HivePod", 110, GuildStage.PostGolem);
             AddGlobal(Sentries, "CalamityMod:SpikecragStaff", 125, GuildStage.PostMoonLord);
@@ -517,6 +549,7 @@ namespace CalamityGuildAI5
         {
             AddIdIfValid(HealingPotionOrder, "CalamityMod:OmegaHealingPotion");
             AddIdIfValid(HealingPotionOrder, "CalamityMod:SupremeHealingPotion");
+            AddIdIfValid(HealingPotionOrder, "CalamityHunt:SupremeRestorationPotion");
             AddIdIfValid(HealingPotionOrder, "Terraria:SuperHealingPotion");
             AddIdIfValid(HealingPotionOrder, "Terraria:GreaterHealingPotion");
             AddIdIfValid(HealingPotionOrder, "Terraria:HealingPotion");

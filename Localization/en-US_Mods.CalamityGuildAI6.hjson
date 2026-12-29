@@ -1,12 +1,12 @@
 Mods: {
-	CalamityGuildAI5: {
+	CalamityGuildAI6: {
 		Configs: {
 			GuildAIConfig: {
-				DisplayName: Calamity Guild AI v3.2 (SAO Multi-Class)
+				DisplayName: Calamity Guild AI v3.3 (SAO Multi-Class)
 
 				Headers: {
 					FastBrain: Fast Brain (Whole-World Expeditions & Boss Rally)
-					GuildAutonomy: Autonomous Gathering, Multi-Class Gearing, Bag Offload & Reforging
+					GuildAutonomy: Autonomous Gathering, Town NPC Shopping, Boss Bags, Gearing & Reforging
 					LocalLLMSlowBrain: Antigravity Live Bridge & Local Ollama Slow Brain
 					OverlayUI: Unified 6-Portrait Bar, Quick Buttons, DPS Parse & Red Team UI
 				}
@@ -57,13 +57,13 @@ Mods: {
 				}
 
 				EnableMagicStorageAutoCraft: {
-					Label: 2-Step Magic Storage Auto-Craft & Auto-Smelt
-					Tooltip: Teammates legitimately smelt raw Ore into Bars and craft next-tier class gear using your Crafting Access stations!
+					Label: Depth-3 Auto-Craft, Auto-Smelt & In-Place Upgrades
+					Tooltip: Teammates smelt Ore -> Bars AND upgrade equipped accessories/weapons in-place (Spectre -> Lightning -> Frostspark -> Terraspark Boots, Cobalt -> Obsidian -> Ankh Shield, Volcano -> Night's Edge)!
 				}
 
 				EnableAutoCrystalsAndPotions: {
-					Label: Auto-Consume Crystals + Fallen Star Mana Craft + Potions & Ammo
-					Tooltip: Asuna & Eugeo auto-use backpack/storage Life & Mana Crystals (auto-crafting Mana Crystals from 5x Fallen Stars!), Life Fruits & Demon Heart; all 6 stock Healing/Mana potions and Rangers equip Endless Quiver/Musket Pouch or tiered ammo.
+					Label: Auto-Crystals, Fallen Star Mana, AlchemistNPC Buffs & Ammo
+					Tooltip: Asuna & Eugeo auto-use backpack/storage Life & Mana Crystals (crafting Mana Crystals from 5x Fallen Stars!), stock AlchemistNPC Buff Combos & UltimaCake; all 6 stock Healing/Mana potions and Rangers equip Endless/tiered ammo.
 				}
 
 				KiritoFirstCrystalGuard: {
@@ -73,7 +73,7 @@ Mods: {
 
 				EnableContinuousBagOffload: {
 					Label: Smart Continuous Bag & Coin Offload (All 6)
-					Tooltip: Automatically deposits & sorts ores, mats, blocks, Boss Bags, spare gear, coins, and off-class ammo (Fallen Stars/Gel/Arrows) from ALL 6 guildmates into Magic Storage every cycle!
+					Tooltip: Automatically deposits & sorts ores, mats, blocks, spare gear, coins, and off-class ammo (Fallen Stars/Gel/Arrows) from ALL 6 guildmates into Magic Storage every cycle!
 				}
 
 				EnableAutoReforge: {
@@ -81,14 +81,29 @@ Mods: {
 					Tooltip: Once Goblin Tinkerer is rescued, teammates spend unfavorited Magic Storage coins (above Kirito's reserve) to reforge weapons, accessories & ArmorReforge armor to top class prefixes!
 				}
 
+				EnableGuildBossBags: {
+					Label: Authentic Guild Boss Treasure Bags & Self-Opening (All 6)
+					Tooltip: On every Expert/Master boss kill, all 6 guildmates receive 1 authentic Boss Treasure Bag each, open them silently into Magic Storage (zero ground lag!), and auto-equip their new boss drops! Never touches Kirito's bags.
+				}
+
+				EnableNpcShopAutoBuy: {
+					Label: Live Town NPC Shopping (AlchemistNPC, Calamity & Vanilla)
+					Tooltip: Scans all alive Town NPCs (AlchemistNPC Tinkerer/YoungBrewer/Jeweler, Witch Doctor, Goblin Tinkerer, Arms Dealer, Bandit, Sea King, Archmage, Traveling Merchant) to buy direct upgrades & crafting components (Aglet, Anklet, Ice Skates, Lava Charm, Pygmy Necklace, etc.) using unfavorited Magic Storage coins!
+				}
+
+				MaxGoldPerNpcUpgrade: {
+					Label: Max Gold Per Single NPC Upgrade (0 = Unlimited)
+					Tooltip: Maximum gold a guildmate can spend on a single Town NPC gear/craft upgrade (default: 150 Gold; always respects GoldReserveForKirito).
+				}
+
 				GoldReserveForKirito: {
 					Label: Gold Reserve Kept For Kirito (Gold Coins)
-					Tooltip: Minimum unfavorited gold kept untouched in Magic Storage so guild auto-reforging never drains Kirito's wallet (default: 25 Gold).
+					Tooltip: Minimum unfavorited gold kept untouched in Magic Storage so guild shopping & auto-reforging never drains Kirito's wallet (default: 25 Gold).
 				}
 
 				EnableAntigravityBridge: {
 					Label: Direct Antigravity Live Brain Bridge
-					Tooltip: Exports live guild state & boss parses to CalamityGuildBridge/state.json every 10s and hot-polls orders.json every 1s so Antigravity can directly command biomes, actions & live SAO chat!
+					Tooltip: Exports live guild state, alive Town NPC shops & boss parses to CalamityGuildBridge/state.json every 10s and hot-polls orders.json every 1s!
 				}
 
 				EnableOllamaSlowBrain: {
@@ -138,7 +153,7 @@ Mods: {
 
 				ShowGuildChatUpdates: {
 					Label: Show Guild Chat Updates
-					Tooltip: Announces biome hauls, reforges, bag offloads, class gear crafts/upgrades, crystal uses, post-boss cheers, and live Brain plans.
+					Tooltip: Announces Boss Bag pulls, Town NPC purchases, in-place upgrades, reforges, bag offloads, and live Brain plans.
 				}
 
 				ShowRaidDpsParse: {

@@ -8,9 +8,9 @@ CSC_EXE = os.environ.get('CSC_EXE', r'C:\Program Files (x86)\Microsoft Visual St
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 MODS_DIR = os.path.abspath(os.path.join(SRC_DIR, '..', '..', 'Mods'))
 
-MOD_NAME = 'CalamityGuildAI5'
-MOD_VERSION = '3.2.0'
-DISPLAY_NAME = 'Calamity Guild AI v3.2 (SAO Multi-Class)'
+MOD_NAME = 'CalamityGuildAI6'
+MOD_VERSION = '3.3.0'
+DISPLAY_NAME = 'Calamity Guild AI v3.3 (SAO Multi-Class)'
 TML_VERSION = '2026.10.3.1'
 
 out_dll = os.path.join(SRC_DIR, f'{MOD_NAME}.dll')
@@ -81,7 +81,7 @@ def build():
         return bytes(out) + b
 
     info_bytes = (
-        wstr('sortAfter') + wstr('CalamityMod') + wstr('CalamitySimpleWhipAddon') + wstr('MagicStorage') + wstr('MoreAIPlayer') + wstr('AICompanion') + wstr('AnimeOverhaul') + wstr('ArmorReforge') + b'\x00' +
+        wstr('sortAfter') + wstr('CalamityMod') + wstr('CalamitySimpleWhipAddon') + wstr('Clamity') + wstr('CalamityHunt') + wstr('AlchemistNPCLite') + wstr('Fargowiltas') + wstr('MagicStorage') + wstr('MoreAIPlayer') + wstr('AICompanion') + wstr('AnimeOverhaul') + wstr('ArmorReforge') + b'\x00' +
         wstr('author') + wstr('Kirito') +
         wstr('version') + wstr(MOD_VERSION) +
         wstr('displayName') + wstr(DISPLAY_NAME) +

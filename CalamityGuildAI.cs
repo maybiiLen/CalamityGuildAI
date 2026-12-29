@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
-    public class CalamityGuildAI5 : Mod
+    public class CalamityGuildAI6 : Mod
     {
     }
 
@@ -66,6 +66,17 @@ namespace CalamityGuildAI5
 
         [DefaultValue(true)]
         public bool EnableAutoReforge;
+
+        [DefaultValue(true)]
+        public bool EnableGuildBossBags;
+
+        [DefaultValue(true)]
+        public bool EnableNpcShopAutoBuy;
+
+        [Range(0, 500)]
+        [DefaultValue(150)]
+        [Slider]
+        public int MaxGoldPerNpcUpgrade;
 
         [Range(0, 500)]
         [DefaultValue(25)]

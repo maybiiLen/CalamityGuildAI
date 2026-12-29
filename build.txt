@@ -1,4 +1,4 @@
-displayName = Calamity Guild AI v3.2 (SAO Multi-Class)
+displayName = Calamity Guild AI v3.3 (SAO Multi-Class)
 author = Kirito
-version = 3.2.0
-sortAfter = CalamityMod, CalamitySimpleWhipAddon, MagicStorage, MoreAIPlayer, AICompanion, AnimeOverhaul, ArmorReforge
+version = 3.3.0
+sortAfter = CalamityMod, CalamitySimpleWhipAddon, Clamity, CalamityHunt, AlchemistNPCLite, Fargowiltas, MagicStorage, MoreAIPlayer, AICompanion, AnimeOverhaul, ArmorReforge

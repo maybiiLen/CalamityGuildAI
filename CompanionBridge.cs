@@ -8,7 +8,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI5
+namespace CalamityGuildAI6
 {
     public class GuildMember
     {
@@ -482,6 +482,29 @@ namespace CalamityGuildAI5
             return old;
         }
 
+        public static Item GetPickaxe(GuildMember m)
+        {
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                    if (inv != null)
+                        for (int i = 1; i < Math.Min(9, inv.Length); i++)
+                            if (inv[i] != null && !inv[i].IsAir && inv[i].pick > 0)
+                                return inv[i];
+                }
+                else
+                {
+                    Item[] hb = moreHotbarProp.GetValue(m.RawProfile) as Item[];
+                    if (hb != null && hb.Length > 5 && hb[5] != null && !hb[5].IsAir)
+                        return hb[5];
+                }
+            }
+            catch { }
+            return null;
+        }
+
         public static int GetPickaxePower(GuildMember m)
         {
             int best = 35;
@@ -851,6 +874,98 @@ namespace CalamityGuildAI5
             return used;
         }
 
+        // Check if Terramate already holds at least minStack of itemType in backpack [10..49], or insert a fresh buff potion/UltimaCake cleanly!
+        public static bool HasTerramateBackpackItem(GuildMember m, int itemType, int minStack)
+        {
+            if (m == null || !m.IsTerramate || m.RawProfile == null || tmateInvField == null || itemType <= 0)
+                return false;
+            try
+            {
+                Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                if (inv == null) return false;
+                int total = 0;
+                for (int i = 10; i < Math.Min(50, inv.Length); i++)
+                {
+                    if (inv[i] != null && !inv[i].IsAir && inv[i].type == itemType)
+                        total += inv[i].stack;
+                }
+                return total >= minStack;
+            }
+            catch { return false; }
+        }
+
+        public static bool TryAddTerramateBackpackItem(GuildMember m, Item item)
+        {
+            if (m == null || !m.IsTerramate || m.RawProfile == null || tmateInvField == null || item == null || item.IsAir)
+                return false;
+            try
+            {
+                Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                if (inv == null || inv.Length < 50) return false;
+                // First merge into an existing stack of same type
+                for (int i = 10; i < 50; i++)
+                {
+                    if (inv[i] != null && !inv[i].IsAir && inv[i].type == item.type && inv[i].stack < inv[i].maxStack)
+                    {
+                        int add = Math.Min(item.stack, inv[i].maxStack - inv[i].stack);
+                        inv[i].stack += add;
+                        item.stack -= add;
+                        if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = inv[i];
+                        if (item.stack <= 0) return true;
+                    }
+                }
+                // Otherwise put into first empty backpack slot
+                for (int i = 10; i < 50; i++)
+                {
+                    if (inv[i] == null || inv[i].IsAir)
+                    {
+                        inv[i] = item;
+                        if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = item;
+                        if (m.Body != null && tmateRefreshBagMethod != null)
+                            tmateRefreshBagMethod.Invoke(null, new object[] { m.Body, m.RawProfile });
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        // Consume 1 matching item (e.g. a Terramate-awarded Boss Bag) from Terramate's backpack so BossLootManager never duplicates it!
+        public static bool ConsumeOneTerramateBackpackItem(Player owner, int who, int itemType)
+        {
+            EnsureResolved();
+            if (owner == null || tmateOfMethod == null || tmateInvField == null || itemType <= 0)
+                return false;
+            try
+            {
+                object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                if (cp == null) return false;
+                Item[] inv = tmateInvField.GetValue(cp) as Item[];
+                if (inv == null) return false;
+                int slot = who == 0 ? 254 : 253;
+                IsActiveCompanion(slot, out Player body);
+                for (int i = 10; i < Math.Min(50, inv.Length); i++)
+                {
+                    Item it = inv[i];
+                    if (it != null && !it.IsAir && !it.favorited && it.type == itemType && it.stack > 0)
+                    {
+                        it.stack--;
+                        if (it.stack <= 0)
+                        {
+                            inv[i] = new Item();
+                            if (body != null && i < body.inventory.Length) body.inventory[i] = inv[i];
+                        }
+                        if (body != null && tmateRefreshBagMethod != null)
+                            tmateRefreshBagMethod.Invoke(null, new object[] { body, cp });
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         // v3.1 Smart Continuous Bag Offload + Sort for BOTH Terramate & MoreAIPlayer Phantoms!
         // Offloads ores, mats, blocks, Treasure Bags, spare gear, coins ([50..53]), and off-class ammo (Fallen Stars, Gel, stray arrows!)
         public static int TryOffloadMemberBag(GuildMember m, GuildClass cls, TileEntity heart)
@@ -925,7 +1040,21 @@ namespace CalamityGuildAI5
                     if (!keptAxe && it.axe > 0) { keptAxe = true; continue; }
                     if (!keptHammer && it.hammer > 0) { keptHammer = true; continue; }
 
-                    // Offload EVERYTHING else (ores, mats, blocks, Boss Bags, spare gear/weapons/accs, extra potions, Fallen Stars!)
+                    // If EnableGuildBossBags is active, open any unfavorited Boss Treasure Bags directly from Terramate's backpack instead of storing them unopened!
+                    var cfg = GuildAIConfig.Instance;
+                    if ((cfg == null || cfg.EnableGuildBossBags) && it.type > 0 && it.type < ItemID.Sets.BossBag.Length && ItemID.Sets.BossBag[it.type])
+                    {
+                        int bagId = it.type;
+                        int qty = it.stack;
+                        inv[i] = new Item();
+                        if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = inv[i];
+                        for (int b = 0; b < qty; b++)
+                            BossLootManager.OpenBagForMember(m.Owner, m.Name, bagId, heart, cfg);
+                        offloaded++;
+                        continue;
+                    }
+
+                    // Offload EVERYTHING else (ores, mats, blocks, spare gear/weapons/accs, extra potions, Fallen Stars!)
                     if (DepositSlotToStorage(heart, inv, i, m.Body))
                         offloaded++;
                 }
