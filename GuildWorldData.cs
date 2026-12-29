@@ -84,9 +84,8 @@ namespace CalamityGuildAI6
             if (string.IsNullOrWhiteSpace(name))
                 return GuildClass.Summoner;
             string n = name.Trim().ToLowerInvariant();
-            if (n == "asuna" || n == "alice") return GuildClass.Melee;
-            if (n == "eugeo" || n == "leafa") return GuildClass.Mage;
-            if (n == "sinon") return GuildClass.Ranger;
+            if (n == "asuna" || n == "eugeo" || n == "leafa") return GuildClass.Mage;
+            if (n == "sinon" || n == "alice") return GuildClass.Ranger;
             if (n == "yuuki") return GuildClass.Rogue;
             return GuildClass.Summoner; // Silica, Yui, etc.
         }

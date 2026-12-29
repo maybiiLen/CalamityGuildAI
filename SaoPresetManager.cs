@@ -32,11 +32,11 @@ namespace CalamityGuildAI6
 
         private static readonly SaoCharDef[] PhantomPresets = new SaoCharDef[]
         {
-            // 1. Alice (Integrity Knight Synthesis Thirty — Melee Tank/Bruiser)
+            // 1. Alice (Integrity Knight — Ranger Backline DPS!)
             new SaoCharDef
             {
                 Name = "Alice",
-                Class = GuildClass.Melee,
+                Class = GuildClass.Ranger,
                 SkinVariant = 9, // FemaleDress
                 Hair = 51,       // Long blonde braided style
                 HairColor = new Color(248, 214, 92),
@@ -173,11 +173,11 @@ namespace CalamityGuildAI6
                 {
                     if (m.TerramateWho == 0)
                     {
-                        GuildWorldData.Instance?.SetClass(m, GuildClass.Melee);
-                        CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Melee);
+                        GuildWorldData.Instance?.SetClass(m, GuildClass.Mage);
+                        CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Mage);
                         if (applyAsunaVanity)
                             TryApplyAnimeOverhaulToTerramate(m, "AsunaHead", "Asuna", "AsunaLegs");
-                        summary.Add(m.Name + "=Melee");
+                        summary.Add(m.Name + "=Mage");
                     }
                     else
                     {
