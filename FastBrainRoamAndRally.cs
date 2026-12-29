@@ -1,0 +1,1253 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Microsoft.Xna.Framework;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using Terraria;
+using Terraria.ID;
+using Terraria.ModLoader;
+
+namespace CalamityGuildAI3
+{
+    public class GuildBossTracker : GlobalNPC
+    {
+        public static bool BossKilledThisEncounter;
+        public static string LastKilledBossName = "";
+
+        public override void OnKill(NPC npc)
+        {
+            if (npc == null)
+                return;
+            if (npc.boss || npc.type == NPCID.EaterofWorldsHead)
+            {
+                BossKilledThisEncounter = true;
+                LastKilledBossName = !string.IsNullOrWhiteSpace(npc.GivenOrTypeName) ? npc.GivenOrTypeName : "the boss";
+            }
+        }
+    }
+
+    public class FastBrainRoamAndRally : ModSystem
+    {
+        private const float RallyThreshold = 35f * 16f;
+        internal static readonly Color RallyColor = new Color(255, 88, 88);
+
+        private bool bossWasAlive;
+        private int returnToRoamTimer;
+        private int mapRevealTick;
+
+        private struct SavedPhantomMode
+        {
+            public int Mode;
+            public bool WheelActive;
+        }
+        private readonly Dictionary<int, SavedPhantomMode> ralliedPrevMode = new Dictionary<int, SavedPhantomMode>();
+        private readonly Dictionary<int, int> ralliedPrevTmateIntent = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> ScoutDirection = new Dictionary<int, int>();
+
+        private class ExpeditionState
+        {
+            public string GoalId;
+            public Vector2 TargetPos;
+            public Vector2 TrackedPos;
+            public bool HasTrackedPos;
+            public int DwellTicks;
+            public int RetargetTicks;
+            public bool Arrived;
+        }
+        private readonly Dictionary<int, ExpeditionState> expeditions = new Dictionary<int, ExpeditionState>();
+
+        // MoreAIPlayer reflection handles
+        private Type companionPlayerType;
+        private PropertyInfo profilesProp;
+        private PropertyInfo profileIdProp;
+        private FieldInfo profileModeField;
+        private FieldInfo profileWheelActiveField;
+        private FieldInfo profileWorkModeField;
+        private FieldInfo profileExploreCmdField;
+        private Type companionModeEnumType;
+        private object modeAttackValue;
+        private object modeFreeRoamValue;
+        private MethodInfo getBySlotMethod;
+        private MethodInfo tryGetContextMethod;
+        private MethodInfo freeRoamWanderMethod;
+
+        // Terramate reflection handles
+        private Type tmatePlayerType;
+        private MethodInfo tmateOfMethod;
+        private FieldInfo tmateIntentField;
+        private FieldInfo tmateEffectiveIntentField;
+        private FieldInfo tmateBrainBodyField;
+        private FieldInfo tmateBrainCpField;
+        private Type tmateIntentEnumType;
+        private object tmateIntentFollowValue;
+        private object tmateIntentExploreValue;
+        private object tmateIntentBossValue;
+
+        private delegate Vector2 OrigPickFreeRoamGoal(Player me, Vector2 home, float ownerDistance, Rectangle? commandArea);
+        private delegate void OrigFollowOwner(object brain, Player me, Player owner, float sideOffset, float idleReachX, int squadOrdinal, int squadCount, float spreadSpacing);
+        private delegate bool OrigUpdateStuck(object brain, Player me, Player owner);
+        private delegate void OrigTeleportBeside(object brain, Player me, Player owner);
+        private delegate bool OrigTeleportNearOwner(object brain, Player me, Player owner);
+        private delegate bool OrigUseWormhole(object brain, string reason, bool manual);
+        private delegate void OrigBrainNoArg(object brain);
+
+        public static FastBrainRoamAndRally Instance { get; private set; }
+
+        private static bool IsWholeWorldEnabled()
+        {
+            var cfg = GuildAIConfig.Instance;
+            return cfg == null || (cfg.EnableFreeRoam && cfg.WholeWorldRoam);
+        }
+
+        private static float GetRoamLeashPx()
+        {
+            var cfg = GuildAIConfig.Instance;
+            if (cfg != null && !cfg.EnableFreeRoam)
+                return 40f * 16f;
+            if (cfg == null || cfg.WholeWorldRoam)
+                return Math.Max(4200, Main.maxTilesX) * 16f;
+            return Math.Clamp(cfg.RoamRadiusTiles, 80, 500) * 16f;
+        }
+
+        private static float GetTeleportDistPx()
+        {
+            return GetRoamLeashPx() + 200f * 16f;
+        }
+
+        public override void Load()
+        {
+            Instance = this;
+        }
+
+        public override void Unload()
+        {
+            Instance = null;
+            ScoutDirection.Clear();
+            expeditions.Clear();
+            ralliedPrevMode.Clear();
+            ralliedPrevTmateIntent.Clear();
+            WorldBiomeLocator.Reset();
+        }
+
+        public override void OnWorldUnload()
+        {
+            bossWasAlive = false;
+            returnToRoamTimer = 0;
+            GuildBossTracker.BossKilledThisEncounter = false;
+            GuildBossTracker.LastKilledBossName = "";
+            ralliedPrevMode.Clear();
+            ralliedPrevTmateIntent.Clear();
+            ScoutDirection.Clear();
+            expeditions.Clear();
+            WorldBiomeLocator.Reset();
+        }
+
+        public override void PostSetupContent()
+        {
+            if (Main.dedServ)
+                return;
+
+            PatchMoreAIPlayer();
+            PatchTerramate();
+        }
+
+        private void PatchMoreAIPlayer()
+        {
+            try
+            {
+                if (!ModLoader.TryGetMod("MoreAIPlayer", out Mod moreAi) || moreAi.Code == null)
+                    return;
+
+                Assembly asm = moreAi.Code;
+                BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+                companionPlayerType = asm.GetType("MoreAIPlayer.Companion.CompanionPlayer");
+                Type profileType = asm.GetType("MoreAIPlayer.Companion.CompanionProfile");
+                companionModeEnumType = asm.GetType("MoreAIPlayer.Companion.CompanionMode");
+                Type entitySysType = asm.GetType("MoreAIPlayer.Companion.CompanionEntitySystem");
+                Type instanceType = asm.GetType("MoreAIPlayer.Companion.CompanionInstance");
+                Type brainType = asm.GetType("MoreAIPlayer.Companion.AI.CompanionBrain");
+
+                if (companionPlayerType != null && profileType != null && companionModeEnumType != null)
+                {
+                    profilesProp = companionPlayerType.GetProperty("Profiles", any);
+                    profileIdProp = profileType.GetProperty("Id", any);
+                    profileModeField = profileType.GetField("Mode", any);
+                    profileWheelActiveField = profileType.GetField("WheelCommandsActive", any);
+                    profileWorkModeField = profileType.GetField("WorkMode", any);
+                    profileExploreCmdField = profileType.GetField("ExplorationCommand", any);
+                    modeAttackValue = Enum.ToObject(companionModeEnumType, 0);
+                    modeFreeRoamValue = Enum.ToObject(companionModeEnumType, 6);
+                }
+
+                if (entitySysType != null)
+                    getBySlotMethod = entitySysType.GetMethod("GetBySlot", any);
+                if (instanceType != null)
+                    tryGetContextMethod = instanceType.GetMethod("TryGetContext", any);
+
+                if (brainType == null)
+                    return;
+
+                int patched = 0;
+
+                freeRoamWanderMethod = brainType.GetMethod("FreeRoamWander", any);
+                if (freeRoamWanderMethod != null)
+                {
+                    MonoModHooks.Modify(freeRoamWanderMethod, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(640f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetRoamLeashPx);
+                        }
+                        c.Index = 0;
+                        while (c.TryGotoNext(i => i.MatchLdcI4(300)))
+                            c.Next.Operand = 900;
+                    });
+                    patched++;
+                }
+
+                MethodInfo pickGoal = brainType.GetMethod("PickFreeRoamGoal", any);
+                if (pickGoal != null)
+                {
+                    MonoModHooks.Add(pickGoal, (Func<OrigPickFreeRoamGoal, Player, Vector2, float, Rectangle?, Vector2>)DetourPickFreeRoamGoal);
+                    patched++;
+                }
+
+                MethodInfo followOwner = brainType.GetMethod("FollowOwner", any);
+                if (followOwner != null && freeRoamWanderMethod != null && getBySlotMethod != null && tryGetContextMethod != null)
+                {
+                    MonoModHooks.Add(followOwner, (Action<OrigFollowOwner, object, Player, Player, float, float, int, int, float>)DetourFollowOwner);
+                    patched++;
+                }
+
+                MethodInfo updateMethod = brainType.GetMethod("Update", any);
+                if (updateMethod != null)
+                {
+                    MonoModHooks.Modify(updateMethod, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(640f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetRoamLeashPx);
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo tpPolicy = brainType.GetMethod("UpdateTeleportPolicy", any);
+                if (tpPolicy != null)
+                {
+                    MonoModHooks.Modify(tpPolicy, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(800f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetTeleportDistPx);
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo vertRescue = brainType.GetMethod("UpdateVerticalFollowRescue", any);
+                if (vertRescue != null)
+                {
+                    MonoModHooks.Modify(vertRescue, il =>
+                    {
+                        var c = new ILCursor(il);
+                        ILLabel runOrig = c.DefineLabel();
+                        c.Emit(OpCodes.Ldarg_3);
+                        c.Emit(OpCodes.Ldc_I4_5);
+                        c.Emit(OpCodes.Blt_S, runOrig);
+                        c.Emit(OpCodes.Ldc_I4_0);
+                        c.Emit(OpCodes.Ret);
+                        c.MarkLabel(runOrig);
+                    });
+                    patched++;
+                }
+
+                MethodInfo stuckDet = brainType.GetMethod("UpdateStuckDetection", any);
+                if (stuckDet != null)
+                {
+                    MonoModHooks.Add(stuckDet, (Func<OrigUpdateStuck, object, Player, Player, bool>)DetourUpdateStuckDetection);
+                    patched++;
+                }
+
+                MethodInfo tpBeside = brainType.GetMethod("TeleportBeside", any);
+                if (tpBeside != null)
+                {
+                    MonoModHooks.Add(tpBeside, (Action<OrigTeleportBeside, object, Player, Player>)DetourTeleportBeside);
+                    patched++;
+                }
+
+                MethodInfo tpNear = brainType.GetMethod("TeleportNearOwnerSafely", any);
+                if (tpNear != null)
+                {
+                    MonoModHooks.Add(tpNear, (Func<OrigTeleportNearOwner, object, Player, Player, bool>)DetourTeleportNearOwner);
+                    patched++;
+                }
+
+                Mod.Logger.Info("CalamityGuildAI3: Patched " + patched + "/9 MoreAIPlayer Fast-Brain methods.");
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn("CalamityGuildAI3: MoreAIPlayer patch skipped: " + ex.Message);
+            }
+        }
+
+        private void PatchTerramate()
+        {
+            try
+            {
+                if (!ModLoader.TryGetMod("AICompanion", out Mod tmate) || tmate.Code == null)
+                    return;
+
+                Assembly asm = tmate.Code;
+                Type brainType = asm.GetType("AICompanion.Common.AI.CompanionBrain");
+                tmatePlayerType = asm.GetType("AICompanion.Common.Players.CompanionPlayer");
+                tmateIntentEnumType = asm.GetType("AICompanion.Common.Intent");
+                if (brainType == null)
+                    return;
+
+                BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+                tmateBrainBodyField = brainType.GetField("body", any);
+                tmateBrainCpField = brainType.GetField("cp", any);
+                if (tmatePlayerType != null)
+                {
+                    tmateOfMethod = tmatePlayerType.GetMethod("Of", BindingFlags.Public | BindingFlags.Static, null, new Type[] { typeof(Player), typeof(int) }, null);
+                    tmateIntentField = tmatePlayerType.GetField("Intent", any);
+                    tmateEffectiveIntentField = tmatePlayerType.GetField("EffectiveIntent", any);
+                }
+                if (tmateIntentEnumType != null)
+                {
+                    tmateIntentFollowValue = Enum.ToObject(tmateIntentEnumType, 1);  // Intent.Follow
+                    tmateIntentExploreValue = Enum.ToObject(tmateIntentEnumType, 4); // Intent.Explore
+                    tmateIntentBossValue = Enum.ToObject(tmateIntentEnumType, 5);    // Intent.Boss
+                }
+
+                int patched = 0;
+
+                MethodInfo execExplore = brainType.GetMethod("ExecuteExplore", any);
+                if (execExplore != null)
+                {
+                    MonoModHooks.Modify(execExplore, il =>
+                    {
+                        var c = new ILCursor(il);
+                        if (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(640f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetRoamLeashPx);
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo pickExplore = brainType.GetMethod("PickExploreGoal", any);
+                if (pickExplore != null)
+                {
+                    MonoModHooks.Modify(pickExplore, il =>
+                    {
+                        var c = new ILCursor(il);
+                        if (c.TryGotoNext(MoveType.After, i => i.MatchLdcI4(35)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<int>>(() => (int)(GetRoamLeashPx() / 16f));
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo decide = brainType.GetMethod("Decide", any);
+                if (decide != null)
+                {
+                    MonoModHooks.Modify(decide, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(960f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(() => GetRoamLeashPx() + 320f);
+                        }
+                        c.Index = 0;
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(1360f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(() => GetRoamLeashPx() + 960f);
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo farAway = brainType.GetMethod("HandleFarAway", any);
+                if (farAway != null)
+                {
+                    MonoModHooks.Modify(farAway, il =>
+                    {
+                        var c = new ILCursor(il);
+                        if (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(1760f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetTeleportDistPx);
+                        }
+                    });
+                    patched++;
+                }
+
+                MethodInfo checkCond = brainType.GetMethod("CheckCondition", any);
+                Type gambitType = asm.GetType("AICompanion.Common.Gambit");
+                Type condEnumType = asm.GetType("AICompanion.Common.GambitCondition");
+                if (checkCond != null && gambitType != null && condEnumType != null)
+                {
+                    FieldInfo condField = gambitType.GetField("Condition", any);
+                    FieldInfo paramField = gambitType.GetField("Param", any);
+                    int playerFarEnumVal = Convert.ToInt32(Enum.Parse(condEnumType, "PlayerFartherThan"));
+                    if (condField != null && paramField != null)
+                    {
+                        MonoModHooks.Modify(checkCond, il =>
+                        {
+                            var c = new ILCursor(il);
+                            if (c.TryGotoNext(MoveType.After, i => i.MatchLdfld(paramField)))
+                            {
+                                c.Emit(OpCodes.Ldarg_1);
+                                c.EmitDelegate<Func<int, object, int>>((paramVal, gambitObj) =>
+                                {
+                                    var cfg = GuildAIConfig.Instance;
+                                    if (cfg != null && cfg.EnableFreeRoam && gambitObj != null && paramVal >= 45 && paramVal <= 60 && !IsAnyBossAlive())
+                                    {
+                                        object cond = condField.GetValue(gambitObj);
+                                        if (cond != null && Convert.ToInt32(cond) == playerFarEnumVal)
+                                            return (int)(GetRoamLeashPx() / 16f);
+                                    }
+                                    return paramVal;
+                                });
+                            }
+                        });
+                        patched++;
+                    }
+                }
+
+                MethodInfo useWormhole = brainType.GetMethod("UseWormhole", any);
+                if (useWormhole != null)
+                {
+                    MonoModHooks.Add(useWormhole, (Func<OrigUseWormhole, object, string, bool, bool>)DetourUseWormhole);
+                    patched++;
+                }
+
+                MethodInfo freezeWd = brainType.GetMethod("FreezeWatchdog", any);
+                if (freezeWd != null)
+                {
+                    MonoModHooks.Add(freezeWd, (Action<OrigBrainNoArg, object>)DetourTerramateReturnBlock);
+                    patched++;
+                }
+
+                MethodInfo doReturn = brainType.GetMethod("DoReturn", any);
+                if (doReturn != null)
+                {
+                    MonoModHooks.Add(doReturn, (Action<OrigBrainNoArg, object>)DetourTerramateReturnBlock);
+                    patched++;
+                }
+
+                Mod.Logger.Info("CalamityGuildAI3: Patched " + patched + "/8 Terramate Fast-Brain methods.");
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn("CalamityGuildAI3: Terramate patch skipped: " + ex.Message);
+            }
+        }
+
+        private bool IsPhantomRoaming(Player me)
+        {
+            if (me == null || getBySlotMethod == null || tryGetContextMethod == null)
+                return false;
+            try
+            {
+                object inst = getBySlotMethod.Invoke(null, new object[] { me.whoAmI });
+                if (inst == null) return false;
+                object[] args = new object[] { null, null };
+                if (!(bool)tryGetContextMethod.Invoke(inst, args) || args[1] == null)
+                    return false;
+                return IsProfileRoaming(args[1]);
+            }
+            catch { return false; }
+        }
+
+        private bool IsProfileRoaming(object profile)
+        {
+            if (profile == null || profileModeField == null)
+                return false;
+            int mode = Convert.ToInt32(profileModeField.GetValue(profile));
+            if (mode == 6) return true;
+            if (mode == 5 && IsWheelFreeExplore(profile)) return true;
+            return false;
+        }
+
+        private bool IsTerramateExploring(object cp)
+        {
+            if (cp == null || tmateIntentField == null)
+                return false;
+            try
+            {
+                return Convert.ToInt32(tmateIntentField.GetValue(cp)) == 4; // Intent.Explore
+            }
+            catch { return false; }
+        }
+
+        private bool IsMemberExploring(GuildMember m)
+        {
+            if (m == null || m.Body == null || m.Body.dead)
+                return false;
+            return m.IsTerramate ? IsTerramateExploring(m.RawProfile) : IsProfileRoaming(m.RawProfile);
+        }
+
+        private bool DetourUpdateStuckDetection(OrigUpdateStuck orig, object brain, Player me, Player owner)
+        {
+            var cfg = GuildAIConfig.Instance;
+            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
+                return false;
+            return orig(brain, me, owner);
+        }
+
+        private void DetourTeleportBeside(OrigTeleportBeside orig, object brain, Player me, Player owner)
+        {
+            var cfg = GuildAIConfig.Instance;
+            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
+                return;
+            orig(brain, me, owner);
+        }
+
+        private bool DetourTeleportNearOwner(OrigTeleportNearOwner orig, object brain, Player me, Player owner)
+        {
+            var cfg = GuildAIConfig.Instance;
+            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
+                return false;
+            return orig(brain, me, owner);
+        }
+
+        private bool DetourUseWormhole(OrigUseWormhole orig, object brain, string reason, bool manual)
+        {
+            try
+            {
+                Player body = (brain != null && tmateBrainBodyField != null) ? tmateBrainBodyField.GetValue(brain) as Player : null;
+
+                // P0 FIX #3: Manual "Bring to me (G)" clears tracked expedition pos so they don't snap back!
+                if (manual && body != null && expeditions.TryGetValue(body.whoAmI, out ExpeditionState mSt))
+                    mSt.HasTrackedPos = false;
+
+                var cfg = GuildAIConfig.Instance;
+                if (!manual && (cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && brain != null)
+                {
+                    bool drowning = !string.IsNullOrEmpty(reason) &&
+                        (reason.IndexOf("air", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         reason.IndexOf("sem ar", StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (!drowning)
+                    {
+                        object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
+                        if (body != null && !body.dead && IsTerramateExploring(cp))
+                            return false;
+                    }
+                }
+            }
+            catch { }
+            return orig(brain, reason, manual);
+        }
+
+        private void DetourTerramateReturnBlock(OrigBrainNoArg orig, object brain)
+        {
+            try
+            {
+                if (IsWholeWorldEnabled() && !IsAnyBossAlive() && brain != null)
+                {
+                    object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
+                    Player body = tmateBrainBodyField != null ? tmateBrainBodyField.GetValue(brain) as Player : null;
+                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                        return;
+                }
+            }
+            catch { }
+            orig(brain);
+        }
+
+        private Vector2 DetourPickFreeRoamGoal(OrigPickFreeRoamGoal orig, Player me, Vector2 home, float ownerDistance, Rectangle? commandArea)
+        {
+            try
+            {
+                var cfg = GuildAIConfig.Instance;
+                if (me == null || (cfg != null && !cfg.EnableFreeRoam))
+                    return orig(me, home, ownerDistance, commandArea);
+
+                if (expeditions.TryGetValue(me.whoAmI, out ExpeditionState st))
+                {
+                    int stepDir = st.TargetPos.X >= me.Center.X ? 1 : -1;
+                    int tx = Math.Clamp((int)(me.Center.X / 16f) + stepDir * 24, 60, Main.maxTilesX - 60);
+                    int ty = (int)(me.Bottom.Y / 16f);
+                    if (TryFindStandableGround(tx, ty, 50, out int gy))
+                        return new Vector2(tx * 16f + 8f, gy * 16f);
+                }
+
+                if (!ScoutDirection.TryGetValue(me.whoAmI, out int dir) || dir == 0)
+                    dir = (me.whoAmI % 2 == 0) ? 1 : -1;
+
+                float maxDist = GetRoamLeashPx() - 20f * 16f;
+                int meTileX = (int)(me.Center.X / 16f);
+                int meTileY = (int)(me.Bottom.Y / 16f);
+
+                if (ownerDistance > maxDist) dir = home.X >= me.Center.X ? 1 : -1;
+                else if (meTileX < 120) dir = 1;
+                else if (meTileX > Main.maxTilesX - 120) dir = -1;
+                else if (Main.rand.NextBool(14)) dir = -dir;
+
+                int[] steps = new int[] { 32, 24, 16 };
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    foreach (int step in steps)
+                    {
+                        int tx = Math.Clamp(meTileX + dir * step, 60, Main.maxTilesX - 60);
+                        if (TryFindStandableGround(tx, meTileY, 55, out int groundY))
+                        {
+                            ScoutDirection[me.whoAmI] = dir;
+                            return new Vector2(tx * 16f + 8f, groundY * 16f);
+                        }
+                    }
+                    dir = -dir;
+                }
+                ScoutDirection[me.whoAmI] = dir;
+            }
+            catch { }
+            return orig(me, home, ownerDistance, commandArea);
+        }
+
+        private static bool TryFindStandableGround(int tx, int startY, int maxScan, out int standY)
+        {
+            standY = startY;
+            for (int dy = 0; dy <= maxScan; dy++)
+            {
+                if (dy == 0)
+                {
+                    if (IsStandable(tx, startY)) { standY = startY; return true; }
+                }
+                else
+                {
+                    if (startY - dy > 45 && IsStandable(tx, startY - dy)) { standY = startY - dy; return true; }
+                    if (startY + dy < Main.maxTilesY - 50 && IsStandable(tx, startY + dy)) { standY = startY + dy; return true; }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsStandable(int x, int y)
+        {
+            if (x < 45 || x >= Main.maxTilesX - 45 || y < 45 || y >= Main.maxTilesY - 45)
+                return false;
+            Tile floor = Framing.GetTileSafely(x, y);
+            bool solidFloor = floor.HasTile && (Main.tileSolid[floor.TileType] || Main.tileSolidTop[floor.TileType]);
+            if (!solidFloor)
+                return false;
+            for (int h = 1; h <= 3; h++)
+            {
+                Tile above = Framing.GetTileSafely(x, y - h);
+                if (above.HasTile && Main.tileSolid[above.TileType] && !Main.tileSolidTop[above.TileType])
+                    return false;
+                if (above.LiquidAmount > 40 && above.LiquidType == LiquidID.Lava)
+                    return false;
+            }
+            return true;
+        }
+
+        private void DetourFollowOwner(OrigFollowOwner orig, object brain, Player me, Player owner, float sideOffset, float idleReachX, int squadOrdinal, int squadCount, float spreadSpacing)
+        {
+            try
+            {
+                var cfg = GuildAIConfig.Instance;
+                if ((cfg == null || cfg.EnableFreeRoam) && me != null && owner != null && !owner.dead && !IsAnyBossAlive())
+                {
+                    object inst = getBySlotMethod.Invoke(null, new object[] { me.whoAmI });
+                    if (inst != null)
+                    {
+                        object[] args = new object[] { null, null };
+                        bool ok = (bool)tryGetContextMethod.Invoke(inst, args);
+                        object profile = args[1];
+                        if (ok && profile != null && IsProfileRoaming(profile))
+                        {
+                            freeRoamWanderMethod.Invoke(brain, new object[] { inst, profile, me, owner });
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+            orig(brain, me, owner, sideOffset, idleReachX, squadOrdinal, squadCount, spreadSpacing);
+        }
+
+        private bool IsWheelFreeExplore(object profile)
+        {
+            if (profileWheelActiveField == null || profileWorkModeField == null || profileExploreCmdField == null)
+                return false;
+            bool wheelOn = (bool)profileWheelActiveField.GetValue(profile);
+            if (!wheelOn)
+                return false;
+            int workMode = Convert.ToInt32(profileWorkModeField.GetValue(profile));
+            int expCmd = Convert.ToInt32(profileExploreCmdField.GetValue(profile));
+            return workMode == 2 && expCmd == 1;
+        }
+
+        public override void PostUpdatePlayers()
+        {
+            if (Main.gameMenu || Main.dedServ || Main.netMode != 0)
+                return;
+
+            try
+            {
+                Player me = Main.LocalPlayer;
+                if (me == null || !me.active)
+                    return;
+
+                if (!IsWholeWorldEnabled() || IsAnyBossAlive())
+                {
+                    foreach (var kv in expeditions)
+                        kv.Value.HasTrackedPos = false;
+                    return;
+                }
+
+                UpdateWholeWorldExpeditions(me);
+            }
+            catch { }
+        }
+
+        private void UpdateWholeWorldExpeditions(Player owner)
+        {
+            var cfg = GuildAIConfig.Instance;
+            float tilesPerSec = cfg != null ? Math.Clamp(cfg.ExpeditionSpeed, 4, 16) : 9f;
+            float pxPerTick = (tilesPerSec * 16f) / 60f;
+
+            // P0 FIX #3: Clear TrackedPos for any slot that is currently dead or inactive so respawn never snaps back!
+            foreach (var kv in expeditions)
+            {
+                int sl = kv.Key;
+                if (sl < 0 || sl >= Main.maxPlayers || Main.player[sl] == null || !Main.player[sl].active || Main.player[sl].dead)
+                    kv.Value.HasTrackedPos = false;
+            }
+
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return;
+
+            foreach (GuildMember m in members)
+            {
+                Player p = m.Body;
+                if (p == null || !p.active || p.dead)
+                {
+                    if (expeditions.TryGetValue(m.SlotIndex, out ExpeditionState deadSt))
+                        deadSt.HasTrackedPos = false;
+                    continue;
+                }
+
+                if (!IsMemberExploring(m))
+                {
+                    if (expeditions.TryGetValue(m.SlotIndex, out ExpeditionState idleSt))
+                        idleSt.HasTrackedPos = false;
+                    continue;
+                }
+
+                if (!expeditions.TryGetValue(m.SlotIndex, out ExpeditionState st))
+                {
+                    st = new ExpeditionState();
+                    expeditions[m.SlotIndex] = st;
+                }
+
+                string goalId = SlowBrainDirector.Instance != null
+                    ? SlowBrainDirector.Instance.GetGoalId(m)
+                    : "forest_forage";
+                if (string.IsNullOrEmpty(goalId))
+                    goalId = "forest_forage";
+
+                bool needTarget = st.TargetPos == Vector2.Zero ||
+                    !string.Equals(st.GoalId, goalId, StringComparison.OrdinalIgnoreCase) ||
+                    --st.RetargetTicks <= 0;
+
+                if (needTarget)
+                {
+                    st.GoalId = goalId;
+                    st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, p.Center, m.SlotIndex);
+                    st.Arrived = false;
+                    st.DwellTicks = 0;
+                    st.RetargetTicks = Main.rand.Next(2400, 3800);
+                }
+
+                float distToOwner = Vector2.Distance(owner.Center, p.Center);
+
+                // P0 FIX #3 safety guard: if companion just respawned/recalled right next to Kirito while TrackedPos is far away, re-sync!
+                if (st.HasTrackedPos && distToOwner < 20f * 16f && Vector2.Distance(p.position, st.TrackedPos) > 100f * 16f)
+                    st.HasTrackedPos = false;
+
+                // Pause expedition navigation while actively fighting a close enemy on screen near Kirito
+                if (distToOwner < 48f * 16f && HasNearbyHostile(p.Center, 22f * 16f))
+                {
+                    st.TrackedPos = p.position;
+                    st.HasTrackedPos = true;
+                    continue;
+                }
+
+                Vector2 curPos = p.position;
+                if (st.HasTrackedPos && (distToOwner > 45f * 16f || Vector2.Distance(curPos, st.TrackedPos) > 40f * 16f))
+                    curPos = st.TrackedPos;
+
+                Vector2 curCenter = curPos + new Vector2(p.width * 0.5f, p.height * 0.5f);
+                Vector2 toTarget = st.TargetPos - curCenter;
+                float dist = toTarget.Length();
+
+                if (dist <= 26f * 16f)
+                {
+                    st.Arrived = true;
+                    st.DwellTicks++;
+                    if (st.DwellTicks >= 420)
+                    {
+                        st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, curCenter, m.SlotIndex);
+                        st.DwellTicks = 0;
+                        st.Arrived = false;
+                        st.RetargetTicks = Main.rand.Next(2400, 3800);
+                    }
+                    float swayX = (float)Math.Sin((Main.GameUpdateCount + m.SlotIndex * 37) * 0.04f) * (pxPerTick * 0.45f);
+                    curPos.X = MathHelper.Clamp(curPos.X + swayX, 60f * 16f, (Main.maxTilesX - 60) * 16f);
+                    p.direction = swayX >= 0f ? 1 : -1;
+                    p.velocity = new Vector2(swayX, 0f);
+                }
+                else
+                {
+                    Vector2 stepVec;
+                    bool isSurfaceGoal = goalId.Equals("forest_forage", StringComparison.OrdinalIgnoreCase);
+
+                    // P2 Polish: When departing on-screen near Kirito (<38 tiles) for an underground goal, walk along surface first instead of sinking straight through Kirito's base floor!
+                    bool useSurfaceDeparture = isSurfaceGoal || (distToOwner < 38f * 16f && st.TargetPos.Y > curCenter.Y + 80f);
+
+                    if (useSurfaceDeparture)
+                    {
+                        float dirX = Math.Sign(toTarget.X);
+                        if (dirX == 0f) dirX = (m.SlotIndex % 2 == 0) ? 1f : -1f;
+                        float nextX = curPos.X + dirX * pxPerTick;
+                        int nextTileX = Math.Clamp((int)((nextX + p.width * 0.5f) / 16f), 60, Main.maxTilesX - 60);
+                        float desiredY = WorldBiomeLocator.FindSurfaceY(nextTileX) * 16f - p.height;
+                        float dy = MathHelper.Clamp(desiredY - curPos.Y, -pxPerTick * 1.15f, pxPerTick * 1.15f);
+                        stepVec = new Vector2(dirX * pxPerTick, dy);
+                    }
+                    else
+                    {
+                        int cTx = Math.Clamp((int)(curCenter.X / 16f), 50, Main.maxTilesX - 50);
+                        int cTy = Math.Clamp((int)(curCenter.Y / 16f), 50, Main.maxTilesY - 50);
+                        bool inOpenAir = WorldBiomeLocator.IsOpenSpace(cTx, cTy);
+                        float speed = inOpenAir ? pxPerTick : (pxPerTick * 0.72f);
+
+                        Vector2 dir = toTarget / dist;
+                        stepVec = dir * speed;
+
+                        int nTx = Math.Clamp((int)((curCenter.X + stepVec.X) / 16f), 50, Main.maxTilesX - 50);
+                        int nTy = Math.Clamp((int)((curCenter.Y + stepVec.Y) / 16f), 50, Main.maxTilesY - 50);
+                        Tile ahead = Framing.GetTileSafely(nTx, nTy);
+                        if (ahead.LiquidAmount > 60 && ahead.LiquidType == LiquidID.Lava)
+                            stepVec.Y = -speed;
+                    }
+
+                    curPos += stepVec;
+                    curPos.X = MathHelper.Clamp(curPos.X, 55f * 16f, (Main.maxTilesX - 55) * 16f);
+                    curPos.Y = MathHelper.Clamp(curPos.Y, 55f * 16f, (Main.maxTilesY - 55) * 16f);
+
+                    p.direction = stepVec.X >= 0f ? 1 : -1;
+                    p.velocity = stepVec;
+                }
+
+                p.position = curPos;
+                p.fallStart = (int)(curPos.Y / 16f);
+                p.breath = p.breathMax;
+                p.gfxOffY = 0f;
+                st.TrackedPos = curPos;
+                st.HasTrackedPos = true;
+            }
+        }
+
+        private static bool HasNearbyHostile(Vector2 center, float radiusPx)
+        {
+            float r2 = radiusPx * radiusPx;
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n == null || !n.active || n.friendly || n.townNPC || n.CountsAsACritter || n.dontTakeDamage || n.lifeMax <= 5)
+                    continue;
+                if (Vector2.DistanceSquared(center, n.Center) <= r2)
+                    return true;
+            }
+            return false;
+        }
+
+        public bool IsMemberAtBiome(int slotIndex)
+        {
+            return expeditions.TryGetValue(slotIndex, out ExpeditionState st) && st.Arrived;
+        }
+
+        public int SetAllExploring(Player owner)
+        {
+            int count = 0;
+            try
+            {
+                if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeFreeRoamValue != null)
+                {
+                    ModPlayer mp = FindModPlayer(owner, companionPlayerType);
+                    if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                    {
+                        foreach (object prof in profiles)
+                        {
+                            if (prof == null) continue;
+                            profileModeField.SetValue(prof, modeFreeRoamValue);
+                            if (profileWheelActiveField != null)
+                                profileWheelActiveField.SetValue(prof, false);
+                            count++;
+                        }
+                    }
+                }
+
+                if (tmateOfMethod != null && tmateIntentField != null && tmateIntentExploreValue != null)
+                {
+                    for (int who = 0; who < 2; who++)
+                    {
+                        int slot = who == 0 ? 254 : 253;
+                        if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                            continue;
+                        object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                        if (cp != null)
+                        {
+                            tmateIntentField.SetValue(cp, tmateIntentExploreValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentExploreValue);
+                            count++;
+                        }
+                    }
+                }
+
+                expeditions.Clear();
+            }
+            catch { }
+            return count;
+        }
+
+        // /guild follow: cleanly pulls everyone off expeditions into Combat Follow (Attack for Phantoms, Follow for Asuna/Eugeo)
+        public int SetAllFollowing(Player owner)
+        {
+            int count = 0;
+            try
+            {
+                if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeAttackValue != null)
+                {
+                    ModPlayer mp = FindModPlayer(owner, companionPlayerType);
+                    if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                    {
+                        foreach (object prof in profiles)
+                        {
+                            if (prof == null) continue;
+                            profileModeField.SetValue(prof, modeAttackValue);
+                            if (profileWheelActiveField != null)
+                                profileWheelActiveField.SetValue(prof, false);
+                            count++;
+                        }
+                    }
+                }
+
+                if (tmateOfMethod != null && tmateIntentField != null && tmateIntentFollowValue != null)
+                {
+                    for (int who = 0; who < 2; who++)
+                    {
+                        int slot = who == 0 ? 254 : 253;
+                        if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                            continue;
+                        object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                        if (cp != null)
+                        {
+                            tmateIntentField.SetValue(cp, tmateIntentFollowValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentFollowValue);
+                            count++;
+                        }
+                    }
+                }
+
+                expeditions.Clear();
+                RallySquadToOwner(owner, false);
+            }
+            catch { }
+            return count;
+        }
+
+        public override void PostUpdateEverything()
+        {
+            if (Main.gameMenu || Main.dedServ || Main.netMode != 0)
+                return;
+
+            try
+            {
+                Player me = Main.LocalPlayer;
+                if (me == null || !me.active)
+                    return;
+
+                WorldBiomeLocator.TickHardmodeWatch();
+
+                var cfg = GuildAIConfig.Instance;
+
+                if ((cfg == null || cfg.EnableMapReveal) && ++mapRevealTick >= 10)
+                {
+                    mapRevealTick = 0;
+                    RevealMapAroundCompanions();
+                }
+
+                if (cfg == null || cfg.EnableBossRally)
+                {
+                    bool bossAlive = IsAnyBossAlive();
+                    if (bossAlive && !bossWasAlive)
+                    {
+                        GuildBossTracker.BossKilledThisEncounter = false;
+                        returnToRoamTimer = 0;
+                        RallySquadToOwner(me, true);
+                    }
+                    else if (!bossAlive && bossWasAlive)
+                    {
+                        // TRUE Boss Victory celebration vs player wipe!
+                        if (GuildBossTracker.BossKilledThisEncounter && !me.dead)
+                        {
+                            if (GuildWorldData.Instance != null)
+                                GuildWorldData.Instance.BossKills++;
+                            SlowBrainDirector.Instance?.OnTrueBossVictory(me, GuildBossTracker.LastKilledBossName);
+                        }
+                        GuildBossTracker.BossKilledThisEncounter = false;
+
+                        if (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0)
+                            returnToRoamTimer = 180;
+                    }
+
+                    if (!bossAlive && returnToRoamTimer > 0)
+                    {
+                        // Wait until Kirito is alive before sending everyone back out
+                        if (!me.dead)
+                        {
+                            returnToRoamTimer--;
+                            if (returnToRoamTimer == 0 && (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0))
+                                RestoreRoamModes(me);
+                        }
+                    }
+
+                    bossWasAlive = bossAlive;
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsAnyBossAlive()
+        {
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n == null || !n.active)
+                    continue;
+                if (n.boss || (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail))
+                    return true;
+            }
+            return false;
+        }
+
+        public void RallySquadToOwner(Player me, bool isBoss)
+        {
+            int ralliedCount = 0;
+            foreach (var kv in expeditions)
+                kv.Value.HasTrackedPos = false;
+
+            for (int i = 0; i < Main.maxPlayers; i++)
+            {
+                if (!CompanionBridge.IsActiveCompanion(i, out Player p) || p.dead)
+                    continue;
+
+                if (!isBoss || Vector2.Distance(me.Center, p.Center) > RallyThreshold)
+                {
+                    Vector2 offset = new Vector2((ralliedCount % 2 == 0 ? 1 : -1) * (24 + (ralliedCount / 2) * 20), -8f);
+                    p.Teleport(me.position + offset, 1);
+                    p.velocity = Vector2.Zero;
+                    p.fallStart = (int)(p.position.Y / 16f);
+
+                    for (int d = 0; d < 14; d++)
+                    {
+                        Dust dust = Dust.NewDustDirect(p.position, p.width, p.height, DustID.RedTorch, 0f, 0f, 100, default(Color), 1.4f);
+                        dust.noGravity = true;
+                        dust.velocity *= 1.8f;
+                    }
+                    ralliedCount++;
+                }
+            }
+
+            int modeSwitched = isBoss ? SwitchRoamToAttack(me) : 0;
+            if (ralliedCount > 0 || modeSwitched > 0)
+            {
+                string msg = isBoss
+                    ? "[Guild] Boss detected! Warping the SAO raid squad to " + me.name + " (Boss Combat Mode)!"
+                    : "[Guild] Rallied " + ralliedCount + " teammates to " + me.name + "!";
+                Main.NewText(msg, RallyColor);
+            }
+        }
+
+        // P0 FIX #2: Switches BOTH Phantoms (clearing WheelCommandsActive) AND Asuna/Eugeo (Intent + EffectiveIntent -> Boss)!
+        private int SwitchRoamToAttack(Player me)
+        {
+            int count = 0;
+
+            if (companionPlayerType != null && profilesProp != null && profileIdProp != null && profileModeField != null)
+            {
+                ModPlayer mp = FindModPlayer(me, companionPlayerType);
+                if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                {
+                    foreach (object prof in profiles)
+                    {
+                        if (prof == null) continue;
+                        int curMode = Convert.ToInt32(profileModeField.GetValue(prof));
+                        bool wheelOn = profileWheelActiveField != null && (bool)profileWheelActiveField.GetValue(prof);
+                        if (curMode == 6 || (curMode == 5 && IsWheelFreeExplore(prof)))
+                        {
+                            int id = (int)profileIdProp.GetValue(prof);
+                            ralliedPrevMode[id] = new SavedPhantomMode { Mode = curMode, WheelActive = wheelOn };
+                            profileModeField.SetValue(prof, modeAttackValue);
+                            if (profileWheelActiveField != null)
+                                profileWheelActiveField.SetValue(prof, false);
+                            count++;
+                        }
+                    }
+                }
+            }
+
+            if (tmateOfMethod != null && tmateIntentField != null && tmateIntentBossValue != null)
+            {
+                for (int who = 0; who < 2; who++)
+                {
+                    int slot = who == 0 ? 254 : 253;
+                    if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                        continue;
+                    try
+                    {
+                        object cp = tmateOfMethod.Invoke(null, new object[] { me, who });
+                        if (cp == null) continue;
+                        int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
+                        if (curIntent == 4 || curIntent == 3 || curIntent == 8 || curIntent == 9) // Explore, Mine, ChopTrees, Fish
+                        {
+                            ralliedPrevTmateIntent[who] = curIntent;
+                            tmateIntentField.SetValue(cp, tmateIntentBossValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentBossValue);
+                            count++;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            return count;
+        }
+
+        private void RestoreRoamModes(Player me)
+        {
+            int restored = 0;
+
+            if (companionPlayerType != null && profilesProp != null && profileIdProp != null && profileModeField != null)
+            {
+                ModPlayer mp = FindModPlayer(me, companionPlayerType);
+                if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                {
+                    foreach (object prof in profiles)
+                    {
+                        if (prof == null) continue;
+                        int id = (int)profileIdProp.GetValue(prof);
+                        if (ralliedPrevMode.TryGetValue(id, out SavedPhantomMode saved))
+                        {
+                            int curMode = Convert.ToInt32(profileModeField.GetValue(prof));
+                            if (curMode == 0)
+                            {
+                                profileModeField.SetValue(prof, Enum.ToObject(companionModeEnumType, saved.Mode));
+                                if (profileWheelActiveField != null)
+                                    profileWheelActiveField.SetValue(prof, saved.WheelActive);
+                                restored++;
+                            }
+                        }
+                    }
+                }
+            }
+            ralliedPrevMode.Clear();
+
+            if (tmateOfMethod != null && tmateIntentField != null && tmateIntentEnumType != null)
+            {
+                foreach (var kv in ralliedPrevTmateIntent)
+                {
+                    try
+                    {
+                        object cp = tmateOfMethod.Invoke(null, new object[] { me, kv.Key });
+                        if (cp == null) continue;
+                        int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
+                        if (curIntent == 5) // Only restore if still in Boss mode (user didn't manually change it)
+                        {
+                            object prevObj = Enum.ToObject(tmateIntentEnumType, kv.Value);
+                            tmateIntentField.SetValue(cp, prevObj);
+                            tmateEffectiveIntentField?.SetValue(cp, prevObj);
+                            restored++;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            ralliedPrevTmateIntent.Clear();
+
+            if (restored > 0)
+                Main.NewText("[Guild] Fight over — guildmates heading back out across the world!", new Color(255, 175, 175));
+        }
+
+        private static ModPlayer FindModPlayer(Player player, Type targetType)
+        {
+            foreach (ModPlayer mp in player.ModPlayers)
+            {
+                if (mp != null && mp.GetType() == targetType)
+                    return mp;
+            }
+            return null;
+        }
+
+        private static void RevealMapAroundCompanions()
+        {
+            if (Main.Map == null || !Main.mapEnabled)
+                return;
+
+            const int radius = 15;
+            const int r2 = radius * radius;
+            bool touched = false;
+
+            for (int i = 0; i < Main.maxPlayers; i++)
+            {
+                if (!CompanionBridge.IsActiveCompanion(i, out Player p) || p.dead)
+                    continue;
+
+                int cx = (int)(p.Center.X / 16f);
+                int cy = (int)(p.Center.Y / 16f);
+                int minX = Math.Max(10, cx - radius);
+                int maxX = Math.Min(Main.maxTilesX - 10, cx + radius);
+                int minY = Math.Max(10, cy - radius);
+                int maxY = Math.Min(Main.maxTilesY - 10, cy + radius);
+
+                for (int x = minX; x <= maxX; x++)
+                {
+                    int dx = x - cx;
+                    for (int y = minY; y <= maxY; y++)
+                    {
+                        int dy = y - cy;
+                        if (dx * dx + dy * dy <= r2)
+                        {
+                            if (Main.Map.UpdateLighting(x, y, 255))
+                                touched = true;
+                        }
+                    }
+                }
+            }
+
+            if (touched)
+                Main.refreshMap = true;
+        }
+    }
+}

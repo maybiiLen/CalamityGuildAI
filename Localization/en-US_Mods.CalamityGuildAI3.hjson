@@ -1,0 +1,126 @@
+Mods: {
+	CalamityGuildAI3: {
+		Configs: {
+			GuildAIConfig: {
+				DisplayName: Calamity Guild AI v3.0 (SAO Multi-Class)
+
+				Headers: {
+					FastBrain: Fast Brain (Whole-World Expeditions & Boss Rally)
+					GuildAutonomy: Autonomous Gathering, Multi-Class Gearing & Vitals
+					LocalLLMSlowBrain: Local Ollama Slow Brain (Async)
+					OverlayUI: Unified 6-Portrait Bar, Map TP & Red Team UI
+				}
+
+				EnableFreeRoam: {
+					Label: Enable Guild Free Roam
+					Tooltip: Lets all 6 guildmates (Phantoms + Asuna & Eugeo) roam freely without staying tethered to Kirito.
+				}
+
+				WholeWorldRoam: {
+					Label: Whole-World Biome Expeditions (No Leash)
+					Tooltip: Cuts the leash completely — guildmates travel across the ENTIRE 8400x2400 world to their real assigned biomes, revealing your live map!
+				}
+
+				ExpeditionSpeed: {
+					Label: Expedition Travel Speed (Tiles/Sec)
+					Tooltip: How fast roaming teammates travel across the world toward their assigned biome (default: 9 tiles/sec).
+				}
+
+				RoamRadiusTiles: {
+					Label: Leashed Roam Radius (Only if Whole-World Off)
+					Tooltip: Used only if Whole-World Biome Expeditions is turned off (default 320 tiles).
+				}
+
+				EnableBossRally: {
+					Label: Instant Boss Rally (All 6 + Boss Mode)
+					Tooltip: Instantly warps all 6 teammates onto Kirito, switches Phantoms to Attack & Asuna/Eugeo to Boss Mode, and sends them back out 3s after the fight!
+				}
+
+				EnableMapReveal: {
+					Label: Passive Minimap & World Map Reveal
+					Tooltip: Automatically unveils fog-of-war around roaming teammates across the world.
+				}
+
+				EnableBiomeGathering: {
+					Label: Passive Biome Gathering
+					Tooltip: Roaming teammates (>35 tiles away) bring back progression-gated, pickaxe-checked biome mats into Magic Storage.
+				}
+
+				GatherIntervalSeconds: {
+					Label: Gathering Interval (Seconds)
+					Tooltip: How often a roaming teammate completes a biome foraging haul.
+				}
+
+				EnableMagicStorageAutoGear: {
+					Label: Multi-Class Magic Storage Auto-Equip
+					Tooltip: Teammates grab the best prefixed unfavorited gear for their assigned class (Melee/Ranger/Mage/Rogue/Summoner) from Magic Storage. Favorited items are never touched!
+				}
+
+				EnableMagicStorageAutoCraft: {
+					Label: 2-Step Magic Storage Auto-Craft & Auto-Smelt
+					Tooltip: Teammates legitimately smelt raw Ore into Bars and craft next-tier class gear using your Crafting Access stations!
+				}
+
+				EnableAutoCrystalsAndPotions: {
+					Label: Auto-Consume Crystals + Stock Potions & Ranger Ammo
+					Tooltip: Asuna & Eugeo auto-use unfavorited Life/Mana Crystals, Life Fruits & Demon Heart; all 6 stock Healing/Mana potions and Rangers equip Endless Quiver/Musket Pouch or tiered ammo.
+				}
+
+				KiritoFirstCrystalGuard: {
+					Label: Kirito-First Crystal Reserve Guard
+					Tooltip: Keeps the last unfavorited Life/Mana Crystal or Life Fruit for Kirito until Kirito is maxed on that stat.
+				}
+
+				EnableTerramateBagOffload: {
+					Label: Auto-Offload Terramate Bags to Magic Storage
+					Tooltip: Automatically deposits Asuna & Eugeo's excess mats/ores/blocks into Magic Storage when their backpacks have <6 free slots.
+				}
+
+				EnableOllamaSlowBrain: {
+					Label: Enable Local Ollama Slow Brain
+					Tooltip: Uses your local Ollama LLM off-thread (zero FPS impact) for biome strategy, SAO personality chat, and post-boss victory cheers.
+				}
+
+				OllamaUrl: {
+					Label: Ollama API URL
+					Tooltip: Default local Ollama endpoint (http://127.0.0.1:11434).
+				}
+
+				OllamaModel: {
+					Label: Ollama Model Name
+					Tooltip: Fast local model that fits cleanly in VRAM alongside Terraria (default: qwen3:4b).
+				}
+
+				OllamaIntervalSeconds: {
+					Label: Slow Brain Planning Interval (Seconds)
+					Tooltip: How often the Ollama Slow Brain reassesses guild goals and posts an in-character update.
+				}
+
+				EnableUnifiedPortraitBar: {
+					Label: Unified 6-Portrait Top Bar (Merge Asuna & Eugeo)
+					Tooltip: Hides Terramate's separate bar and merges Asuna & Eugeo into the top portrait bar with KO timers. Left-click opens panel, Right-click teleports to ANY of the 6!
+				}
+
+				EnableRedTeamUI: {
+					Label: Red Team Nameplates, Edge Tags & Map Icons
+					Tooltip: Shows Red Team overhead names, de-overlapped off-screen distance + biome tags, and map icons.
+				}
+
+				EnableMapClickTeleport: {
+					Label: Click Teammate on Map to Wormhole TP
+					Tooltip: Click any of the 6 guildmates on the Fullscreen Map (M) to teleport straight to them in a safe open-air spot!
+				}
+
+				RequireWormholePotion: {
+					Label: Require Wormhole Potion to Teleport
+					Tooltip: Off = Free Wormhole TP (default). Turn On to consume 1 Wormhole Potion per teleport.
+				}
+
+				ShowGuildChatUpdates: {
+					Label: Show Guild Chat Updates
+					Tooltip: Announces biome hauls, class gear crafts/upgrades, crystal uses, post-boss cheers, and Slow Brain plans.
+				}
+			}
+		}
+	}
+}

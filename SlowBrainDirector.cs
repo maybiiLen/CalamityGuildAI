@@ -1,0 +1,1325 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Xna.Framework;
+using Terraria;
+using Terraria.DataStructures;
+using Terraria.ID;
+using Terraria.ModLoader;
+
+namespace CalamityGuildAI3
+{
+    public class SlowBrainDirector : ModSystem
+    {
+        public static SlowBrainDirector Instance { get; private set; }
+
+        private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+        private static readonly Color GuildChatColor = new Color(135, 225, 255);
+        private static readonly Color LootChatColor = new Color(145, 245, 175);
+        private static readonly Color GearChatColor = new Color(255, 220, 120);
+        private static readonly Color VictoryChatColor = new Color(255, 235, 130);
+
+        private readonly Dictionary<string, string> nameToGoalCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentQueue<OllamaPlanResult> pendingLlmResults = new ConcurrentQueue<OllamaPlanResult>();
+
+        private int worldSessionId;
+        private int gatherTickCounter;
+        private int gearTickCounter;
+        private int llmTickCounter;
+        private int postBossGearCountdown;
+        private int nextGatherIdx;
+        private int nextGearIdx;
+        private GuildStage lastObservedStage = (GuildStage)(-1);
+        private volatile bool llmRequestInFlight;
+        private string lastBrainStatus = "Deterministic";
+
+        private class OllamaPlanResult
+        {
+            public int SessionId;
+            public Dictionary<string, string> Goals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public string ChatLine;
+            public bool IsVictoryCheer;
+        }
+
+        public override void Load()
+        {
+            Instance = this;
+        }
+
+        public override void Unload()
+        {
+            Instance = null;
+            CalamityProgressionDB.Reset();
+        }
+
+        public override void PostSetupContent()
+        {
+            CalamityProgressionDB.Initialize();
+        }
+
+        public override void OnWorldLoad()
+        {
+            worldSessionId++;
+            nameToGoalCache.Clear();
+            postBossGearCountdown = 0;
+        }
+
+        public override void OnWorldUnload()
+        {
+            worldSessionId++;
+            nameToGoalCache.Clear();
+            lastObservedStage = (GuildStage)(-1);
+            gatherTickCounter = 0;
+            gearTickCounter = 0;
+            llmTickCounter = 0;
+            postBossGearCountdown = 0;
+            while (pendingLlmResults.TryDequeue(out _)) { }
+        }
+
+        public string GetGoalId(GuildMember m)
+        {
+            if (m == null)
+                return "forest_forage";
+            string gid = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetGoalId(m) : "";
+            if (!string.IsNullOrEmpty(gid))
+            {
+                nameToGoalCache[m.Name] = gid;
+                return gid;
+            }
+            if (nameToGoalCache.TryGetValue(m.Name, out string cached))
+                return cached;
+            return "forest_forage";
+        }
+
+        public string GetGoalShortTag(string memberName)
+        {
+            if (string.IsNullOrEmpty(memberName))
+                return "";
+            if (nameToGoalCache.TryGetValue(memberName, out string gid))
+            {
+                GuildGoalDef def = CalamityProgressionDB.GetGoalById(gid);
+                if (def != null)
+                    return def.ShortTag;
+            }
+            return "";
+        }
+
+        public string GetGoalDisplayName(string stableId, string memberName)
+        {
+            string gid = "";
+            if (!string.IsNullOrEmpty(stableId) && GuildWorldData.Instance != null && GuildWorldData.Instance.Records.TryGetValue(stableId, out MemberRecord rec))
+                gid = rec.GoalId;
+            if (string.IsNullOrEmpty(gid) && !string.IsNullOrEmpty(memberName))
+                nameToGoalCache.TryGetValue(memberName, out gid);
+            if (!string.IsNullOrEmpty(gid))
+            {
+                GuildGoalDef def = CalamityProgressionDB.GetGoalById(gid);
+                if (def != null)
+                    return def.DisplayName;
+            }
+            return "Scouting";
+        }
+
+        public void OnTrueBossVictory(Player owner, string bossName)
+        {
+            var cfg = GuildAIConfig.Instance;
+            postBossGearCountdown = 480; // ~8 seconds later: let Kirito open Treasure Bags & quick-stack, then whole squad upgrades!
+
+            if (cfg == null || cfg.ShowGuildChatUpdates)
+                Main.NewText("[Guild] VICTORY! " + bossName + " defeated! Dump boss loot into Magic Storage — guild gear check in 8s!", VictoryChatColor);
+
+            TriggerSlowBrainCycle(owner, "The SAO guild just defeated " + bossName + "! Celebrate the kill in character!", true);
+        }
+
+        public override void PostUpdateEverything()
+        {
+            if (Main.gameMenu || Main.dedServ || Main.netMode != 0)
+                return;
+
+            try
+            {
+                Player me = Main.LocalPlayer;
+                if (me == null || !me.active)
+                    return;
+
+                CalamityProgressionDB.Initialize();
+                var cfg = GuildAIConfig.Instance;
+
+                while (pendingLlmResults.TryDequeue(out OllamaPlanResult res))
+                    ApplyPlanResult(me, res, cfg);
+
+                if (FastBrainRoamAndRally.IsAnyBossAlive())
+                    return;
+
+                // Post-boss delayed gear & crystal pass
+                if (postBossGearCountdown > 0 && --postBossGearCountdown == 0)
+                {
+                    if (cfg == null || cfg.EnableMagicStorageAutoGear)
+                    {
+                        int n = RunAutoGearAll(me);
+                        if (n > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
+                            Main.NewText("[Guild] Post-boss gear pass complete (" + n + " upgrades equipped across the squad)!", GearChatColor);
+                    }
+                }
+
+                GuildStage stage = CalamityProgressionDB.GetCurrentStage();
+                if (lastObservedStage != (GuildStage)(-1) && stage > lastObservedStage)
+                {
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] World stage advanced to " + stage + "! Updating guild progression targets...", GuildChatColor);
+                    TriggerSlowBrainCycle(me, "World progression just unlocked " + stage + "!", false);
+                }
+                lastObservedStage = stage;
+
+                // 1. Staggered Magic Storage Auto-Gear, Auto-Smelt, Crystals, Potions & Bag Offload (1 member every 12s)
+                if ((cfg == null || cfg.EnableMagicStorageAutoGear) && ++gearTickCounter >= 720)
+                {
+                    gearTickCounter = 0;
+                    RunAutoGearForOne(me, cfg);
+                }
+
+                // 2. Staggered Biome Gathering
+                int gatherSec = cfg != null ? Math.Clamp(cfg.GatherIntervalSeconds, 20, 120) : 45;
+                int gatherIntervalTicks = Math.Max(300, (gatherSec * 60) / 3);
+                if ((cfg == null || cfg.EnableBiomeGathering) && ++gatherTickCounter >= gatherIntervalTicks)
+                {
+                    gatherTickCounter = 0;
+                    RunBiomeGatherForOne(me, cfg);
+                }
+
+                // 3. Slow Brain Planning Cycle
+                int llmSec = cfg != null ? Math.Clamp(cfg.OllamaIntervalSeconds, 20, 180) : 45;
+                if (++llmTickCounter >= llmSec * 60)
+                {
+                    llmTickCounter = 0;
+                    TriggerSlowBrainCycle(me, null, false);
+                }
+            }
+            catch { }
+        }
+
+        public void TriggerSlowBrainCycle(Player owner, string eventNote, bool isVictory = false)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return;
+
+            GuildStage stage = CalamityProgressionDB.GetCurrentStage();
+            EnsureDeterministicGoals(members, stage);
+
+            var cfg = GuildAIConfig.Instance;
+            if (cfg != null && !cfg.EnableOllamaSlowBrain)
+            {
+                lastBrainStatus = "Deterministic (Ollama disabled)";
+                return;
+            }
+
+            if (llmRequestInFlight)
+                return;
+
+            string url = (cfg != null && !string.IsNullOrWhiteSpace(cfg.OllamaUrl)) ? cfg.OllamaUrl.TrimEnd('/') : "http://127.0.0.1:11434";
+            string model = (cfg != null && !string.IsNullOrWhiteSpace(cfg.OllamaModel)) ? cfg.OllamaModel.Trim() : "qwen3:4b";
+
+            int maxPick = 35;
+            foreach (GuildMember m in members)
+            {
+                int pk = CompanionBridge.GetPickaxePower(m);
+                if (pk > maxPick) maxPick = pk;
+            }
+
+            var validGoalIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sb = new StringBuilder();
+            sb.Append("Stage: ").Append(CalamityProgressionDB.GetStageSummary()).Append('\n');
+            if (!string.IsNullOrEmpty(eventNote))
+                sb.Append("Event: ").Append(eventNote).Append('\n');
+
+            sb.Append("Valid goals: ");
+            var stageGoals = CalamityProgressionDB.GetValidGoals(stage, maxPick);
+            for (int i = 0; i < stageGoals.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append(stageGoals[i].Id).Append("(minPick=").Append(stageGoals[i].MinPickPower).Append(')');
+                validGoalIds.Add(stageGoals[i].Id);
+            }
+            sb.Append("\nGuildmates:\n");
+
+            foreach (GuildMember m in members)
+            {
+                GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+                Item helm = CompanionBridge.GetArmor(m, 0);
+                Item wep = CompanionBridge.GetPrimaryWeapon(m);
+                int pick = CompanionBridge.GetPickaxePower(m);
+                string curGoal = GetGoalId(m);
+                sb.Append("- ").Append(m.Name)
+                  .Append(" [class=").Append(cls)
+                  .Append(", pick=").Append(pick)
+                  .Append(", armor=").Append(helm != null && !helm.IsAir ? helm.Name : "None")
+                  .Append(", weapon=").Append(wep != null && !wep.IsAir ? wep.Name : "None")
+                  .Append(", cur=").Append(curGoal).Append("]\n");
+            }
+
+            string snapshot = sb.ToString();
+            int capturedSession = worldSessionId;
+            llmRequestInFlight = true;
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    OllamaPlanResult res = await QueryOllamaAsync(url, model, snapshot, validGoalIds, capturedSession, isVictory);
+                    if (res != null)
+                        pendingLlmResults.Enqueue(res);
+                }
+                catch
+                {
+                    lastBrainStatus = "Deterministic (Ollama offline)";
+                }
+                finally
+                {
+                    llmRequestInFlight = false;
+                }
+            });
+        }
+
+        private async Task<OllamaPlanResult> QueryOllamaAsync(string baseUrl, string model, string snapshot, HashSet<string> validGoals, int sessionId, bool isVictory)
+        {
+            string sysPrompt =
+                "You are the Slow-Brain Guild Director for Kirito's 6-member SAO Terraria Calamity raid guild (Asuna, Eugeo, Alice, Sinon, Yuuki, Silica). " +
+                "Assign each guildmate one goal ID from Valid goals where their pick >= minPick, spreading them across different useful biomes. " +
+                (isVictory
+                    ? "Write ONE hype, casual in-character victory cheer from one guildmate (under 15 words) celebrating the boss kill with Kirito! "
+                    : "Write ONE short, fun, casual in-character chat line from one guildmate (under 14 words) mentioning their class or biome plan. ") +
+                "Return ONLY valid JSON: {\"assignments\":[{\"name\":\"...\",\"goal\":\"...\"}],\"chat\":\"[Name] ...\"}";
+
+            var payloadObj = new
+            {
+                model = model,
+                stream = false,
+                think = false,
+                keep_alive = "15m",
+                format = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        assignments = new
+                        {
+                            type = "array",
+                            items = new
+                            {
+                                type = "object",
+                                properties = new
+                                {
+                                    name = new { type = "string" },
+                                    goal = new { type = "string" }
+                                },
+                                required = new[] { "name", "goal" }
+                            }
+                        },
+                        chat = new { type = "string" }
+                    },
+                    required = new[] { "assignments", "chat" }
+                },
+                options = new { temperature = 0.55, num_predict = 380 },
+                messages = new object[]
+                {
+                    new { role = "system", content = sysPrompt },
+                    new { role = "user", content = snapshot }
+                }
+            };
+
+            string jsonBody = JsonSerializer.Serialize(payloadObj);
+            using (var content = new StringContent(jsonBody, Encoding.UTF8, "application/json"))
+            using (var resp = await Http.PostAsync(baseUrl + "/api/chat", content))
+            {
+                if (!resp.IsSuccessStatusCode)
+                {
+                    lastBrainStatus = "Deterministic (Ollama HTTP " + (int)resp.StatusCode + ")";
+                    return null;
+                }
+
+                string respText = await resp.Content.ReadAsStringAsync();
+                using (JsonDocument outer = JsonDocument.Parse(respText))
+                {
+                    string msgContent = outer.RootElement.GetProperty("message").GetProperty("content").GetString();
+                    if (string.IsNullOrWhiteSpace(msgContent))
+                        return null;
+
+                    msgContent = msgContent.Trim();
+                    if (msgContent.StartsWith("```"))
+                    {
+                        int firstNl = msgContent.IndexOf('\n');
+                        int lastFence = msgContent.LastIndexOf("```");
+                        if (firstNl > 0 && lastFence > firstNl)
+                            msgContent = msgContent.Substring(firstNl + 1, lastFence - firstNl - 1).Trim();
+                    }
+
+                    using (JsonDocument inner = JsonDocument.Parse(msgContent))
+                    {
+                        var result = new OllamaPlanResult { SessionId = sessionId, IsVictoryCheer = isVictory };
+                        if (inner.RootElement.TryGetProperty("assignments", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement el in arr.EnumerateArray())
+                            {
+                                string nm = el.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString() : null;
+                                string gl = el.TryGetProperty("goal", out JsonElement gEl) ? gEl.GetString() : null;
+                                if (!string.IsNullOrWhiteSpace(nm) && !string.IsNullOrWhiteSpace(gl) && validGoals.Contains(gl))
+                                    result.Goals[nm] = gl;
+                            }
+                        }
+                        if (inner.RootElement.TryGetProperty("chat", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String)
+                            result.ChatLine = cEl.GetString();
+
+                        lastBrainStatus = "Ollama (" + model + ") ONLINE";
+                        return result;
+                    }
+                }
+            }
+        }
+
+        private void ApplyPlanResult(Player owner, OllamaPlanResult res, GuildAIConfig cfg)
+        {
+            if (res == null || res.SessionId != worldSessionId)
+                return;
+
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            var byName = new Dictionary<string, GuildMember>(StringComparer.OrdinalIgnoreCase);
+            foreach (GuildMember m in members)
+                byName[m.Name] = m;
+
+            foreach (var kv in res.Goals)
+            {
+                if (byName.TryGetValue(kv.Key, out GuildMember m))
+                {
+                    GuildGoalDef def = CalamityProgressionDB.GetGoalById(kv.Value);
+                    if (def != null && CompanionBridge.GetPickaxePower(m) >= def.MinPickPower)
+                    {
+                        GuildWorldData.Instance?.SetGoalId(m, def.Id);
+                        nameToGoalCache[m.Name] = def.Id;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(res.ChatLine) && (cfg == null || cfg.ShowGuildChatUpdates))
+            {
+                string line = res.ChatLine.Trim();
+                if (line.Length > 150)
+                    line = line.Substring(0, 147) + "...";
+                Main.NewText(line, res.IsVictoryCheer ? VictoryChatColor : GuildChatColor);
+            }
+        }
+
+        private void EnsureDeterministicGoals(List<GuildMember> members, GuildStage stage)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (GuildMember m in members)
+            {
+                int pick = CompanionBridge.GetPickaxePower(m);
+                var valid = CalamityProgressionDB.GetValidGoals(stage, pick);
+                string curId = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetGoalId(m) : "";
+                bool hasValid = false;
+
+                if (!string.IsNullOrEmpty(curId))
+                {
+                    foreach (GuildGoalDef vg in valid)
+                    {
+                        if (vg.Id.Equals(curId, StringComparison.OrdinalIgnoreCase) && stage <= vg.MaxRecommendedStage + 2)
+                        {
+                            hasValid = true;
+                            used.Add(curId);
+                            nameToGoalCache[m.Name] = curId;
+                            break;
+                        }
+                    }
+                }
+
+                if (!hasValid)
+                {
+                    GuildGoalDef chosen = null;
+                    for (int i = valid.Count - 1; i >= 0; i--)
+                    {
+                        if (!used.Contains(valid[i].Id))
+                        {
+                            chosen = valid[i];
+                            break;
+                        }
+                    }
+                    if (chosen == null)
+                        chosen = valid[valid.Count - 1];
+                    GuildWorldData.Instance?.SetGoalId(m, chosen.Id);
+                    nameToGoalCache[m.Name] = chosen.Id;
+                    used.Add(chosen.Id);
+                }
+            }
+        }
+
+        private void RunBiomeGatherForOne(Player owner, GuildAIConfig cfg)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return;
+
+            GuildStage stage = CalamityProgressionDB.GetCurrentStage();
+            EnsureDeterministicGoals(members, stage);
+
+            GuildMember m = members[nextGatherIdx % members.Count];
+            nextGatherIdx++;
+
+            if (m.Body == null || m.Body.dead)
+                return;
+
+            if (Vector2.Distance(owner.Center, m.Body.Center) < 35f * 16f)
+                return;
+
+            string goalId = GetGoalId(m);
+            GuildGoalDef goal = CalamityProgressionDB.GetGoalById(goalId);
+            if (goal == null)
+                return;
+
+            int pick = CompanionBridge.GetPickaxePower(m);
+            TileEntity heart = MagicStorageBridge.FindStorageHeart();
+            var lootedNames = new List<string>();
+            int totalQty = 0;
+
+            foreach (BiomeDrop d in goal.Drops)
+            {
+                if (stage < d.MinStage || pick < d.MinPickPower)
+                    continue;
+                if (Main.rand.NextFloat() > d.Chance)
+                    continue;
+
+                int itemType = CalamityProgressionDB.ResolveItemType(CalamityProgressionDB.ResolveBiomeDropKey(d.ItemKey));
+                if (itemType <= 0)
+                    continue;
+
+                int qty = Main.rand.Next(d.MinCount, d.MaxCount + 1);
+                Item item = new Item();
+                item.SetDefaults(itemType);
+                item.stack = qty;
+
+                MagicStorageBridge.DepositOrDrop(heart, item, owner);
+                lootedNames.Add(qty + "x " + item.Name);
+                totalQty += qty;
+                if (lootedNames.Count >= 2)
+                    break;
+            }
+
+            if (totalQty > 0)
+            {
+                MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                if (rec != null) rec.MatsGathered += totalQty;
+            }
+
+            if (lootedNames.Count > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
+            {
+                string dest = heart != null ? " -> Magic Storage" : " -> Kirito";
+                Main.NewText("[Scout] " + m.Name + " (" + goal.ShortTag + ") gathered " + string.Join(", ", lootedNames) + dest, LootChatColor);
+            }
+        }
+
+        public int RunAutoGearAll(Player owner)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            var cfg = GuildAIConfig.Instance;
+            int total = 0;
+            foreach (GuildMember m in members)
+                total += AutoGearMember(m, cfg);
+            return total;
+        }
+
+        public int RunAutoGearSingle(GuildMember m)
+        {
+            return AutoGearMember(m, GuildAIConfig.Instance);
+        }
+
+        private void RunAutoGearForOne(Player owner, GuildAIConfig cfg)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return;
+            GuildMember m = members[nextGearIdx % members.Count];
+            nextGearIdx++;
+            AutoGearMember(m, cfg);
+        }
+
+        private int AutoGearMember(GuildMember m, GuildAIConfig cfg)
+        {
+            TileEntity heart = MagicStorageBridge.FindStorageHeart();
+            if (heart == null || m == null || m.Body == null || m.Body.dead)
+                return 0;
+
+            // Optional Terramate bag offload before scanning storage
+            if (m.IsTerramate && (cfg == null || cfg.EnableTerramateBagOffload))
+            {
+                int offloaded = CompanionBridge.TryOffloadTerramateBag(m, heart);
+                if (offloaded > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
+                    Main.NewText("[Guild] " + m.Name + " offloaded " + offloaded + " stacks of mats into Magic Storage.", LootChatColor);
+            }
+
+            var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
+            bool allowCraft = cfg == null || cfg.EnableMagicStorageAutoCraft;
+            HashSet<int> stations = allowCraft ? MagicStorageBridge.GetAvailableStationTiles(heart) : null;
+            GuildStage stage = CalamityProgressionDB.GetCurrentStage();
+            GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+            ClassCatalog cat = CalamityProgressionDB.GetCatalog(cls);
+            int upgrades = 0;
+
+            // Keep Terramate's CombatStyle aligned with class (Melee=1, Mage/Ranger/Rogue=2, Summoner=3)
+            if (m.IsTerramate)
+                CompanionBridge.ApplyClassCombatStyle(m, cls);
+
+            // 1. Class Armor (Head, Body, Legs)
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Helmets,
+                    CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg)) upgrades++;
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Chestplates,
+                    CompanionBridge.GetArmor(m, 1), it => CompanionBridge.SetArmor(m, 1, it), cfg)) upgrades++;
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Leggings,
+                    CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg)) upgrades++;
+
+            // 2. Class Primary Weapon (Whip for Summoner; Sword/Bow-Gun/Staff-Tome/Rogue for other classes!)
+            if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, cat.Weapons,
+                    CompanionBridge.GetPrimaryWeapon(m), it => CompanionBridge.SetPrimaryWeapon(m, it), cfg)) upgrades++;
+
+            // 3. Summoner Minion & Sentry Staffs (Summoner class equips; non-Summoners return leftover staffs to Magic Storage!)
+            if (cls == GuildClass.Summoner)
+            {
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, CalamityProgressionDB.Minions,
+                        CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, m.RoleHint)) upgrades++;
+                if (!m.IsTerramate)
+                {
+                    if (TryUpgradeSlot(m, cls, heart, counts, stations, allowCraft, stage, CalamityProgressionDB.Sentries,
+                            CompanionBridge.GetSentryStaff(m), it => CompanionBridge.SetSentryStaff(m, it), cfg)) upgrades++;
+                }
+            }
+            else
+            {
+                Item oldMinion = CompanionBridge.GetMinionStaff(m);
+                if (oldMinion != null && !oldMinion.IsAir)
+                {
+                    Item removed = CompanionBridge.SetMinionStaff(m, new Item());
+                    MagicStorageBridge.DepositOrDrop(heart, removed, m.Owner);
+                }
+                if (!m.IsTerramate)
+                {
+                    Item oldSentry = CompanionBridge.GetSentryStaff(m);
+                    if (oldSentry != null && !oldSentry.IsAir)
+                    {
+                        Item removed = CompanionBridge.SetSentryStaff(m, new Item());
+                        MagicStorageBridge.DepositOrDrop(heart, removed, m.Owner);
+                    }
+                }
+            }
+
+            // 4. Pickaxe (compares direct vs craftable properly!)
+            if (TryUpgradePickaxe(m, heart, counts, stations, allowCraft, stage, cfg)) upgrades++;
+
+            // 5. Class + Shared Accessories
+            if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, allowCraft, stage, cfg)) upgrades++;
+
+            // 6. Auto-Consume Permanent Crystals/Fruits (Terramate) + Healing/Mana Potions + Ranger Ammo
+            if (cfg == null || cfg.EnableAutoCrystalsAndPotions)
+            {
+                if (m.IsTerramate)
+                    upgrades += TryConsumeTerramateCrystals(m, heart, counts, cfg);
+                TryStockPotionsAndAmmo(m, cls, heart, counts, stations, allowCraft, cfg);
+            }
+
+            return upgrades;
+        }
+
+        private bool TryUpgradeSlot(
+            GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations,
+            bool allowCraft, GuildStage stage, List<TieredItem> catalog, Item current,
+            Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "")
+        {
+            int curType = (current != null && !current.IsAir) ? current.type : 0;
+            // If current item belongs to a DIFFERENT class (after /guild class switch!), score it as 0 so they gladly switch!
+            int curScore = GetEffectiveScore(cls, curType, roleHint);
+
+            TieredItem bestDirect = null;
+            int bestDirectScore = curScore;
+            TieredItem bestCraft = null;
+            int bestCraftScore = curScore;
+
+            foreach (TieredItem cand in catalog)
+            {
+                if (cand.ItemType == curType)
+                    continue;
+                int sc = cand.Score + (!string.IsNullOrEmpty(roleHint) && cand.RoleHint == roleHint ? 4 : 0);
+                if (sc <= curScore)
+                    continue;
+
+                if (counts.TryGetValue(cand.ItemType, out int avail) && avail > 0)
+                {
+                    if (sc > bestDirectScore)
+                    {
+                        bestDirectScore = sc;
+                        bestDirect = cand;
+                    }
+                }
+                else if (allowCraft && cand.MinStage <= stage && sc > bestCraftScore &&
+                         MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations))
+                {
+                    bestCraftScore = sc;
+                    bestCraft = cand;
+                }
+            }
+
+            Item acquired = null;
+            bool wasCrafted = false;
+
+            if (bestDirect != null && (bestCraft == null || bestDirectScore >= bestCraftScore))
+            {
+                acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
+                if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
+                    counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
+            }
+
+            if (acquired == null && bestCraft != null && allowCraft)
+            {
+                acquired = MagicStorageBridge.TryCraftFromStorage(heart, bestCraft.ItemType, counts, stations);
+                wasCrafted = acquired != null;
+            }
+
+            if (acquired == null && bestDirect != null)
+            {
+                acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
+                if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
+                    counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
+            }
+
+            if (acquired == null || acquired.IsAir)
+                return false;
+
+            Item old = equipFn(acquired);
+            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+
+            MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+            if (rec != null)
+            {
+                if (wasCrafted) rec.ItemsCrafted++;
+                else rec.GearUpgrades++;
+            }
+
+            if (cfg == null || cfg.ShowGuildChatUpdates)
+            {
+                string verb = wasCrafted ? "crafted" : "grabbed";
+                Main.NewText("[Guild] " + m.Name + " (" + cls + ") " + verb + " " + acquired.Name + " from Magic Storage!", GearChatColor);
+            }
+            return true;
+        }
+
+        private bool TryUpgradePickaxe(GuildMember m, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+        {
+            int curPick = CompanionBridge.GetPickaxePower(m);
+            TieredItem bestDirect = null;
+            TieredItem bestCraft = null;
+
+            foreach (TieredItem cand in CalamityProgressionDB.Pickaxes)
+            {
+                if (cand.Score <= curPick)
+                    continue;
+                if (counts.TryGetValue(cand.ItemType, out int avail) && avail > 0)
+                {
+                    if (bestDirect == null || cand.Score > bestDirect.Score)
+                        bestDirect = cand;
+                }
+                else if (allowCraft && cand.MinStage <= stage &&
+                         (bestCraft == null || cand.Score > bestCraft.Score) &&
+                         MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations))
+                {
+                    bestCraft = cand;
+                }
+            }
+
+            // P1 FIX #8B: Compare bestDirect.Score vs bestCraft.Score instead of blindly taking weak direct pickaxe!
+            Item acquired = null;
+            bool wasCrafted = false;
+
+            if (bestDirect != null && (bestCraft == null || bestDirect.Score >= bestCraft.Score))
+            {
+                acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
+                if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
+                    counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
+            }
+            if (acquired == null && bestCraft != null && allowCraft)
+            {
+                acquired = MagicStorageBridge.TryCraftFromStorage(heart, bestCraft.ItemType, counts, stations);
+                wasCrafted = acquired != null;
+            }
+            if (acquired == null && bestDirect != null)
+            {
+                acquired = MagicStorageBridge.WithdrawExact(heart, bestDirect.ItemType, 1);
+                if (acquired != null && counts.ContainsKey(bestDirect.ItemType))
+                    counts[bestDirect.ItemType] = Math.Max(0, counts[bestDirect.ItemType] - 1);
+            }
+
+            if (acquired == null || acquired.IsAir)
+                return false;
+
+            Item old = CompanionBridge.SetPickaxe(m, acquired);
+            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+
+            MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+            if (rec != null)
+            {
+                if (wasCrafted) rec.ItemsCrafted++;
+                else rec.GearUpgrades++;
+            }
+
+            if (cfg == null || cfg.ShowGuildChatUpdates)
+            {
+                string verb = wasCrafted ? "crafted" : "grabbed";
+                Main.NewText("[Guild] " + m.Name + " " + verb + " " + acquired.Name + " (Pick " + acquired.pick + "%)!", GearChatColor);
+            }
+            return true;
+        }
+
+        private bool TryUpgradeAccessory(GuildMember m, GuildClass cls, ClassCatalog cat, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+        {
+            var equipped = CompanionBridge.GetUnlockedAccessories(m, out List<int> slotIndices);
+            if (equipped.Count == 0)
+                return false;
+
+            int seraphId = CalamityProgressionDB.ResolveItemType("CalamityMod:SeraphTracers");
+            bool wearingSeraph = false;
+
+            var equippedTypes = new HashSet<int>();
+            int emptySlotPos = -1;
+            int worstPos = -1;
+            int worstScore = int.MaxValue;
+            int wingsPos = -1, wingsScore = 0;
+            int bootsPos = -1, bootsScore = 0;
+            int defCount = 0, worstDefPos = -1, worstDefScore = int.MaxValue;
+
+            for (int i = 0; i < equipped.Count; i++)
+            {
+                Item it = equipped[i];
+                if (it == null || it.IsAir)
+                {
+                    if (emptySlotPos == -1) emptySlotPos = i;
+                    continue;
+                }
+                equippedTypes.Add(it.type);
+                if (seraphId > 0 && it.type == seraphId)
+                    wearingSeraph = true;
+
+                if (CalamityProgressionDB.IsItemForClass(cls, it.type) && CalamityProgressionDB.TryGetTierInfo(cls, it.type, out TieredItem info))
+                {
+                    if (info.AccCat == AccCategory.Wings) { wingsPos = i; wingsScore = info.Score; }
+                    else if (info.AccCat == AccCategory.Boots) { bootsPos = i; bootsScore = info.Score; }
+                    else if (info.AccCat == AccCategory.Defense)
+                    {
+                        defCount++;
+                        if (info.Score < worstDefScore) { worstDefScore = info.Score; worstDefPos = i; }
+                    }
+                    else if (info.Score < worstScore)
+                    {
+                        worstScore = info.Score;
+                        worstPos = i;
+                    }
+                }
+                else
+                {
+                    // Unknown / off-class filler accessory -> easy swap target!
+                    if (12 < worstScore)
+                    {
+                        worstScore = 12;
+                        worstPos = i;
+                    }
+                }
+            }
+
+            TieredItem chosen = null;
+            int targetPos = -1;
+            bool isDirect = false;
+            int bestGain = 0;
+
+            foreach (TieredItem cand in cat.Accessories)
+            {
+                if (equippedTypes.Contains(cand.ItemType))
+                    continue;
+                if (cand.AccCat == AccCategory.Boots && wearingSeraph)
+                    continue;
+
+                bool directAvail = counts.TryGetValue(cand.ItemType, out int avail) && avail > 0;
+                bool craftCand = !directAvail && allowCraft && cand.MinStage <= stage &&
+                                 MagicStorageBridge.CanCraftFromStorage(cand.ItemType, counts, stations);
+                if (!directAvail && !craftCand)
+                    continue;
+
+                int slotPos = -1;
+                int baseScore = 0;
+
+                if (cand.AccCat == AccCategory.Wings)
+                {
+                    if (wingsPos >= 0 && cand.Score > wingsScore) { slotPos = wingsPos; baseScore = wingsScore; }
+                    else if (wingsPos == -1 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
+                    else if (wingsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                }
+                else if (cand.AccCat == AccCategory.Boots)
+                {
+                    if (bootsPos >= 0 && cand.Score > bootsScore) { slotPos = bootsPos; baseScore = bootsScore; }
+                    else if (bootsPos == -1 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
+                    else if (bootsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                }
+                else if (cand.AccCat == AccCategory.Defense)
+                {
+                    if (defCount >= 2 && worstDefPos >= 0 && cand.Score > worstDefScore) { slotPos = worstDefPos; baseScore = worstDefScore; }
+                    else if (defCount < 2 && emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
+                    else if (defCount < 2 && worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                }
+                else
+                {
+                    if (emptySlotPos >= 0) { slotPos = emptySlotPos; baseScore = 0; }
+                    else if (worstPos >= 0 && cand.Score > worstScore) { slotPos = worstPos; baseScore = worstScore; }
+                }
+
+                if (slotPos < 0)
+                    continue;
+
+                int gain = cand.Score - baseScore + (directAvail ? 5 : 0);
+                if (gain > bestGain)
+                {
+                    bestGain = gain;
+                    chosen = cand;
+                    targetPos = slotPos;
+                    isDirect = directAvail;
+                }
+            }
+
+            if (chosen == null || targetPos < 0)
+                return false;
+
+            Item acquired = isDirect
+                ? MagicStorageBridge.WithdrawExact(heart, chosen.ItemType, 1)
+                : MagicStorageBridge.TryCraftFromStorage(heart, chosen.ItemType, counts, stations);
+
+            if (acquired == null || acquired.IsAir)
+                return false;
+
+            if (isDirect && counts.ContainsKey(chosen.ItemType))
+                counts[chosen.ItemType] = Math.Max(0, counts[chosen.ItemType] - 1);
+
+            Item old = CompanionBridge.SetAccessory(m, slotIndices[targetPos], acquired);
+            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+
+            MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+            if (rec != null)
+            {
+                if (isDirect) rec.GearUpgrades++;
+                else rec.ItemsCrafted++;
+            }
+
+            if (cfg == null || cfg.ShowGuildChatUpdates)
+            {
+                string verb = isDirect ? "equipped" : "crafted & equipped";
+                Main.NewText("[Guild] " + m.Name + " (" + cls + ") " + verb + " " + acquired.Name + " from Magic Storage!", GearChatColor);
+            }
+            return true;
+        }
+
+        private int TryConsumeTerramateCrystals(GuildMember m, TileEntity heart, Dictionary<int, int> counts, GuildAIConfig cfg)
+        {
+            if (!CompanionBridge.GetTerramateVitals(m, out int lc, out int lf, out int mc, out bool extraAcc))
+                return 0;
+
+            bool guard = cfg == null || cfg.KiritoFirstCrystalGuard;
+            Player owner = m.Owner;
+            int used = 0;
+            MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+
+            // 1. Life Crystal (up to 15 = 400 HP)
+            if (lc < 15 && counts.TryGetValue(ItemID.LifeCrystal, out int lcAvail))
+            {
+                bool kiritoMaxed = owner != null && owner.ConsumedLifeCrystals >= 15;
+                if (lcAvail >= (guard && !kiritoMaxed ? 2 : 1))
+                {
+                    Item taken = MagicStorageBridge.WithdrawExact(heart, ItemID.LifeCrystal, 1);
+                    if (taken != null && CompanionBridge.TryIncrementTerramateVital(m, "LifeCrystal", out int nv))
+                    {
+                        counts[ItemID.LifeCrystal] = Math.Max(0, lcAvail - 1);
+                        if (rec != null) rec.CrystalsUsed++;
+                        used++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " used a Life Crystal from Magic Storage (" + nv + "/15 -> " + (100 + nv * 20) + " HP)!", GearChatColor);
+                    }
+                    else if (taken != null) MagicStorageBridge.DepositOrDrop(heart, taken, owner);
+                }
+            }
+
+            // 2. Life Fruit (up to 20 = 500 HP, after 15 Life Crystals)
+            if (lc >= 15 && lf < 20 && counts.TryGetValue(ItemID.LifeFruit, out int lfAvail))
+            {
+                bool kiritoMaxed = owner != null && owner.ConsumedLifeFruit >= 20;
+                if (lfAvail >= (guard && !kiritoMaxed ? 2 : 1))
+                {
+                    Item taken = MagicStorageBridge.WithdrawExact(heart, ItemID.LifeFruit, 1);
+                    if (taken != null && CompanionBridge.TryIncrementTerramateVital(m, "LifeFruit", out int nv))
+                    {
+                        counts[ItemID.LifeFruit] = Math.Max(0, lfAvail - 1);
+                        if (rec != null) rec.CrystalsUsed++;
+                        used++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " ate a Life Fruit from Magic Storage (" + nv + "/20 -> " + (400 + nv * 5) + " HP)!", GearChatColor);
+                    }
+                    else if (taken != null) MagicStorageBridge.DepositOrDrop(heart, taken, owner);
+                }
+            }
+
+            // 3. Mana Crystal (up to 9 = 200 Mana)
+            if (mc < 9 && counts.TryGetValue(ItemID.ManaCrystal, out int mcAvail))
+            {
+                bool kiritoMaxed = owner != null && owner.ConsumedManaCrystals >= 9;
+                if (mcAvail >= (guard && !kiritoMaxed ? 2 : 1))
+                {
+                    Item taken = MagicStorageBridge.WithdrawExact(heart, ItemID.ManaCrystal, 1);
+                    if (taken != null && CompanionBridge.TryIncrementTerramateVital(m, "ManaCrystal", out int nv))
+                    {
+                        counts[ItemID.ManaCrystal] = Math.Max(0, mcAvail - 1);
+                        if (rec != null) rec.CrystalsUsed++;
+                        used++;
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " used a Mana Crystal from Magic Storage (" + nv + "/9 -> " + (20 + nv * 20) + " Mana)!", GearChatColor);
+                    }
+                    else if (taken != null) MagicStorageBridge.DepositOrDrop(heart, taken, owner);
+                }
+            }
+
+            // 4. Demon Heart (6th accessory slot in Expert/Master — ONLY after Kirito already has his!)
+            if (!extraAcc && Main.expertMode && owner != null && owner.extraAccessory &&
+                counts.TryGetValue(ItemID.DemonHeart, out int dhAvail) && dhAvail >= 1)
+            {
+                Item taken = MagicStorageBridge.WithdrawExact(heart, ItemID.DemonHeart, 1);
+                if (taken != null && CompanionBridge.TryIncrementTerramateVital(m, "DemonHeart", out _))
+                {
+                    counts[ItemID.DemonHeart] = Math.Max(0, dhAvail - 1);
+                    if (rec != null) rec.CrystalsUsed++;
+                    used++;
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] " + m.Name + " consumed a Demon Heart from Magic Storage (6th accessory slot unlocked)!", GearChatColor);
+                }
+                else if (taken != null) MagicStorageBridge.DepositOrDrop(heart, taken, owner);
+            }
+
+            return used;
+        }
+
+        private void TryStockPotionsAndAmmo(GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, HashSet<int> stations, bool allowCraft, GuildAIConfig cfg)
+        {
+            // 1. Healing Potions (all 6 teammates, keep 10 reserve for Kirito!)
+            TopUpConsumableSlot(m, 0, CalamityProgressionDB.HealingPotionOrder, 15, 10, heart, counts);
+
+            // 2. Mana Potions (Mage guildmates or any Terramate with mana weapon, keep 10 reserve)
+            Item primaryWep = CompanionBridge.GetPrimaryWeapon(m);
+            bool usesMana = cls == GuildClass.Mage || (primaryWep != null && !primaryWep.IsAir && primaryWep.mana > 0);
+            if (usesMana)
+                TopUpConsumableSlot(m, 1, CalamityProgressionDB.ManaPotionOrder, 20, 10, heart, counts);
+
+            // 3. Ranger Endless Ammo / Tiered Ammo (Ranger guildmates only!)
+            if (cls == GuildClass.Ranger && primaryWep != null && !primaryWep.IsAir && primaryWep.useAmmo > 0)
+            {
+                bool isArrow = primaryWep.useAmmo == AmmoID.Arrow;
+                bool isBullet = primaryWep.useAmmo == AmmoID.Bullet;
+                if (isArrow || isBullet)
+                {
+                    int endlessId = isArrow ? ItemID.EndlessQuiver : ItemID.EndlessMusketPouch;
+                    Item curAmmo = CompanionBridge.GetPotionOrAmmo(m, 2);
+
+                    // Prefer Endless Quiver / Musket Pouch if in storage or craftable!
+                    if (curAmmo == null || curAmmo.IsAir || curAmmo.type != endlessId)
+                    {
+                        Item endless = null;
+                        if (counts.TryGetValue(endlessId, out int eAvail) && eAvail > 0)
+                        {
+                            endless = MagicStorageBridge.WithdrawExact(heart, endlessId, 1);
+                            if (endless != null) counts[endlessId] = Math.Max(0, eAvail - 1);
+                        }
+                        else if (allowCraft && MagicStorageBridge.CanCraftFromStorage(endlessId, counts, stations))
+                        {
+                            endless = MagicStorageBridge.TryCraftFromStorage(heart, endlessId, counts, stations);
+                        }
+
+                        if (endless != null && !endless.IsAir)
+                        {
+                            Item old = CompanionBridge.SetPotionOrAmmo(m, 2, endless);
+                            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                            if (cfg == null || cfg.ShowGuildChatUpdates)
+                                Main.NewText("[Guild] " + m.Name + " equipped " + endless.Name + " (infinite ammo)!", GearChatColor);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        return; // Already has Endless ammo!
+                    }
+
+                    // Otherwise top up tiered arrows/bullets (target 400, reserve 200 for Kirito)
+                    var ammoOrder = isArrow ? CalamityProgressionDB.ArrowOrder : CalamityProgressionDB.BulletOrder;
+                    TopUpConsumableSlot(m, 2, ammoOrder, 400, 200, heart, counts);
+                }
+            }
+        }
+
+        private static void TopUpConsumableSlot(GuildMember m, int kind, List<int> priorityOrder, int targetStack, int reserveForKirito, TileEntity heart, Dictionary<int, int> counts)
+        {
+            Item cur = CompanionBridge.GetPotionOrAmmo(m, kind);
+            int curRank = int.MaxValue;
+            if (cur != null && !cur.IsAir)
+            {
+                int idx = priorityOrder.IndexOf(cur.type);
+                if (idx >= 0) curRank = idx;
+            }
+
+            // Pick highest-priority consumable with spare stock above Kirito's reserve
+            for (int r = 0; r < priorityOrder.Count; r++)
+            {
+                int id = priorityOrder[r];
+                if (id == ItemID.EndlessQuiver || id == ItemID.EndlessMusketPouch)
+                    continue;
+                if (!counts.TryGetValue(id, out int avail))
+                    continue;
+
+                int spare = avail - reserveForKirito;
+                if (spare <= 0)
+                    continue;
+
+                if (cur != null && !cur.IsAir && cur.type == id)
+                {
+                    int need = targetStack - cur.stack;
+                    if (need <= 4)
+                        return; // Already well stocked
+                    int take = Math.Min(need, spare);
+                    Item added = MagicStorageBridge.WithdrawExact(heart, id, take);
+                    if (added != null && !added.IsAir)
+                    {
+                        cur.stack += added.stack;
+                        counts[id] = Math.Max(0, avail - added.stack);
+                        CompanionBridge.SetPotionOrAmmo(m, kind, cur);
+                    }
+                    return;
+                }
+
+                if (r < curRank)
+                {
+                    int take = Math.Min(targetStack, spare);
+                    Item fresh = MagicStorageBridge.WithdrawExact(heart, id, take);
+                    if (fresh != null && !fresh.IsAir)
+                    {
+                        counts[id] = Math.Max(0, avail - fresh.stack);
+                        Item old = CompanionBridge.SetPotionOrAmmo(m, kind, fresh);
+                        MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                    }
+                    return;
+                }
+            }
+        }
+
+        private static int GetEffectiveScore(GuildClass cls, int itemType, string roleHint)
+        {
+            if (itemType <= 0)
+                return 0;
+            if (!CalamityProgressionDB.IsItemForClass(cls, itemType))
+                return 0; // Off-class item (e.g. Bee Armor when switched to Melee) -> gladly swap to on-class gear!
+            if (CalamityProgressionDB.TryGetTierInfo(cls, itemType, out TieredItem info))
+                return info.Score + (!string.IsNullOrEmpty(roleHint) && info.RoleHint == roleHint ? 4 : 0);
+            return 5;
+        }
+
+        public void PrintStatusToChat(Player owner)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            GuildStage st = CalamityProgressionDB.GetCurrentStage();
+            TileEntity heart = MagicStorageBridge.FindStorageHeart();
+
+            Main.NewText("=== Calamity Guild AI v3.0 (" + st + ") ===", GuildChatColor);
+            Main.NewText("Slow Brain: " + lastBrainStatus + " | Magic Storage: " + (heart != null ? "Connected" : "No Heart Found"), Color.LightGray);
+
+            foreach (GuildMember m in members)
+            {
+                GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+                Item helm = CompanionBridge.GetArmor(m, 0);
+                Item wep = CompanionBridge.GetPrimaryWeapon(m);
+                Item staff = cls == GuildClass.Summoner ? CompanionBridge.GetMinionStaff(m) : null;
+                int pick = CompanionBridge.GetPickaxePower(m);
+                string gName = GetGoalDisplayName(m.StableId, m.Name);
+                int feet = m.Body != null ? (int)(Vector2.Distance(owner.Center, m.Body.Center) / 8f) : 0;
+                bool arrived = FastBrainRoamAndRally.Instance != null && FastBrainRoamAndRally.Instance.IsMemberAtBiome(m.SlotIndex);
+                string locTag = arrived ? ("IN BIOME · " + feet + " ft") : (feet + " ft");
+                string weaponStr = (wep != null && !wep.IsAir ? wep.Name : "No Wep") + (staff != null && !staff.IsAir ? (" + " + staff.Name) : "");
+
+                Main.NewText(
+                    "- " + m.Name + " [" + cls + " | " + gName + " · " + locTag + "] | " +
+                    (helm != null && !helm.IsAir ? helm.Name : "No Armor") + " | " +
+                    weaponStr + " | Pick " + pick + "%",
+                    new Color(235, 240, 255));
+            }
+        }
+
+        public void PrintStatsToChat(Player owner)
+        {
+            var data = GuildWorldData.Instance;
+            if (data == null)
+                return;
+
+            Main.NewText("=== SAO Guild Lifetime Stats (Boss Kills: " + data.BossKills + ") ===", VictoryChatColor);
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            foreach (GuildMember m in members)
+            {
+                MemberRecord r = data.GetOrCreate(m);
+                Main.NewText(
+                    "- " + m.Name + " [" + r.Class + "] | Mats: " + r.MatsGathered +
+                    " | Upgrades: " + r.GearUpgrades + " | Crafted: " + r.ItemsCrafted +
+                    (r.CrystalsUsed > 0 ? (" | Crystals: " + r.CrystalsUsed) : ""),
+                    new Color(230, 245, 255));
+            }
+        }
+    }
+
+    public class GuildChatCommand : ModCommand
+    {
+        public override CommandType Type => CommandType.Chat;
+        public override string Command => "guild";
+        public override string Usage => "/guild [status|sao|explore|follow|tp <name>|class <name> <class>|rename <old> <new>|gear|think|stats|rally|rescan]";
+        public override string Description => "Command your SAO Multi-Class Calamity AI Guild";
+
+        private static string NormalizeName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string formD = s.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder(formD.Length);
+            foreach (char ch in formD)
+            {
+                if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+                    sb.Append(char.ToLowerInvariant(ch));
+            }
+            return sb.ToString();
+        }
+
+        private static GuildMember FindMemberByQuery(Player owner, string query)
+        {
+            string q = NormalizeName(query);
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            foreach (GuildMember m in members)
+            {
+                string nm = NormalizeName(m.Name);
+                if (nm == q || nm.StartsWith(q) || nm.Contains(q))
+                    return m;
+            }
+            return null;
+        }
+
+        public override void Action(CommandCaller caller, string input, string[] args)
+        {
+            Player me = Main.LocalPlayer;
+            if (me == null || !me.active)
+                return;
+
+            string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
+
+            if (sub == "sao")
+            {
+                bool applyAsunaVanity = args.Length > 1 && args[1].Equals("vanity", StringComparison.OrdinalIgnoreCase);
+                string result = SaoPresetManager.ApplyFullSaoPreset(me, applyAsunaVanity);
+                Main.NewText("[Guild] SAO Raid Squad Activated! " + result, new Color(255, 225, 130));
+                int upgrades = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearAll(me) : 0;
+                if (upgrades > 0)
+                    Main.NewText("[Guild] Equipped " + upgrades + " class upgrades from Magic Storage!", new Color(145, 245, 175));
+                SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito just formed the full SAO Multi-Class Raid Guild (Asuna Melee, Eugeo Mage, Alice Melee, Sinon Ranger, Yuuki Rogue, Silica Summoner)!", false);
+            }
+            else if (sub == "explore" || sub == "roam" || sub == "go")
+            {
+                int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(me) : 0;
+                Main.NewText("[Guild] Unleashed " + n + " guildmates on Whole-World Biome Expeditions! Hit M to watch them spread across the map!", new Color(135, 225, 255));
+                SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito unleashed the whole guild to explore across the entire world!", false);
+            }
+            else if (sub == "follow" || sub == "escort")
+            {
+                int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllFollowing(me) : 0;
+                Main.NewText("[Guild] Recalled " + n + " guildmates to combat-follow Kirito!", new Color(135, 225, 255));
+            }
+            else if (sub == "tp" || sub == "warp" || sub == "wormhole")
+            {
+                if (args.Length < 2)
+                {
+                    Main.NewText("Usage: /guild tp <name> — or Right-click any top portrait / Left-click on Map (M)!", new Color(135, 225, 255));
+                    return;
+                }
+                GuildMember match = FindMemberByQuery(me, string.Join(" ", args, 1, args.Length - 1));
+                if (match == null || match.Body == null)
+                    Main.NewText("[Guild] No active guildmate matching '" + args[1] + "'.", new Color(255, 140, 140));
+                else
+                    GuildMapLayer.TryWormholeToCompanion(me, match.Body);
+            }
+            else if (sub == "class")
+            {
+                if (args.Length < 3 || !GuildWorldData.TryParseClass(args[args.Length - 1], out GuildClass newCls))
+                {
+                    Main.NewText("Usage: /guild class <name> <melee|ranger|mage|rogue|summoner>", new Color(135, 225, 255));
+                    return;
+                }
+                string nameQuery = string.Join(" ", args, 1, args.Length - 2);
+                GuildMember match = FindMemberByQuery(me, nameQuery);
+                if (match == null)
+                {
+                    Main.NewText("[Guild] No active guildmate matching '" + nameQuery + "'.", new Color(255, 140, 140));
+                    return;
+                }
+                GuildWorldData.Instance?.SetClass(match, newCls);
+                CompanionBridge.ApplyClassCombatStyle(match, newCls);
+                int upg = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearSingle(match) : 0;
+                Main.NewText("[Guild] " + match.Name + " is now a " + newCls + " (" + upg + " upgrades equipped from Magic Storage)!", new Color(255, 220, 120));
+            }
+            else if (sub == "rename")
+            {
+                if (args.Length < 3)
+                {
+                    Main.NewText("Usage: /guild rename <currentName> <newName>", new Color(135, 225, 255));
+                    return;
+                }
+                GuildMember match = FindMemberByQuery(me, args[1]);
+                if (match == null)
+                {
+                    Main.NewText("[Guild] No active guildmate matching '" + args[1] + "'.", new Color(255, 140, 140));
+                    return;
+                }
+                string oldName = match.Name;
+                string newName = string.Join(" ", args, 2, args.Length - 2);
+                if (CompanionBridge.RenameMember(match, newName))
+                    Main.NewText("[Guild] Renamed " + oldName + " -> " + match.Name + "!", new Color(145, 245, 175));
+            }
+            else if (sub == "rally" || sub == "recall")
+            {
+                FastBrainRoamAndRally.Instance?.RallySquadToOwner(me, false);
+            }
+            else if (sub == "gear")
+            {
+                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearAll(me) : 0;
+                Main.NewText("[Guild] Magic Storage gear/smelt/crystal pass complete (" + n + " upgrades equipped).", new Color(255, 220, 120));
+            }
+            else if (sub == "think")
+            {
+                Main.NewText("[Guild] Consulting Slow Brain...", new Color(135, 225, 255));
+                SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito asked the SAO guild for a live plan update.", false);
+            }
+            else if (sub == "stats")
+            {
+                SlowBrainDirector.Instance?.PrintStatsToChat(me);
+            }
+            else if (sub == "rescan")
+            {
+                WorldBiomeLocator.ForceRescan();
+                Main.NewText("[Guild] Re-scanned all biomes across the entire world map!", new Color(135, 225, 255));
+            }
+            else
+            {
+                SlowBrainDirector.Instance?.PrintStatusToChat(me);
+            }
+        }
+    }
+}

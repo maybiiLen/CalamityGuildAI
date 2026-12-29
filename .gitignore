@@ -1,0 +1,9 @@
+*.dll
+*.pdb
+*.tmod
+*.rsp
+bin/
+obj/
+.vs/
+*.user
+__pycache__/

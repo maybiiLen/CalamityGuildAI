@@ -1,0 +1,98 @@
+using System.ComponentModel;
+using System.Runtime.Versioning;
+using Terraria.ModLoader;
+using Terraria.ModLoader.Config;
+
+[assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
+
+namespace CalamityGuildAI3
+{
+    public class CalamityGuildAI3 : Mod
+    {
+    }
+
+    public class GuildAIConfig : ModConfig
+    {
+        public override ConfigScope Mode => ConfigScope.ClientSide;
+
+        public static GuildAIConfig Instance => ModContent.GetInstance<GuildAIConfig>();
+
+        [Header("FastBrain")]
+        [DefaultValue(true)]
+        public bool EnableFreeRoam;
+
+        [DefaultValue(true)]
+        public bool WholeWorldRoam;
+
+        [Range(4, 16)]
+        [DefaultValue(9)]
+        [Slider]
+        public int ExpeditionSpeed;
+
+        [Range(80, 500)]
+        [DefaultValue(320)]
+        [Slider]
+        public int RoamRadiusTiles;
+
+        [DefaultValue(true)]
+        public bool EnableBossRally;
+
+        [DefaultValue(true)]
+        public bool EnableMapReveal;
+
+        [Header("GuildAutonomy")]
+        [DefaultValue(true)]
+        public bool EnableBiomeGathering;
+
+        [Range(20, 120)]
+        [DefaultValue(45)]
+        [Slider]
+        public int GatherIntervalSeconds;
+
+        [DefaultValue(true)]
+        public bool EnableMagicStorageAutoGear;
+
+        [DefaultValue(true)]
+        public bool EnableMagicStorageAutoCraft;
+
+        [DefaultValue(true)]
+        public bool EnableAutoCrystalsAndPotions;
+
+        [DefaultValue(true)]
+        public bool KiritoFirstCrystalGuard;
+
+        [DefaultValue(true)]
+        public bool EnableTerramateBagOffload;
+
+        [Header("LocalLLMSlowBrain")]
+        [DefaultValue(true)]
+        public bool EnableOllamaSlowBrain;
+
+        [DefaultValue("http://127.0.0.1:11434")]
+        public string OllamaUrl;
+
+        [DefaultValue("qwen3:4b")]
+        public string OllamaModel;
+
+        [Range(20, 180)]
+        [DefaultValue(45)]
+        [Slider]
+        public int OllamaIntervalSeconds;
+
+        [Header("OverlayUI")]
+        [DefaultValue(true)]
+        public bool EnableUnifiedPortraitBar;
+
+        [DefaultValue(true)]
+        public bool EnableRedTeamUI;
+
+        [DefaultValue(true)]
+        public bool EnableMapClickTeleport;
+
+        [DefaultValue(false)]
+        public bool RequireWormholePotion;
+
+        [DefaultValue(true)]
+        public bool ShowGuildChatUpdates;
+    }
+}

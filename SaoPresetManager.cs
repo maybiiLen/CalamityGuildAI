@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Microsoft.Xna.Framework;
+using Terraria;
+using Terraria.ID;
+using Terraria.ModLoader;
+
+namespace CalamityGuildAI3
+{
+    public static class SaoPresetManager
+    {
+        private class SaoCharDef
+        {
+            public string Name;
+            public GuildClass Class;
+            public int SkinVariant; // FemaleCoat=7, FemaleDress=9, FemaleStarter=4, FemaleGangster=6
+            public int Hair;
+            public Color HairColor;
+            public Color SkinColor;
+            public Color EyeColor;
+            public Color ShirtColor;
+            public Color UnderShirtColor;
+            public Color PantsColor;
+            public Color ShoeColor;
+            public string ModVanityMod; // e.g. "AnimeOverhaul"
+            public string ModHead, ModBody, ModLegs;
+            public int FallbackHead, FallbackBody, FallbackLegs;
+            public int CapeId;
+            public int DyeId;
+        }
+
+        private static readonly SaoCharDef[] PhantomPresets = new SaoCharDef[]
+        {
+            // 1. Alice (Integrity Knight Synthesis Thirty — Melee Tank/Bruiser)
+            new SaoCharDef
+            {
+                Name = "Alice",
+                Class = GuildClass.Melee,
+                SkinVariant = 9, // FemaleDress
+                Hair = 51,       // Long blonde braided style
+                HairColor = new Color(248, 214, 92),
+                SkinColor = new Color(255, 224, 198),
+                EyeColor = new Color(70, 145, 235),
+                ShirtColor = new Color(42, 72, 165),
+                UnderShirtColor = new Color(245, 215, 95),
+                PantsColor = new Color(235, 238, 248),
+                ShoeColor = new Color(215, 175, 55),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.GoldChainmail,
+                FallbackLegs = ItemID.GoldGreaves,
+                CapeId = ItemID.PrinceCape,
+                DyeId = 0
+            },
+            // 2. Sinon (GGO Hecate II Sniper — Ranger; uses official AnimeOverhaul Sinon set if loaded!)
+            new SaoCharDef
+            {
+                Name = "Sinon",
+                Class = GuildClass.Ranger,
+                SkinVariant = 6, // FemaleGangster
+                Hair = 12,       // Short sleek bob
+                HairColor = new Color(75, 205, 225),
+                SkinColor = new Color(252, 224, 204),
+                EyeColor = new Color(55, 185, 210),
+                ShirtColor = new Color(34, 62, 72),
+                UnderShirtColor = new Color(238, 245, 248),
+                PantsColor = new Color(28, 36, 44),
+                ShoeColor = new Color(42, 52, 60),
+                ModVanityMod = "AnimeOverhaul",
+                ModHead = "SinonHead",
+                ModBody = "Sinon",
+                ModLegs = "SinonLegs",
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = ItemID.WinterCape,
+                DyeId = 0
+            },
+            // 3. Yuuki (Zekken / Absolute Sword — Calamity Rogue Stealth!)
+            new SaoCharDef
+            {
+                Name = "Yuuki",
+                Class = GuildClass.Rogue,
+                SkinVariant = 7, // FemaleCoat
+                Hair = 65,       // Long flowing dark-violet hair
+                HairColor = new Color(118, 56, 168),
+                SkinColor = new Color(252, 222, 200),
+                EyeColor = new Color(195, 55, 110),
+                ShirtColor = new Color(78, 32, 118),
+                UnderShirtColor = new Color(210, 75, 145),
+                PantsColor = new Color(36, 22, 52),
+                ShoeColor = new Color(45, 28, 60),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = ItemID.HunterCloak,
+                DyeId = 0
+            },
+            // 4. Silica (Dragon Tamer — Summoner co-DPS!)
+            new SaoCharDef
+            {
+                Name = "Silica",
+                Class = GuildClass.Summoner,
+                SkinVariant = 4, // FemaleStarter
+                Hair = 36,       // Cute twin-tails
+                HairColor = new Color(158, 102, 68),
+                SkinColor = new Color(255, 224, 202),
+                EyeColor = new Color(205, 72, 62),
+                ShirtColor = new Color(195, 48, 56),
+                UnderShirtColor = new Color(248, 245, 242),
+                PantsColor = new Color(235, 232, 230),
+                ShoeColor = new Color(115, 55, 45),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = 0,
+                DyeId = 0
+            }
+        };
+
+        public static string ApplyFullSaoPreset(Player owner, bool applyAsunaVanity)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return "No active guildmates summoned! Summon Asuna, Eugeo & your 4 Phantoms first.";
+
+            var summary = new List<string>();
+            int phantomIdx = 0;
+
+            foreach (GuildMember m in members)
+            {
+                if (m.IsTerramate)
+                {
+                    if (m.TerramateWho == 0)
+                    {
+                        GuildWorldData.Instance?.SetClass(m, GuildClass.Melee);
+                        CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Melee);
+                        if (applyAsunaVanity)
+                            TryApplyAnimeOverhaulToTerramate(m, "AsunaHead", "Asuna", "AsunaLegs");
+                        summary.Add(m.Name + "=Melee");
+                    }
+                    else
+                    {
+                        GuildWorldData.Instance?.SetClass(m, GuildClass.Mage);
+                        CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Mage);
+                        summary.Add(m.Name + "=Mage");
+                    }
+                }
+                else
+                {
+                    SaoCharDef def = PhantomPresets[phantomIdx % PhantomPresets.Length];
+                    phantomIdx++;
+
+                    CompanionBridge.RenameMember(m, def.Name);
+                    GuildWorldData.Instance?.SetClass(m, def.Class);
+                    ApplyPhantomAppearanceAndVanity(m, def);
+                    summary.Add(def.Name + "=" + def.Class);
+                }
+            }
+
+            return string.Join(", ", summary);
+        }
+
+        private static void ApplyPhantomAppearanceAndVanity(GuildMember m, SaoCharDef def)
+        {
+            if (m == null || m.IsTerramate || m.RawProfile == null)
+                return;
+
+            try
+            {
+                Type profType = m.RawProfile.GetType();
+                BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+                // 1. Suppress MoreAIPlayer's random CompanionOutfit (clears random hats, capes & ears/tails!)
+                PropertyInfo outfitProp = profType.GetProperty("Outfit", any);
+                object outfit = outfitProp != null ? outfitProp.GetValue(m.RawProfile) : null;
+                if (outfit != null)
+                {
+                    Type outfitType = outfit.GetType();
+                    PropertyInfo pendingProp = outfitType.GetProperty("Pending", any);
+                    if (pendingProp != null && pendingProp.CanWrite)
+                        pendingProp.SetValue(outfit, false);
+                    FieldInfo piecesField = outfitType.GetField("pieces", any);
+                    Item[] pieces = piecesField != null ? piecesField.GetValue(outfit) as Item[] : null;
+                    if (pieces != null)
+                        Array.Clear(pieces, 0, pieces.Length);
+                }
+
+                // 2. Apply exact SAO hair, skin variant, and 7-channel color palette (also sets MirrorsOwnerAppearance=false)
+                profType.GetMethod("SetSkinVariant", any)?.Invoke(m.RawProfile, new object[] { def.SkinVariant });
+                profType.GetMethod("SetHair", any)?.Invoke(m.RawProfile, new object[] { def.Hair });
+
+                MethodInfo setCol = profType.GetMethod("SetAppearanceColor", any);
+                Type colorEnum = profType.GetNestedType("AppearanceColor", any);
+                if (setCol != null && colorEnum != null)
+                {
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 0), def.HairColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 1), def.SkinColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 2), def.EyeColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 3), def.ShirtColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 4), def.UnderShirtColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 5), def.PantsColor });
+                    setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 6), def.ShoeColor });
+                }
+
+                // 3. Apply Vanity[0..2] (AnimeOverhaul official SAO sprite if available, else Familiar/Knight vanity!)
+                int headId = ResolveModOrFallback(def.ModVanityMod, def.ModHead, def.FallbackHead);
+                int bodyId = ResolveModOrFallback(def.ModVanityMod, def.ModBody, def.FallbackBody);
+                int legsId = ResolveModOrFallback(def.ModVanityMod, def.ModLegs, def.FallbackLegs);
+
+                Item[] vanity = profType.GetProperty("Vanity", any)?.GetValue(m.RawProfile) as Item[];
+                if (vanity != null && vanity.Length >= 3)
+                {
+                    vanity[0] = MakeItem(headId);
+                    vanity[1] = MakeItem(bodyId);
+                    vanity[2] = MakeItem(legsId);
+                }
+
+                // 4. Apply optional Cape[0] (skip cape when wearing AnimeOverhaul full outfit like Sinon)
+                bool usedModSet = !string.IsNullOrEmpty(def.ModVanityMod) && headId != def.FallbackHead;
+                Item[] cape = profType.GetProperty("Cape", any)?.GetValue(m.RawProfile) as Item[];
+                if (cape != null && cape.Length >= 1)
+                {
+                    cape[0] = (!usedModSet && def.CapeId > 0) ? MakeItem(def.CapeId) : new Item();
+                }
+
+                // 5. Clear random vanity dyes
+                Item[] dyes = profType.GetProperty("Dyes", any)?.GetValue(m.RawProfile) as Item[];
+                if (dyes != null && dyes.Length >= 3)
+                {
+                    dyes[0] = def.DyeId > 0 ? MakeItem(def.DyeId) : new Item();
+                    dyes[1] = def.DyeId > 0 ? MakeItem(def.DyeId) : new Item();
+                    dyes[2] = def.DyeId > 0 ? MakeItem(def.DyeId) : new Item();
+                }
+
+                // 6. Immediately sync sprite & invalidate top portrait bar cache!
+                CompanionBridge.SyncPhantomEquipment(m);
+            }
+            catch { }
+        }
+
+        private static void TryApplyAnimeOverhaulToTerramate(GuildMember m, string head, string body, string legs)
+        {
+            try
+            {
+                int h = ResolveModOrFallback("AnimeOverhaul", head, 0);
+                int b = ResolveModOrFallback("AnimeOverhaul", body, 0);
+                int l = ResolveModOrFallback("AnimeOverhaul", legs, 0);
+                if (h <= 0 || b <= 0 || l <= 0)
+                    return;
+
+                BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                Item[] eq = m.RawProfile.GetType().GetField("Equip", any)?.GetValue(m.RawProfile) as Item[];
+                if (eq != null && eq.Length >= 13)
+                {
+                    eq[10] = MakeItem(h);
+                    eq[11] = MakeItem(b);
+                    eq[12] = MakeItem(l);
+                    CompanionBridge.InvalidateTerramatePortrait(m.TerramateWho);
+                }
+            }
+            catch { }
+        }
+
+        private static int ResolveModOrFallback(string modName, string itemName, int fallbackId)
+        {
+            if (!string.IsNullOrEmpty(modName) && !string.IsNullOrEmpty(itemName) &&
+                ModLoader.TryGetMod(modName, out Mod mod) && mod.TryFind<ModItem>(itemName, out ModItem mi))
+            {
+                return mi.Type;
+            }
+            return fallbackId;
+        }
+
+        private static Item MakeItem(int id)
+        {
+            Item it = new Item();
+            if (id > 0)
+                it.SetDefaults(id);
+            return it;
+        }
+    }
+}
