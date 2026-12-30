@@ -8,7 +8,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class GuildMember
     {
@@ -46,6 +46,11 @@ namespace CalamityGuildAI9
         private static PropertyInfo moreHotbarProp;
         private static PropertyInfo moreBackpackProp;
         private static PropertyInfo moreAmmoProp;
+        private static PropertyInfo moreNetProp;
+        private static PropertyInfo moreRodProp;
+        private static PropertyInfo moreHookProp;
+        private static PropertyInfo moreMountProp;
+        private static MethodInfo moreCountActiveOwnedBy;
 
         // Terramate reflection
         private static Type tmatePlayerType;
@@ -53,8 +58,15 @@ namespace CalamityGuildAI9
         private static MethodInfo tmateEquipUnlockedMethod;
         private static MethodInfo tmatePortraitInvalidate;
         private static MethodInfo tmateRefreshBagMethod;
+        private static MethodInfo tmateActiveBodyOfMethod;
+        private static MethodInfo tmateIsBodyMethod;
+        private static MethodInfo tmateSlotOfMethod;
+        private static MethodInfo tmateWhoOfSlotMethod;
         private static FieldInfo tmateEquipField;
         private static FieldInfo tmateInvField;
+        private static FieldInfo tmateMiscField;
+        private static FieldInfo tmateMountOrderField;
+        private static FieldInfo tmateAutoMountField;
         private static FieldInfo tmateSummonField;
         private static FieldInfo tmateNameField;
         private static FieldInfo tmateStyleField;
@@ -64,7 +76,15 @@ namespace CalamityGuildAI9
         private static FieldInfo tmateManaCrystalsField;
         private static FieldInfo tmateExtraAccField;
 
-        private static readonly string[] RoleCycle = new string[] { "Main", "DoT", "Swarm", "Main", "DoT", "Swarm" };
+        // PalicoCompanion reflection (slot reservation + DPS naming)
+        private static FieldInfo palicoLeasesField;
+        private static PropertyInfo palicoCatNameProp;
+        private static FieldInfo palicoCatNameField;
+
+        // Hookable kit retention filter registered by PlayerKitManager (v4.0)
+        public static Func<GuildMember, GuildClass, Item, Dictionary<int, int>, bool> KitRetentionFilter;
+
+        private static readonly string[] RoleCycle = new string[] { "Main", "DoT", "Swarm", "Main", "DoT", "Swarm", "Main", "DoT", "Swarm" };
 
         private static void EnsureResolved()
         {
@@ -86,7 +106,10 @@ namespace CalamityGuildAI9
                     Type mgrPanelType = asm.GetType("MoreAIPlayer.Companion.UI.CompanionManagerPanel");
 
                     if (moreEntitySysType != null)
+                    {
                         moreGetBySlot = moreEntitySysType.GetMethod("GetBySlot", any);
+                        moreCountActiveOwnedBy = moreEntitySysType.GetMethod("CountActiveOwnedBy", any);
+                    }
                     if (instType != null)
                     {
                         moreTryGetContext = instType.GetMethod("TryGetContext", any);
@@ -106,6 +129,10 @@ namespace CalamityGuildAI9
                         moreHotbarProp = profType.GetProperty("Hotbar", any);
                         moreBackpackProp = profType.GetProperty("Backpack", any);
                         moreAmmoProp = profType.GetProperty("Ammo", any);
+                        moreNetProp = profType.GetProperty("Net", any);
+                        moreRodProp = profType.GetProperty("Rod", any);
+                        moreHookProp = profType.GetProperty("Hook", any);
+                        moreMountProp = profType.GetProperty("Mount", any);
                         moreRenameMethod = profType.GetMethod("Rename", any, null, new Type[] { typeof(string) }, null);
                         moreApplyAppearance = profType.GetMethod("ApplyAppearanceTo", any);
                     }
@@ -125,7 +152,17 @@ namespace CalamityGuildAI9
                         tmatePortraitInvalidate = portraitType.GetMethod("Invalidate", any, null, new Type[] { typeof(int) }, null);
                     Type bodySysType = asm.GetType("AICompanion.Common.Body.CompanionBodySystem");
                     if (bodySysType != null)
+                    {
                         tmateRefreshBagMethod = bodySysType.GetMethod("RefreshBag", any);
+                        tmateActiveBodyOfMethod = bodySysType.GetMethod("ActiveBodyOf", any, null, new Type[] { typeof(int) }, null);
+                        tmateIsBodyMethod = bodySysType.GetMethod("IsBody", any, null, new Type[] { typeof(Player) }, null);
+                    }
+                    Type ctxType = asm.GetType("AICompanion.Common.Body.CompanionCtx");
+                    if (ctxType != null)
+                    {
+                        tmateSlotOfMethod = ctxType.GetMethod("SlotOf", any, null, new Type[] { typeof(int) }, null);
+                        tmateWhoOfSlotMethod = ctxType.GetMethod("WhoOfSlot", any, null, new Type[] { typeof(int) }, null);
+                    }
 
                     if (tmatePlayerType != null)
                     {
@@ -133,6 +170,9 @@ namespace CalamityGuildAI9
                         tmateEquipUnlockedMethod = tmatePlayerType.GetMethod("EquipSlotUnlocked", any);
                         tmateEquipField = tmatePlayerType.GetField("Equip", any);
                         tmateInvField = tmatePlayerType.GetField("Inventory", any);
+                        tmateMiscField = tmatePlayerType.GetField("Misc", any);
+                        tmateMountOrderField = tmatePlayerType.GetField("MountOrder", any);
+                        tmateAutoMountField = tmatePlayerType.GetField("AutoMount", any);
                         tmateSummonField = tmatePlayerType.GetField("SummonItem", any);
                         tmateNameField = tmatePlayerType.GetField("CompanionName", any);
                         tmateStyleField = tmatePlayerType.GetField("Style", any);
@@ -144,11 +184,140 @@ namespace CalamityGuildAI9
                 }
             }
             catch { }
+
+            try
+            {
+                if (ModLoader.TryGetMod("PalicoCompanion", out Mod palico) && palico.Code != null)
+                {
+                    Type slotsType = palico.Code.GetType("PalicoCompanion.Systems.CompanionActorSlots");
+                    if (slotsType != null)
+                        palicoLeasesField = slotsType.GetField("leases", any);
+                }
+            }
+            catch { }
+        }
+
+        public static int GetTerramateBodySlot(int who)
+        {
+            EnsureResolved();
+            try
+            {
+                if (tmateActiveBodyOfMethod != null)
+                {
+                    Player b = tmateActiveBodyOfMethod.Invoke(null, new object[] { who }) as Player;
+                    if (b != null) return b.whoAmI;
+                }
+                if (tmateSlotOfMethod != null)
+                {
+                    int s = (int)tmateSlotOfMethod.Invoke(null, new object[] { who });
+                    if (s >= 0 && s < Main.maxPlayers) return s;
+                }
+            }
+            catch { }
+            return who == 0 ? 254 : 253;
+        }
+
+        public static Player GetTerramateActiveBody(int who)
+        {
+            EnsureResolved();
+            try
+            {
+                if (tmateActiveBodyOfMethod != null)
+                {
+                    Player b = tmateActiveBodyOfMethod.Invoke(null, new object[] { who }) as Player;
+                    if (b != null && b.active) return b;
+                }
+            }
+            catch { }
+            int slot = GetTerramateBodySlot(who);
+            return (slot >= 0 && slot < Main.maxPlayers && Main.player[slot] != null && Main.player[slot].active && IsTerramateBody(Main.player[slot]))
+                ? Main.player[slot] : null;
+        }
+
+        public static bool IsTerramateBody(Player p)
+        {
+            EnsureResolved();
+            if (p == null) return false;
+            try
+            {
+                if (tmateIsBodyMethod != null)
+                    return (bool)tmateIsBodyMethod.Invoke(null, new object[] { p });
+            }
+            catch { }
+            return IsTerramateSlot(p.whoAmI);
         }
 
         public static bool IsTerramateSlot(int index)
         {
-            return ModLoader.HasMod("AICompanion") && (index == 254 || index == 253);
+            EnsureResolved();
+            if (!ModLoader.HasMod("AICompanion"))
+                return false;
+            try
+            {
+                if (tmateWhoOfSlotMethod != null)
+                    return (int)tmateWhoOfSlotMethod.Invoke(null, new object[] { index }) >= 0;
+            }
+            catch { }
+            return index == 254 || index == 253;
+        }
+
+        public static bool IsPalicoLeasedSlot(int slot)
+        {
+            return TryGetPalicoSlotName(slot, out _);
+        }
+
+        public static bool TryGetPalicoSlotName(int slot, out string name)
+        {
+            name = "";
+            EnsureResolved();
+            if (palicoLeasesField == null || slot < 0 || slot >= Main.maxPlayers)
+                return false;
+            try
+            {
+                Array arr = palicoLeasesField.GetValue(null) as Array;
+                if (arr == null || slot >= arr.Length)
+                    return false;
+                object weakRef = arr.GetValue(slot);
+                if (weakRef == null)
+                    return false;
+                MethodInfo tryGet = weakRef.GetType().GetMethod("TryGetTarget");
+                if (tryGet == null)
+                    return false;
+                object[] args = new object[] { null };
+                bool ok = (bool)tryGet.Invoke(weakRef, args);
+                if (!ok || args[0] == null)
+                    return false;
+
+                object target = args[0];
+                // Verify target is alive/active if it exposes Active/active
+                PropertyInfo actP = target.GetType().GetProperty("Active") ?? target.GetType().GetProperty("IsActive");
+                if (actP != null && actP.PropertyType == typeof(bool) && !(bool)actP.GetValue(target))
+                    return false;
+
+                if (palicoCatNameProp == null && palicoCatNameField == null)
+                {
+                    BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    palicoCatNameProp = target.GetType().GetProperty("CatName", any) ?? target.GetType().GetProperty("Name", any);
+                    palicoCatNameField = target.GetType().GetField("CatName", any) ?? target.GetType().GetField("Name", any);
+                }
+                string n = palicoCatNameProp != null ? (palicoCatNameProp.GetValue(target) as string)
+                         : (palicoCatNameField != null ? (palicoCatNameField.GetValue(target) as string) : null);
+                name = !string.IsNullOrWhiteSpace(n) ? n : "Palico";
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static int CountActiveOwnedPhantoms(int ownerSlot)
+        {
+            EnsureResolved();
+            try
+            {
+                if (moreCountActiveOwnedBy != null)
+                    return (int)moreCountActiveOwnedBy.Invoke(null, new object[] { ownerSlot });
+            }
+            catch { }
+            return 0;
         }
 
         public static bool IsActiveCompanion(int index, out Player p)
@@ -172,23 +341,24 @@ namespace CalamityGuildAI9
 
             int roleIdx = 0;
 
-            // 1. Terramate companions (slots 254 = Asuna/who 0, 253 = Eugeo/who 1)
+            // 1. Terramate companions (dynamically resolved via CompanionBodySystem.ActiveBodyOf!)
             if (tmateOfMethod != null)
             {
                 for (int who = 0; who < 2; who++)
                 {
-                    int slot = who == 0 ? 254 : 253;
-                    if (!IsActiveCompanion(slot, out Player body))
+                    Player body = GetTerramateActiveBody(who);
+                    if (body == null || !body.active)
                         continue;
                     try
                     {
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp != null)
                         {
+                            string nm = !string.IsNullOrWhiteSpace(body.name) ? body.name : (who == 0 ? "Asuna" : "Eugeo");
                             list.Add(new GuildMember
                             {
-                                Name = body.name,
-                                SlotIndex = slot,
+                                Name = nm,
+                                SlotIndex = body.whoAmI,
                                 Owner = owner,
                                 Body = body,
                                 IsTerramate = true,
@@ -204,13 +374,15 @@ namespace CalamityGuildAI9
                 }
             }
 
-            // 2. MoreAIPlayer Phantom Companions (ordered stably by ProfileId so SAO presets map consistently!)
+            // 2. MoreAIPlayer Phantom Companions (ordered stably by ProfileId, immune to Terramate slot squatting!)
             if (moreGetBySlot != null && moreTryGetContext != null)
             {
                 var phantoms = new List<GuildMember>();
                 for (int slot = Main.maxPlayers - 1; slot >= 0; slot--)
                 {
-                    if (IsTerramateSlot(slot) || !IsActiveCompanion(slot, out Player body))
+                    if (slot == Main.myPlayer || !IsActiveCompanion(slot, out Player body))
+                        continue;
+                    if (IsTerramateBody(body))
                         continue;
                     try
                     {
@@ -943,8 +1115,7 @@ namespace CalamityGuildAI9
                 if (cp == null) return false;
                 Item[] inv = tmateInvField.GetValue(cp) as Item[];
                 if (inv == null) return false;
-                int slot = who == 0 ? 254 : 253;
-                IsActiveCompanion(slot, out Player body);
+                Player body = GetTerramateActiveBody(who);
                 for (int i = 10; i < Math.Min(50, inv.Length); i++)
                 {
                     Item it = inv[i];
@@ -1014,6 +1185,7 @@ namespace CalamityGuildAI9
                 }
 
                 var keptBuffTypes = new HashSet<int>();
+                var kitQuotas = new Dictionary<int, int>();
                 bool keptTorch = hasTorchHotbar;
                 bool keptPick = hasPickHotbar, keptAxe = hasAxeHotbar, keptHammer = hasHammerHotbar;
                 int offloaded = 0;
@@ -1032,6 +1204,10 @@ namespace CalamityGuildAI9
                     bool isBuffPotion = it.buffType > 0 && it.buffTime > 0 && !it.potion && it.damage <= 0 &&
                                         it.mountType == -1 && it.createTile == -1 && it.createWall <= 0 && !it.accessory;
                     if (isBuffPotion && keptBuffTypes.Add(it.buffType))
+                        continue;
+
+                    // v4.0 Real Player Kit protection (unified with PlayerKitManager — zero ping-pong!)
+                    if (KitRetentionFilter != null && KitRetentionFilter(m, cls, it, kitQuotas))
                         continue;
 
                     // Keep 1 stack of torches / missing basic tool if not in hotbar
@@ -1111,6 +1287,7 @@ namespace CalamityGuildAI9
 
                 // 1. Backpack[0..39] (weapons/tools/potions/net/rod all live outside Backpack on Phantoms!)
                 Item[] bp = moreBackpackProp != null ? moreBackpackProp.GetValue(m.RawProfile) as Item[] : null;
+                var kitQuotas = new Dictionary<int, int>();
                 if (bp != null)
                 {
                     for (int i = 0; i < bp.Length; i++)
@@ -1119,6 +1296,8 @@ namespace CalamityGuildAI9
                         if (it == null || it.IsAir || it.favorited || it.stack <= 0)
                             continue;
                         if (it.bait > 0 || it.type == ItemID.DontHurtCrittersBook || it.type == ItemID.DontHurtNatureBook || it.type == ItemID.DontHurtComboBook)
+                            continue;
+                        if (KitRetentionFilter != null && KitRetentionFilter(m, cls, it, kitQuotas))
                             continue;
 
                         if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
@@ -1250,6 +1429,509 @@ namespace CalamityGuildAI9
             if (it.accessory || it.headSlot >= 0 || it.bodySlot >= 0 || it.legSlot >= 0) return 5;
             if (it.createTile > -1 || it.createWall >= 0) return 7;
             return 6;
+        }
+
+        // === v4.0 Multi-Weapon, Misc Equip (Pet/LightPet/Mount/Hook), Rod/Net & Unified Bag Accessors ===
+
+        public static Item GetSecondaryWeapon(GuildMember m)
+        {
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                    if (inv != null && inv.Length > 1 && inv[1] != null && !inv[1].IsAir && inv[1].pick <= 0 && inv[1].axe <= 0 && inv[1].hammer <= 0 && inv[1].damage > 0)
+                        return inv[1];
+                    return null;
+                }
+                Item[] hb = moreHotbarProp.GetValue(m.RawProfile) as Item[];
+                return hb != null && hb.Length > 1 ? hb[1] : null;
+            }
+            catch { return null; }
+        }
+
+        public static Item SetSecondaryWeapon(GuildMember m, Item newItem)
+        {
+            Item old = null;
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                    if (inv != null && inv.Length > 4)
+                    {
+                        int slot = -1;
+                        if (inv[1] == null || inv[1].IsAir || (inv[1].damage > 0 && inv[1].pick <= 0 && inv[1].axe <= 0 && inv[1].hammer <= 0))
+                            slot = 1;
+                        else if (inv[3] == null || inv[3].IsAir)
+                            slot = 3;
+                        else if (inv[4] == null || inv[4].IsAir)
+                            slot = 4;
+                        if (slot >= 0)
+                        {
+                            old = inv[slot];
+                            inv[slot] = newItem;
+                            if (m.Body != null) m.Body.inventory[slot] = newItem;
+                        }
+                    }
+                }
+                else
+                {
+                    Item[] hb = moreHotbarProp.GetValue(m.RawProfile) as Item[];
+                    if (hb != null && hb.Length > 1)
+                    {
+                        old = hb[1];
+                        hb[1] = newItem;
+                        SyncPhantomEquipment(m);
+                    }
+                }
+            }
+            catch { }
+            return old;
+        }
+
+        public static Item GetMiscEquip(GuildMember m, int miscSlot) // 0=Pet, 1=LightPet, 2=Minecart, 3=Mount, 4=Hook
+        {
+            EnsureResolved();
+            if (m == null || miscSlot < 0 || miscSlot > 4)
+                return null;
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] misc = tmateMiscField != null ? tmateMiscField.GetValue(m.RawProfile) as Item[] : null;
+                    return misc != null && miscSlot < misc.Length ? misc[miscSlot] : null;
+                }
+                if (miscSlot == 3 && moreMountProp != null)
+                {
+                    Item[] arr = moreMountProp.GetValue(m.RawProfile) as Item[];
+                    return arr != null && arr.Length > 0 ? arr[0] : null;
+                }
+                if (miscSlot == 4 && moreHookProp != null)
+                {
+                    Item[] arr = moreHookProp.GetValue(m.RawProfile) as Item[];
+                    return arr != null && arr.Length > 0 ? arr[0] : null;
+                }
+                if (miscSlot == 0 || miscSlot == 1)
+                {
+                    MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                    int tid = rec != null ? (miscSlot == 0 ? rec.PetItemType : rec.LightPetItemType) : 0;
+                    if (tid > 0)
+                    {
+                        Item it = new Item();
+                        it.SetDefaults(tid);
+                        return it;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static Item SetMiscEquip(GuildMember m, int miscSlot, Item newItem)
+        {
+            EnsureResolved();
+            Item old = null;
+            if (m == null || miscSlot < 0 || miscSlot > 4)
+                return null;
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] misc = tmateMiscField != null ? tmateMiscField.GetValue(m.RawProfile) as Item[] : null;
+                    if (misc != null && miscSlot < misc.Length)
+                    {
+                        old = misc[miscSlot];
+                        misc[miscSlot] = newItem ?? new Item();
+                        if (m.Body != null && miscSlot < m.Body.miscEquips.Length)
+                        {
+                            m.Body.miscEquips[miscSlot] = misc[miscSlot];
+                            m.Body.hideMisc[miscSlot] = false;
+                        }
+                    }
+                }
+                else
+                {
+                    if (miscSlot == 3 && moreMountProp != null)
+                    {
+                        Item[] arr = moreMountProp.GetValue(m.RawProfile) as Item[];
+                        if (arr != null && arr.Length > 0)
+                        {
+                            old = arr[0];
+                            arr[0] = newItem ?? new Item();
+                            SyncPhantomEquipment(m);
+                        }
+                    }
+                    else if (miscSlot == 4 && moreHookProp != null)
+                    {
+                        Item[] arr = moreHookProp.GetValue(m.RawProfile) as Item[];
+                        if (arr != null && arr.Length > 0)
+                        {
+                            old = arr[0];
+                            arr[0] = newItem ?? new Item();
+                            SyncPhantomEquipment(m);
+                        }
+                    }
+                    else if (miscSlot == 0 || miscSlot == 1)
+                    {
+                        MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                        if (rec != null)
+                        {
+                            int prevId = miscSlot == 0 ? rec.PetItemType : rec.LightPetItemType;
+                            if (prevId > 0)
+                            {
+                                old = new Item();
+                                old.SetDefaults(prevId);
+                            }
+                            int nextId = (newItem != null && !newItem.IsAir) ? newItem.type : 0;
+                            if (miscSlot == 0) rec.PetItemType = nextId;
+                            else rec.LightPetItemType = nextId;
+                            if (m.Body != null && miscSlot < m.Body.miscEquips.Length)
+                            {
+                                m.Body.miscEquips[miscSlot] = newItem ?? new Item();
+                                m.Body.hideMisc[miscSlot] = false;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return old;
+        }
+
+        public static Item GetFishingRod(GuildMember m)
+        {
+            EnsureResolved();
+            if (m == null) return null;
+            try
+            {
+                if (!m.IsTerramate && moreRodProp != null)
+                {
+                    Item[] arr = moreRodProp.GetValue(m.RawProfile) as Item[];
+                    if (arr != null && arr.Length > 0 && arr[0] != null && !arr[0].IsAir)
+                        return arr[0];
+                }
+                Item[] bag = GetMemberBagArray(m, out int start, out int end);
+                if (bag != null)
+                {
+                    for (int i = start; i < end && i < bag.Length; i++)
+                        if (bag[i] != null && !bag[i].IsAir && bag[i].fishingPole > 0)
+                            return bag[i];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static Item SetFishingRod(GuildMember m, Item newRod)
+        {
+            EnsureResolved();
+            if (m == null || newRod == null || newRod.IsAir) return null;
+            try
+            {
+                if (!m.IsTerramate && moreRodProp != null)
+                {
+                    Item[] arr = moreRodProp.GetValue(m.RawProfile) as Item[];
+                    if (arr != null && arr.Length > 0)
+                    {
+                        Item old = arr[0];
+                        arr[0] = newRod;
+                        SyncPhantomEquipment(m);
+                        return old;
+                    }
+                }
+                else
+                {
+                    Item[] inv = tmateInvField.GetValue(m.RawProfile) as Item[];
+                    if (inv != null)
+                    {
+                        for (int i = 10; i < Math.Min(50, inv.Length); i++)
+                        {
+                            if (inv[i] != null && !inv[i].IsAir && inv[i].fishingPole > 0)
+                            {
+                                Item old = inv[i];
+                                inv[i] = newRod;
+                                if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = newRod;
+                                return old;
+                            }
+                        }
+                        TryAddMemberBagItem(m, newRod);
+                        return null;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static void SetTerramateMountOrder(GuildMember m, int order) // 0=Auto, 1=ForceMount, 2=ForceDismount
+        {
+            EnsureResolved();
+            if (m == null || !m.IsTerramate || m.RawProfile == null || tmateMountOrderField == null)
+                return;
+            try { tmateMountOrderField.SetValue(m.RawProfile, order); } catch { }
+        }
+
+        public static Item[] GetMemberBagArray(GuildMember m, out int startIdx, out int endIdx)
+        {
+            EnsureResolved();
+            startIdx = 0; endIdx = 0;
+            if (m == null || m.RawProfile == null) return null;
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    Item[] inv = tmateInvField != null ? tmateInvField.GetValue(m.RawProfile) as Item[] : null;
+                    if (inv != null) { startIdx = 10; endIdx = Math.Min(50, inv.Length); return inv; }
+                }
+                else
+                {
+                    Item[] bp = moreBackpackProp != null ? moreBackpackProp.GetValue(m.RawProfile) as Item[] : null;
+                    if (bp != null) { startIdx = 0; endIdx = bp.Length; return bp; }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static int CountMemberBagItem(GuildMember m, int itemType)
+        {
+            if (m == null || itemType <= 0) return 0;
+            Item[] bag = GetMemberBagArray(m, out int s, out int e);
+            if (bag == null) return 0;
+            int total = 0;
+            for (int i = s; i < e && i < bag.Length; i++)
+            {
+                if (bag[i] != null && !bag[i].IsAir && bag[i].type == itemType)
+                    total += bag[i].stack;
+            }
+            return total;
+        }
+
+        public static bool TryAddMemberBagItem(GuildMember m, Item item)
+        {
+            if (m == null || item == null || item.IsAir || item.stack <= 0)
+                return false;
+            if (m.IsTerramate)
+                return TryAddTerramateBackpackItem(m, item);
+
+            try
+            {
+                Item[] bp = moreBackpackProp != null ? moreBackpackProp.GetValue(m.RawProfile) as Item[] : null;
+                if (bp == null) return false;
+                for (int i = 0; i < bp.Length; i++)
+                {
+                    if (bp[i] != null && !bp[i].IsAir && bp[i].type == item.type && bp[i].prefix == item.prefix && bp[i].stack < bp[i].maxStack)
+                    {
+                        int add = Math.Min(item.stack, bp[i].maxStack - bp[i].stack);
+                        bp[i].stack += add;
+                        item.stack -= add;
+                        if (m.Body != null && 10 + i < m.Body.inventory.Length) m.Body.inventory[10 + i] = bp[i];
+                        if (item.stack <= 0) { SyncPhantomEquipment(m); return true; }
+                    }
+                }
+                for (int i = 0; i < bp.Length; i++)
+                {
+                    if (bp[i] == null || bp[i].IsAir)
+                    {
+                        bp[i] = item;
+                        if (m.Body != null && 10 + i < m.Body.inventory.Length) m.Body.inventory[10 + i] = item;
+                        SyncPhantomEquipment(m);
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void SyncMemberBagToBody(GuildMember m)
+        {
+            if (m == null || m.Body == null) return;
+            try
+            {
+                if (m.IsTerramate)
+                {
+                    if (tmateRefreshBagMethod != null)
+                        tmateRefreshBagMethod.Invoke(null, new object[] { m.Body, m.RawProfile });
+                }
+                else
+                {
+                    SyncPhantomEquipment(m);
+                }
+            }
+            catch { }
+        }
+    }
+
+    // === v4.0 Cross-Mod Slot Guard & Free 10-Player Phantom Raid Slots ===
+    public class CompanionSlotGuardSystem : ModSystem
+    {
+        private delegate bool OrigIsReservedSlot(int slot);
+        private delegate void OrigResetEffects(object modPlayer);
+        private delegate bool OrigEntitySummon(Player owner, object profile, Vector2 pos);
+        private delegate bool OrigApiSummon(Player owner, int profileId, Vector2 pos);
+        private delegate bool OrigSquadSummon(Player owner, object profile);
+        private delegate bool OrigSquadSummonSelected(Player owner);
+
+        public override void PostSetupContent()
+        {
+            if (Main.dedServ)
+                return;
+
+            try
+            {
+                if (!ModLoader.TryGetMod("MoreAIPlayer", out Mod moreAi) || moreAi.Code == null)
+                    return;
+
+                Assembly asm = moreAi.Code;
+                BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+                // 1. Reserve Terramate & Palico slots so Phantoms NEVER steal slot 253 during Eugeo KO!
+                Type apiType = asm.GetType("MoreAIPlayer.API.CompanionApi");
+                if (apiType != null)
+                {
+                    MethodInfo isRes = apiType.GetMethod("IsReservedSlot", any, null, new Type[] { typeof(int) }, null);
+                    if (isRes != null)
+                    {
+                        MonoModHooks.Add(isRes, (Func<OrigIsReservedSlot, int, bool>)DetourIsReservedSlot);
+                        Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer.CompanionApi.IsReservedSlot (zero Terramate/Palico slot collision!).");
+                    }
+
+                    MethodInfo apiSummon = apiType.GetMethod("Summon", any, null, new Type[] { typeof(Player), typeof(int), typeof(Vector2) }, null);
+                    if (apiSummon != null)
+                        MonoModHooks.Add(apiSummon, (Func<OrigApiSummon, Player, int, Vector2, bool>)DetourApiSummon);
+                }
+
+                // 2. Free 10-Player Phantom Raid Slots (stops 7 Phantoms from consuming Kirito's minion slots!)
+                Type compPlayerType = asm.GetType("MoreAIPlayer.Companion.CompanionPlayer");
+                if (compPlayerType != null)
+                {
+                    MethodInfo resetFx = compPlayerType.GetMethod("ResetEffects", any, null, Type.EmptyTypes, null);
+                    if (resetFx != null)
+                    {
+                        MonoModHooks.Add(resetFx, (Action<OrigResetEffects, object>)DetourResetEffects);
+                        Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer.CompanionPlayer.ResetEffects (FreePhantomRaidSlots active!).");
+                    }
+                }
+
+                Type entSysType = asm.GetType("MoreAIPlayer.Companion.CompanionEntitySystem");
+                Type profType = asm.GetType("MoreAIPlayer.Companion.CompanionProfile");
+                if (entSysType != null && profType != null)
+                {
+                    MethodInfo entSummon = entSysType.GetMethod("Summon", any, null, new Type[] { typeof(Player), profType, typeof(Vector2) }, null);
+                    if (entSummon != null)
+                        MonoModHooks.Add(entSummon, (Func<OrigEntitySummon, Player, object, Vector2, bool>)DetourEntitySummon);
+                }
+
+                // Dynamically find CompanionSquad if present in any namespace
+                foreach (Type t in asm.GetTypes())
+                {
+                    if (t.Name != "CompanionSquad") continue;
+                    if (profType != null)
+                    {
+                        MethodInfo s1 = t.GetMethod("Summon", any, null, new Type[] { typeof(Player), profType }, null);
+                        if (s1 != null)
+                            MonoModHooks.Add(s1, (Func<OrigSquadSummon, Player, object, bool>)DetourSquadSummon);
+                    }
+                    MethodInfo s2 = t.GetMethod("SummonSelected", any, null, new Type[] { typeof(Player) }, null);
+                    if (s2 != null)
+                        MonoModHooks.Add(s2, (Func<OrigSquadSummonSelected, Player, bool>)DetourSquadSummonSelected);
+                }
+            }
+            catch (Exception ex)
+            {
+                Mod.Logger.Warn("CalamityGuildAI10: CompanionSlotGuardSystem hook skipped: " + ex.Message);
+            }
+        }
+
+        private static bool IsFreeRaidSlotsActive()
+        {
+            var cfg = GuildAIConfig.Instance;
+            return Main.netMode == 0 && (cfg == null || cfg.FreePhantomRaidSlots);
+        }
+
+        private static int GetMaxRaidPhantoms()
+        {
+            var cfg = GuildAIConfig.Instance;
+            return cfg != null ? Math.Clamp(cfg.MaxRaidPhantoms, 4, 10) : 7;
+        }
+
+        private static bool DetourIsReservedSlot(OrigIsReservedSlot orig, int slot)
+        {
+            if (orig(slot))
+                return true;
+            if (Main.netMode == 0)
+            {
+                if (CompanionBridge.IsTerramateSlot(slot))
+                    return true;
+                if (CompanionBridge.IsPalicoLeasedSlot(slot))
+                    return true;
+            }
+            return false;
+        }
+
+        private static void DetourResetEffects(OrigResetEffects orig, object modPlayerObj)
+        {
+            orig(modPlayerObj);
+            if (!IsFreeRaidSlotsActive() || !(modPlayerObj is ModPlayer mp))
+                return;
+            try
+            {
+                Player owner = mp.Player;
+                if (owner == null || owner.whoAmI != Main.myPlayer)
+                    return;
+                int owned = CompanionBridge.CountActiveOwnedPhantoms(owner.whoAmI);
+                if (owned > 0)
+                {
+                    int freeCount = Math.Min(owned, GetMaxRaidPhantoms());
+                    owner.slotsMinions = Math.Max(0f, owner.slotsMinions - freeCount);
+                }
+            }
+            catch { }
+        }
+
+        private static bool RunWithTempMinionCap(Player owner, Func<bool> call)
+        {
+            if (!IsFreeRaidSlotsActive() || owner == null || owner.whoAmI != Main.myPlayer)
+                return call();
+            int owned = CompanionBridge.CountActiveOwnedPhantoms(owner.whoAmI);
+            if (owned >= GetMaxRaidPhantoms())
+                return call();
+
+            int savedMax = owner.maxMinions;
+            float savedSlots = owner.slotsMinions;
+            try
+            {
+                if (owner.slotsMinions + 1f > owner.maxMinions)
+                    owner.maxMinions = (int)Math.Ceiling(owner.slotsMinions) + 2;
+                return call();
+            }
+            finally
+            {
+                owner.maxMinions = savedMax;
+                owner.slotsMinions = savedSlots;
+            }
+        }
+
+        private static bool DetourEntitySummon(OrigEntitySummon orig, Player owner, object profile, Vector2 pos)
+        {
+            return RunWithTempMinionCap(owner, () => orig(owner, profile, pos));
+        }
+
+        private static bool DetourApiSummon(OrigApiSummon orig, Player owner, int profileId, Vector2 pos)
+        {
+            return RunWithTempMinionCap(owner, () => orig(owner, profileId, pos));
+        }
+
+        private static bool DetourSquadSummon(OrigSquadSummon orig, Player owner, object profile)
+        {
+            return RunWithTempMinionCap(owner, () => orig(owner, profile));
+        }
+
+        private static bool DetourSquadSummonSelected(OrigSquadSummonSelected orig, Player owner)
+        {
+            return RunWithTempMinionCap(owner, () => orig(owner));
         }
     }
 }

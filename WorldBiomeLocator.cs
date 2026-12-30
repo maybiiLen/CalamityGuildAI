@@ -5,14 +5,19 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public static class WorldBiomeLocator
     {
         private static readonly Dictionary<string, List<Point>> BiomeAnchors = new Dictionary<string, List<Point>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, List<Point>> TownAnchors = new Dictionary<string, List<Point>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, Point> CachedPondDocks = new Dictionary<string, Point>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, Point> CachedPondWaters = new Dictionary<string, Point>(StringComparer.OrdinalIgnoreCase);
         private static bool scanned;
         private static bool scannedHardmode;
         private static int hardmodeRescanCountdown;
+        public static bool SulphurousSideIsEast { get; private set; }
+        public static bool SulphurousSideDetected { get; private set; }
 
         private static int tileNavystone = -1;
         private static int tileEutrophicSand = -1;
@@ -32,7 +37,26 @@ namespace CalamityGuildAI9
             scanned = false;
             scannedHardmode = false;
             hardmodeRescanCountdown = 0;
+            SulphurousSideDetected = false;
             BiomeAnchors.Clear();
+            TownAnchors.Clear();
+            CachedPondDocks.Clear();
+            CachedPondWaters.Clear();
+        }
+
+        public static bool IsSulphurousTile(int tileType)
+        {
+            return (tileSulphurousSand >= 0 && tileType == tileSulphurousSand) ||
+                   (tileAbyssGravel >= 0 && tileType == tileAbyssGravel) ||
+                   (tileVoidstone >= 0 && tileType == tileVoidstone);
+        }
+
+        public static bool IsSulphurousOceanCoord(int tx)
+        {
+            EnsureScanned();
+            if (!SulphurousSideDetected)
+                return false;
+            return SulphurousSideIsEast ? (tx > Main.maxTilesX - 500) : (tx < 500);
         }
 
         public static void ForceRescan()
@@ -205,6 +229,295 @@ namespace CalamityGuildAI9
             BiomeAnchors["underworld_hellstone"] = hell;
             BiomeAnchors["hardmode_ores"] = caverns;
             BiomeAnchors["post_ml_farm"] = endgame;
+
+            ScanTownAnchors(maxX, maxY, surfY, rockY, hellTop);
+        }
+
+        private static void ScanTownAnchors(int maxX, int maxY, int surfY, int rockY, int hellTop)
+        {
+            TownAnchors.Clear();
+            int sulphWest = 0, sulphEast = 0;
+            for (int x = 60; x < 420; x += 10)
+            {
+                int sy = FindSurfaceY(x);
+                for (int dy = 0; dy < 40; dy += 4)
+                {
+                    Tile t = Framing.GetTileSafely(x, Math.Min(maxY - 50, sy + dy));
+                    if (t.HasTile && IsSulphurousTile(t.TileType)) sulphWest++;
+                }
+            }
+            for (int x = maxX - 420; x < maxX - 60; x += 10)
+            {
+                int sy = FindSurfaceY(x);
+                for (int dy = 0; dy < 40; dy += 4)
+                {
+                    Tile t = Framing.GetTileSafely(x, Math.Min(maxY - 50, sy + dy));
+                    if (t.HasTile && IsSulphurousTile(t.TileType)) sulphEast++;
+                }
+            }
+            SulphurousSideDetected = (sulphWest + sulphEast) > 0;
+            SulphurousSideIsEast = sulphEast > sulphWest;
+
+            var tForest = new List<Point>();
+            var tSnow = new List<Point>();
+            var tJungle = new List<Point>();
+            var tDesert = new List<Point>();
+            var tOcean = new List<Point>();
+            var tCavern = new List<Point>();
+            var tHallow = new List<Point>();
+            var tMushroom = new List<Point>();
+
+            // Surface biome town candidates (step 24 tiles across world)
+            for (int x = 140; x < maxX - 140; x += 24)
+            {
+                int sy = FindSurfaceY(x);
+                if (sy < 65 || sy > surfY + 40) continue;
+
+                // Pure Vanilla Ocean (strictly opposite Sulphurous Sea!)
+                bool inOceanBand = x < 370 || x > maxX - 370;
+                if (inOceanBand)
+                {
+                    if (!IsSulphurousOceanCoord(x))
+                        tOcean.Add(new Point(x, sy));
+                    continue;
+                }
+
+                int grass = 0, snowC = 0, jungleC = 0, desertC = 0, hallowC = 0, evilC = 0, shroomC = 0;
+                for (int dx = -16; dx <= 16; dx += 4)
+                {
+                    for (int dy = -6; dy <= 16; dy += 3)
+                    {
+                        Tile t = Framing.GetTileSafely(x + dx, Math.Clamp(sy + dy, 45, maxY - 50));
+                        if (!t.HasTile) continue;
+                        int tt = t.TileType;
+                        if (TileID.Sets.Corrupt[tt] || TileID.Sets.Crimson[tt] || IsSulphurousTile(tt)) evilC++;
+                        else if (tt == TileID.SnowBlock || tt == TileID.IceBlock) snowC++;
+                        else if (tt == TileID.JungleGrass) jungleC++;
+                        else if (tt == TileID.HallowedGrass || tt == TileID.Pearlsand || tt == TileID.Pearlstone) hallowC++;
+                        else if (tt == TileID.MushroomGrass) shroomC++;
+                        else if (tt == TileID.Sand || tt == TileID.HardenedSand || tt == TileID.Sandstone) desertC++;
+                        else if (tt == TileID.Grass || tt == TileID.Dirt) grass++;
+                    }
+                }
+
+                if (evilC > 0) continue;
+                if (shroomC >= 6) tMushroom.Add(new Point(x, sy));
+                else if (hallowC >= 6) tHallow.Add(new Point(x, sy));
+                else if (jungleC >= 6) tJungle.Add(new Point(x, sy));
+                else if (snowC >= 10) tSnow.Add(new Point(x, sy));
+                else if (desertC >= 14) tDesert.Add(new Point(x, sy));
+                else if (grass >= 10 && Math.Abs(x - Main.spawnTileX) >= 140) tForest.Add(new Point(x, sy));
+            }
+
+            // Cavern & Underground Mushroom town candidates
+            int cavMinY = Math.Max(rockY + 25, surfY + 120);
+            int cavMaxY = Math.Min(hellTop - 90, rockY + 550);
+            for (int x = 500; x < maxX - 500; x += 48)
+            {
+                for (int y = cavMinY; y < cavMaxY; y += 36)
+                {
+                    Tile t = Framing.GetTileSafely(x, y);
+                    if (t.HasTile && t.TileType == TileID.MushroomGrass)
+                    {
+                        if (TryFindNearbyAir(x, y - 4, 10, out Point mAir))
+                            tMushroom.Add(mAir);
+                        continue;
+                    }
+                    if (!t.HasTile && t.LiquidAmount == 0 && (t.WallType == 0 || !Main.wallDungeon[t.WallType]))
+                    {
+                        // Confirm pure stone/dirt cavern (no snow/jungle/evil/sunken/desert nearby)
+                        bool pure = true;
+                        int stoneCount = 0;
+                        for (int dx = -18; dx <= 18 && pure; dx += 6)
+                        {
+                            for (int dy = -12; dy <= 12 && pure; dy += 6)
+                            {
+                                Tile s = Framing.GetTileSafely(x + dx, y + dy);
+                                if (s.WallType > 0 && Main.wallDungeon[s.WallType]) { pure = false; break; }
+                                if (!s.HasTile) continue;
+                                int tt = s.TileType;
+                                if (TileID.Sets.Corrupt[tt] || TileID.Sets.Crimson[tt] || tt == TileID.SnowBlock || tt == TileID.IceBlock ||
+                                    tt == TileID.JungleGrass || tt == TileID.Sandstone || tt == TileID.HardenedSand || tt == TileID.MushroomGrass ||
+                                    (tileNavystone >= 0 && tt == tileNavystone) || IsSulphurousTile(tt))
+                                {
+                                    pure = false;
+                                    break;
+                                }
+                                if (tt == TileID.Stone || tt == TileID.Dirt) stoneCount++;
+                            }
+                        }
+                        if (pure && stoneCount >= 8 && tCavern.Count < 80)
+                            tCavern.Add(new Point(x, y));
+                    }
+                }
+            }
+
+            TownAnchors["Forest"] = tForest;
+            TownAnchors["Snow"] = tSnow;
+            TownAnchors["Jungle"] = tJungle;
+            TownAnchors["Desert"] = tDesert;
+            TownAnchors["Ocean"] = tOcean;
+            TownAnchors["Cavern"] = tCavern;
+            TownAnchors["Hallow"] = tHallow;
+            TownAnchors["Mushroom"] = tMushroom;
+        }
+
+        public static List<Point> GetTownCandidates(string biomeKey)
+        {
+            EnsureScanned();
+            if (!string.IsNullOrEmpty(biomeKey) && TownAnchors.TryGetValue(biomeKey, out List<Point> list))
+                return list;
+            return new List<Point>();
+        }
+
+        // Fast authentic Terraria-style liquid pond flood-count (counts contiguous liquid tiles reachable beneath surface columns up to cap)
+        public static int CountLiquidPondTiles(int startX, int startY, int liquidType, int maxCount = 350)
+        {
+            if (startX < 40 || startX >= Main.maxTilesX - 40 || startY < 40 || startY >= Main.maxTilesY - 40)
+                return 0;
+            Tile st = Framing.GetTileSafely(startX, startY);
+            if (st.HasTile || st.LiquidAmount < 64 || st.LiquidType != liquidType)
+                return 0;
+
+            var visited = new HashSet<int>();
+            var queue = new Queue<Point>();
+            queue.Enqueue(new Point(startX, startY));
+            visited.Add((startX << 14) | startY);
+            int count = 0;
+
+            while (queue.Count > 0 && count < maxCount)
+            {
+                Point p = queue.Dequeue();
+                count++;
+                int[] dxs = new int[] { -1, 1, 0, 0 };
+                int[] dys = new int[] { 0, 0, 1, -1 };
+                for (int k = 0; k < 4; k++)
+                {
+                    int nx = p.X + dxs[k];
+                    int ny = p.Y + dys[k];
+                    if (nx < 40 || nx >= Main.maxTilesX - 40 || ny < startY - 2 || ny >= Main.maxTilesY - 40)
+                        continue;
+                    if (Math.Abs(nx - startX) > 45 || Math.Abs(ny - startY) > 40)
+                        continue;
+                    int key = (nx << 14) | ny;
+                    if (visited.Contains(key))
+                        continue;
+                    Tile nt = Framing.GetTileSafely(nx, ny);
+                    if (!nt.HasTile && nt.LiquidAmount >= 64 && nt.LiquidType == liquidType)
+                    {
+                        visited.Add(key);
+                        queue.Enqueue(new Point(nx, ny));
+                    }
+                }
+            }
+            return count;
+        }
+
+        public static bool TryFindFishingPond(string biomeKey, int liquidType, out Point dockTile, out Point waterTile, out int waterCount)
+        {
+            EnsureScanned();
+            dockTile = Point.Zero;
+            waterTile = Point.Zero;
+            waterCount = 0;
+
+            string cacheKey = (biomeKey ?? "Forest") + ":" + liquidType;
+            if (CachedPondDocks.TryGetValue(cacheKey, out Point cDock) && CachedPondWaters.TryGetValue(cacheKey, out Point cWat))
+            {
+                int numW = CountLiquidPondTiles(cWat.X, cWat.Y, liquidType, 350);
+                int minReq = liquidType == LiquidID.Honey ? 50 : 75;
+                if (numW >= minReq)
+                {
+                    dockTile = cDock;
+                    waterTile = cWat;
+                    waterCount = numW;
+                    return true;
+                }
+            }
+
+            // Pick search regions matching biomeKey
+            var seeds = new List<Point>();
+            string bk = (biomeKey ?? "Forest").Trim().ToLowerInvariant();
+            if (bk == "ocean") seeds.AddRange(GetTownCandidates("Ocean"));
+            else if (bk == "snow") { seeds.AddRange(GetTownCandidates("Snow")); if (BiomeAnchors.TryGetValue("cryonic_snow", out var s)) seeds.AddRange(s); }
+            else if (bk == "jungle") { seeds.AddRange(GetTownCandidates("Jungle")); if (BiomeAnchors.TryGetValue("jungle_hunt", out var s)) seeds.AddRange(s); }
+            else if (bk == "desert" || bk == "oasis") seeds.AddRange(GetTownCandidates("Desert"));
+            else if (bk == "sunken" || bk == "sunken_sea") { if (BiomeAnchors.TryGetValue("sunken_sea", out var s)) seeds.AddRange(s); }
+            else if (bk == "crimson" || bk == "corrupt" || bk == "evil") { if (BiomeAnchors.TryGetValue("evil_cavern", out var s)) seeds.AddRange(s); }
+            else if (bk == "hallow") { seeds.AddRange(GetTownCandidates("Hallow")); if (BiomeAnchors.TryGetValue("hallow_farm", out var s)) seeds.AddRange(s); }
+            else if (bk == "cavern" || bk == "underground") { seeds.AddRange(GetTownCandidates("Cavern")); if (BiomeAnchors.TryGetValue("hardmode_ores", out var s)) seeds.AddRange(s); }
+            else if (bk == "hell" || bk == "underworld" || bk == "lava") { if (BiomeAnchors.TryGetValue("underworld_hellstone", out var s)) seeds.AddRange(s); }
+            else if (bk == "sky") { if (BiomeAnchors.TryGetValue("sky_aerialite", out var s)) seeds.AddRange(s); }
+            else if (bk == "sulphurous" || bk == "abyss") { if (BiomeAnchors.TryGetValue("abyss_dive", out var s)) seeds.AddRange(s); }
+            else seeds.AddRange(GetTownCandidates("Forest"));
+
+            if (seeds.Count == 0)
+            {
+                for (int x = 300; x < Main.maxTilesX - 300; x += 250)
+                    seeds.Add(new Point(x, FindSurfaceY(x)));
+            }
+
+            int bestScore = -1;
+            int sampleLimit = Math.Min(seeds.Count, 24);
+            for (int i = 0; i < sampleLimit; i++)
+            {
+                Point seed = seeds[(i * 7) % seeds.Count];
+                for (int dx = -45; dx <= 45; dx += 5)
+                {
+                    int tx = Math.Clamp(seed.X + dx, 60, Main.maxTilesX - 60);
+                    for (int dy = -20; dy <= 35; dy += 2)
+                    {
+                        int ty = Math.Clamp(seed.Y + dy, 50, Main.maxTilesY - 50);
+                        Tile t = Framing.GetTileSafely(tx, ty);
+                        if (t.HasTile || t.LiquidAmount < 128 || t.LiquidType != liquidType)
+                            continue;
+                        // Ensure this is the surface tile of the liquid (open air above)
+                        Tile above = Framing.GetTileSafely(tx, ty - 1);
+                        Tile above2 = Framing.GetTileSafely(tx, ty - 2);
+                        if (above.HasTile || above.LiquidAmount > 40 || above2.HasTile)
+                            continue;
+
+                        int numW = CountLiquidPondTiles(tx, ty, liquidType, 350);
+                        int minReq = liquidType == LiquidID.Honey ? 50 : 75;
+                        if (numW < minReq) continue;
+
+                        // Find a standable lip 3..6 tiles left or right of the water surface
+                        Point candidateDock = Point.Zero;
+                        for (int side = -1; side <= 1 && candidateDock == Point.Zero; side += 2)
+                        {
+                            for (int dist = 2; dist <= 8; dist++)
+                            {
+                                int dkx = tx + side * dist;
+                                int dky = ty - 1;
+                                if (IsOpenSpace(dkx, dky))
+                                {
+                                    candidateDock = new Point(dkx, dky);
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (candidateDock != Point.Zero && numW > bestScore)
+                        {
+                            bestScore = numW;
+                            dockTile = candidateDock;
+                            waterTile = new Point(tx, ty);
+                            waterCount = numW;
+                            if (numW >= 300)
+                                break;
+                        }
+                    }
+                    if (bestScore >= 300) break;
+                }
+                if (bestScore >= 300) break;
+            }
+
+            if (bestScore >= 50)
+            {
+                CachedPondDocks[cacheKey] = dockTile;
+                CachedPondWaters[cacheKey] = waterTile;
+                return true;
+            }
+            return false;
         }
 
         private static void ResolveModTiles()

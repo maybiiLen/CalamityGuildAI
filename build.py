@@ -8,9 +8,9 @@ CSC_EXE = os.environ.get('CSC_EXE', r'C:\Program Files (x86)\Microsoft Visual St
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 MODS_DIR = os.path.abspath(os.path.join(SRC_DIR, '..', '..', 'Mods'))
 
-MOD_NAME = 'CalamityGuildAI9'
-MOD_VERSION = '3.4.1'
-DISPLAY_NAME = 'Calamity Guild AI v3.4.1 (Wiki BiS + Boss Lock)'
+MOD_NAME = 'CalamityGuildAI10'
+MOD_VERSION = '4.0.0'
+DISPLAY_NAME = 'Calamity Guild AI v4.0 (Living SAO World)'
 TML_VERSION = '2026.10.3.1'
 
 out_dll = os.path.join(SRC_DIR, f'{MOD_NAME}.dll')

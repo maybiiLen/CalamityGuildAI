@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -249,11 +249,11 @@ namespace CalamityGuildAI9
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI9: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI10: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI9: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI10: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -436,11 +436,11 @@ namespace CalamityGuildAI9
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI9: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI10: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI9: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI10: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -642,11 +642,11 @@ namespace CalamityGuildAI9
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI9: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI10: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI9: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI10: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -882,7 +882,7 @@ namespace CalamityGuildAI9
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI9: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI10: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1086,15 +1086,37 @@ namespace CalamityGuildAI9
                     expeditions[m.SlotIndex] = st;
                 }
 
+                // v4.0 Life-Skill Destination Priority (Architect / Shimmer Scout / Angler — yields immediately on boss combat!)
+                bool onLifeSkill = false;
+                if (GuildLifeSkillController.Instance != null &&
+                    GuildLifeSkillController.Instance.TryGetLifeSkillDestination(m.SlotIndex, out Vector2 lifeTarget, out bool anchored))
+                {
+                    onLifeSkill = true;
+                    if (anchored)
+                    {
+                        st.TargetPos = lifeTarget;
+                        st.Arrived = true;
+                        p.velocity = Vector2.Zero;
+                        p.fallStart = (int)(p.position.Y / 16f);
+                        p.breath = p.breathMax;
+                        st.TrackedPos = p.position;
+                        st.HasTrackedPos = true;
+                        continue;
+                    }
+                    st.TargetPos = lifeTarget;
+                    st.Arrived = false;
+                    st.RetargetTicks = 120;
+                }
+
                 string goalId = SlowBrainDirector.Instance != null
                     ? SlowBrainDirector.Instance.GetGoalId(m)
                     : "forest_forage";
                 if (string.IsNullOrEmpty(goalId))
                     goalId = "forest_forage";
 
-                bool needTarget = st.TargetPos == Vector2.Zero ||
+                bool needTarget = !onLifeSkill && (st.TargetPos == Vector2.Zero ||
                     !string.Equals(st.GoalId, goalId, StringComparison.OrdinalIgnoreCase) ||
-                    --st.RetargetTicks <= 0;
+                    --st.RetargetTicks <= 0);
 
                 if (needTarget)
                 {
@@ -1127,21 +1149,29 @@ namespace CalamityGuildAI9
                 Vector2 toTarget = st.TargetPos - curCenter;
                 float dist = toTarget.Length();
 
-                if (dist <= 26f * 16f)
+                float arriveDist = onLifeSkill ? (4f * 16f) : (26f * 16f);
+                if (dist <= arriveDist)
                 {
                     st.Arrived = true;
-                    st.DwellTicks++;
-                    if (st.DwellTicks >= 420)
+                    if (onLifeSkill)
                     {
-                        st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, curCenter, m.SlotIndex);
-                        st.DwellTicks = 0;
-                        st.Arrived = false;
-                        st.RetargetTicks = Main.rand.Next(2400, 3800);
+                        p.velocity = Vector2.Zero;
                     }
-                    float swayX = (float)Math.Sin((Main.GameUpdateCount + m.SlotIndex * 37) * 0.04f) * (pxPerTick * 0.45f);
-                    curPos.X = MathHelper.Clamp(curPos.X + swayX, 60f * 16f, (Main.maxTilesX - 60) * 16f);
-                    p.direction = swayX >= 0f ? 1 : -1;
-                    p.velocity = new Vector2(swayX, 0f);
+                    else
+                    {
+                        st.DwellTicks++;
+                        if (st.DwellTicks >= 420)
+                        {
+                            st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, curCenter, m.SlotIndex);
+                            st.DwellTicks = 0;
+                            st.Arrived = false;
+                            st.RetargetTicks = Main.rand.Next(2400, 3800);
+                        }
+                        float swayX = (float)Math.Sin((Main.GameUpdateCount + m.SlotIndex * 37) * 0.04f) * (pxPerTick * 0.45f);
+                        curPos.X = MathHelper.Clamp(curPos.X + swayX, 60f * 16f, (Main.maxTilesX - 60) * 16f);
+                        p.direction = swayX >= 0f ? 1 : -1;
+                        p.velocity = new Vector2(swayX, 0f);
+                    }
                 }
                 else
                 {
@@ -1241,8 +1271,7 @@ namespace CalamityGuildAI9
                 {
                     for (int who = 0; who < 2; who++)
                     {
-                        int slot = who == 0 ? 254 : 253;
-                        if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                        if (CompanionBridge.GetTerramateActiveBody(who) == null)
                             continue;
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp != null)
@@ -1289,8 +1318,7 @@ namespace CalamityGuildAI9
                 {
                     for (int who = 0; who < 2; who++)
                     {
-                        int slot = who == 0 ? 254 : 253;
-                        if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                        if (CompanionBridge.GetTerramateActiveBody(who) == null)
                             continue;
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp != null)
@@ -1355,11 +1383,14 @@ namespace CalamityGuildAI9
                         bossEnforceTick = 0;
                         BossLootManager.ResetEncounter();
                         RaidDpsTracker.BeginEncounter(me);
+                        PlayerKitManager.DismountGroundMountsForBoss(me);
                         RallySquadToOwner(me, true);
+                        GuildBuffService.TryDrinkAllGuildCombatBuffs(me, true);
                     }
                     else if (!rawBossAlive && bossWasAlive)
                     {
-                        bool trueVictory = GuildBossTracker.BossKilledThisEncounter && !me.dead;
+                        // v4.0 Fix: Count guild victory even if the 9 companions finished the boss while Kirito was spectating dead!
+                        bool trueVictory = GuildBossTracker.BossKilledThisEncounter;
                         RaidDpsTracker.FinishEncounter(me, trueVictory, GuildBossTracker.LastKilledBossName);
 
                         // TRUE Boss Victory celebration vs player wipe!
@@ -1376,7 +1407,7 @@ namespace CalamityGuildAI9
                             returnToRoamTimer = 180;
                     }
 
-                    // v3.4.1 Boss Combat Follow Lock: continuously keep ALL 7 teammates in Combat Follow (Phantoms=Attack, Terramate=Follow) for the entire boss fight!
+                    // v3.4.1 Boss Combat Follow Lock + v4.0 Boss Buff Top-Up: continuously keep ALL 9 teammates in Combat Follow!
                     if (bossCombat)
                     {
                         if (++bossEnforceTick >= 15)
@@ -1384,6 +1415,12 @@ namespace CalamityGuildAI9
                             bossEnforceTick = 0;
                             EnforceBossCombatFollow(me);
                         }
+                        if (Main.GameUpdateCount % 3600 == 120)
+                            GuildBuffService.TryDrinkAllGuildCombatBuffs(me, true);
+                    }
+                    else if (Main.GameUpdateCount % 10800 == 300)
+                    {
+                        GuildBuffService.TryDrinkAllGuildCombatBuffs(me, false);
                     }
 
                     if (!bossCombat && returnToRoamTimer > 0)
@@ -1439,8 +1476,8 @@ namespace CalamityGuildAI9
                 {
                     for (int who = 0; who < 2; who++)
                     {
-                        int slot = who == 0 ? 254 : 253;
-                        if (!CompanionBridge.IsActiveCompanion(slot, out Player body) || body.dead)
+                        Player body = CompanionBridge.GetTerramateActiveBody(who);
+                        if (body == null || body.dead)
                             continue;
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp == null) continue;
@@ -1504,12 +1541,12 @@ namespace CalamityGuildAI9
                 kiritoBossRespawnTicks = 0;
             }
 
-            // 1. Terramate (slots 254, 253)
+            // 1. Terramate (dynamic slots)
             if (tmateOfMethod != null && tmateRespawnTimerField != null)
             {
                 for (int who = 0; who < 2; who++)
                 {
-                    int slot = who == 0 ? 254 : 253;
+                    int slot = CompanionBridge.GetTerramateBodySlot(who);
                     try
                     {
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
@@ -1606,8 +1643,8 @@ namespace CalamityGuildAI9
                 {
                     for (int who = 0; who < 2; who++)
                     {
-                        int slot = who == 0 ? 254 : 253;
-                        if (!CompanionBridge.IsActiveCompanion(slot, out Player body) || body.dead)
+                        Player body = CompanionBridge.GetTerramateActiveBody(who);
+                        if (body == null || body.dead)
                             continue;
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp == null) continue;
@@ -1693,8 +1730,7 @@ namespace CalamityGuildAI9
             {
                 for (int who = 0; who < 2; who++)
                 {
-                    int slot = who == 0 ? 254 : 253;
-                    if (!CompanionBridge.IsActiveCompanion(slot, out _))
+                    if (CompanionBridge.GetTerramateActiveBody(who) == null)
                         continue;
                     try
                     {

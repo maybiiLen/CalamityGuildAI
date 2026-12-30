@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public sealed class CraftingContext
     {
@@ -46,6 +46,14 @@ namespace CalamityGuildAI9
         private static MethodInfo tryDepositMethod;
         private static FieldInfo unitItemsField;
         private static MethodInfo unitPostChangeMethod;
+        private static PropertyInfo unitCapacityProp;
+        private static PropertyInfo unitNumItemsProp;
+        private static MethodInfo unitGetFramingStateMethod;
+        private static MethodInfo storageUnitSetTypeAndStyleMethod;
+        private static MethodInfo tierFindFromTileMethod;
+        private static PropertyInfo tierCapacityProp;
+        private static PropertyInfo tierNextTiersProp;
+        private static PropertyInfo tierUpgradeItemTypeProp;
         private static MethodInfo magicUiRefreshMethod;
         private static FieldInfo stationsField;
 
@@ -257,6 +265,25 @@ namespace CalamityGuildAI9
                 {
                     unitItemsField = unitType.GetField("items", any);
                     unitPostChangeMethod = unitType.GetMethod("PostChangeContents", any, null, Type.EmptyTypes, null);
+                    unitCapacityProp = unitType.GetProperty("Capacity", any);
+                    unitNumItemsProp = unitType.GetProperty("NumItems", any);
+                    unitGetFramingStateMethod = unitType.GetMethod("GetFramingState", any);
+                }
+
+                Type suTileType = asm.GetType("MagicStorage.Components.StorageUnit");
+                if (suTileType != null)
+                    storageUnitSetTypeAndStyleMethod = suTileType.GetMethod("SetTypeAndStyle", any);
+
+                Type tierLoaderType = asm.GetType("MagicStorage.CrossMod.Storage.StorageUnitTierLoader");
+                if (tierLoaderType != null)
+                    tierFindFromTileMethod = tierLoaderType.GetMethod("FindFromTile", any, null, new Type[] { typeof(int), typeof(int) }, null);
+
+                Type tierType = asm.GetType("MagicStorage.CrossMod.Storage.StorageUnitTier");
+                if (tierType != null)
+                {
+                    tierCapacityProp = tierType.GetProperty("Capacity", any);
+                    tierNextTiersProp = tierType.GetProperty("NextTiers", any);
+                    tierUpgradeItemTypeProp = tierType.GetProperty("UpgradeItemType", any);
                 }
 
                 if (magicUiType != null)
@@ -1173,6 +1200,165 @@ namespace CalamityGuildAI9
                 DepositCopperCoins(heart, change, fallbackOwner);
 
             return true;
+        }
+
+        // === v4.0 Magic Storage Capacity Monitor & In-Place Tier Auto-Upgrading ===
+        public sealed class StorageCapacityInfo
+        {
+            public int UsedSlots;
+            public int TotalCapacity;
+            public float FillPercent;
+            public int UnitCount;
+            public int UpgradeableUnitCount;
+            public string LowestTierName = "";
+            public Point16 LowestUnitPos;
+            public TileEntity LowestUnitEntity;
+        }
+
+        public static StorageCapacityInfo GetStorageCapacity(TileEntity heart)
+        {
+            EnsureResolved();
+            var info = new StorageCapacityInfo();
+            if (heart == null || getStorageUnitsMethod == null)
+                return info;
+
+            try
+            {
+                IEnumerable units = getStorageUnitsMethod.Invoke(heart, null) as IEnumerable;
+                if (units == null) return info;
+
+                int lowestCap = int.MaxValue;
+                foreach (object u in units)
+                {
+                    if (!(u is TileEntity unitTe)) continue;
+                    int cap = unitCapacityProp != null ? (int)unitCapacityProp.GetValue(u) : 40;
+                    int used = unitNumItemsProp != null ? (int)unitNumItemsProp.GetValue(u) : 0;
+                    info.TotalCapacity += Math.Max(0, cap);
+                    info.UsedSlots += Math.Max(0, used);
+                    info.UnitCount++;
+
+                    if (tierFindFromTileMethod != null && tierNextTiersProp != null)
+                    {
+                        object tier = tierFindFromTileMethod.Invoke(null, new object[] { (int)unitTe.Position.X, (int)unitTe.Position.Y });
+                        if (tier != null)
+                        {
+                            IEnumerable nexts = tierNextTiersProp.GetValue(tier) as IEnumerable;
+                            bool hasNext = false;
+                            if (nexts != null)
+                                foreach (object _ in nexts) { hasNext = true; break; }
+                            if (hasNext)
+                            {
+                                info.UpgradeableUnitCount++;
+                                if (cap < lowestCap)
+                                {
+                                    lowestCap = cap;
+                                    info.LowestUnitPos = unitTe.Position;
+                                    info.LowestUnitEntity = unitTe;
+                                    info.LowestTierName = tier.ToString();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (info.TotalCapacity > 0)
+                    info.FillPercent = (float)Math.Round(info.UsedSlots * 100f / info.TotalCapacity, 1);
+            }
+            catch { }
+            return info;
+        }
+
+        // Crafts (or withdraws) the next MagicStorage upgrade item and upgrades the lowest-tier Storage Unit IN-PLACE without touching Kirito's held item!
+        public static bool TryUpgradeLowestStorageUnitInPlace(TileEntity heart, Player owner, long reserveCopper, out string summary, out int missingUpgradeItemId)
+        {
+            EnsureResolved();
+            summary = "";
+            missingUpgradeItemId = 0;
+            if (heart == null || tierFindFromTileMethod == null || storageUnitSetTypeAndStyleMethod == null || unitGetFramingStateMethod == null)
+                return false;
+
+            try
+            {
+                StorageCapacityInfo cap = GetStorageCapacity(heart);
+                if (cap.LowestUnitEntity == null)
+                    return false;
+
+                int ux = cap.LowestUnitPos.X;
+                int uy = cap.LowestUnitPos.Y;
+                object curTier = tierFindFromTileMethod.Invoke(null, new object[] { ux, uy });
+                if (curTier == null || tierNextTiersProp == null || tierUpgradeItemTypeProp == null)
+                    return false;
+
+                IEnumerable nexts = tierNextTiersProp.GetValue(curTier) as IEnumerable;
+                if (nexts == null) return false;
+
+                var counts = GetUnfavoritedItemCounts(heart);
+                CraftingContext stations = GetAvailableStations(heart);
+
+                object chosenTier = null;
+                int chosenItemId = 0;
+                int chosenNextCap = 0;
+
+                foreach (object nt in nexts)
+                {
+                    if (nt == null) continue;
+                    int upgItem = (int)tierUpgradeItemTypeProp.GetValue(nt);
+                    if (upgItem <= 0) continue;
+                    int nCap = tierCapacityProp != null ? (int)tierCapacityProp.GetValue(nt) : 0;
+
+                    if (counts.TryGetValue(upgItem, out int have) && have > 0)
+                    {
+                        chosenTier = nt;
+                        chosenItemId = upgItem;
+                        chosenNextCap = nCap;
+                        break;
+                    }
+
+                    CraftPlan plan = TryPlanAcquire(upgItem, counts, stations, null, 0L, null, 1, true, false);
+                    if (plan != null)
+                    {
+                        Item crafted = TryExecuteCraftPlan(heart, plan, counts, reserveCopper, owner);
+                        if (crafted != null && !crafted.IsAir)
+                        {
+                            chosenTier = nt;
+                            chosenItemId = upgItem;
+                            chosenNextCap = nCap;
+                            break;
+                        }
+                    }
+                    else if (missingUpgradeItemId == 0)
+                    {
+                        missingUpgradeItemId = upgItem;
+                    }
+                }
+
+                if (chosenTier == null || chosenItemId <= 0)
+                    return false;
+
+                // If upgrade item came directly from storage (not freshly crafted), withdraw & consume 1
+                if (counts.TryGetValue(chosenItemId, out int stock) && stock > 0)
+                {
+                    Item w = WithdrawExact(heart, chosenItemId, 1);
+                    if (w == null || w.IsAir)
+                        return false;
+                }
+
+                object[] frameArgs = new object[] { null, false };
+                unitGetFramingStateMethod.Invoke(cap.LowestUnitEntity, frameArgs);
+                storageUnitSetTypeAndStyleMethod.Invoke(null, new object[] { ux, uy, chosenTier, frameArgs[0], frameArgs[1] });
+                unitPostChangeMethod?.Invoke(cap.LowestUnitEntity, null);
+                magicUiRefreshMethod?.Invoke(null, new object[] { 1 });
+
+                // Clean visual feedback at the upgraded Storage Unit
+                for (int d = 0; d < 12; d++)
+                    Dust.NewDust(new Microsoft.Xna.Framework.Vector2(ux * 16f, uy * 16f), 32, 32, DustID.MagicMirror);
+
+                string upgName = Lang.GetItemNameValue(chosenItemId);
+                int curCap = unitCapacityProp != null ? (int)unitCapacityProp.GetValue(cap.LowestUnitEntity) : chosenNextCap;
+                summary = upgName + " (" + cap.UsedSlots + "/" + (cap.TotalCapacity + Math.Max(0, curCap - (int)tierCapacityProp.GetValue(curTier))) + " slots)";
+                return true;
+            }
+            catch { return false; }
         }
     }
 }

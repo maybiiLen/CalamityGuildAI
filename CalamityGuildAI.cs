@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
-    public class CalamityGuildAI9 : Mod
+    public class CalamityGuildAI10 : Mod
     {
     }
 
@@ -47,6 +47,50 @@ namespace CalamityGuildAI9
 
         [DefaultValue(true)]
         public bool KeepRunningWhenTabbedOut;
+
+        [DefaultValue(true)]
+        public bool FreePhantomRaidSlots;
+
+        [Range(4, 10)]
+        [DefaultValue(7)]
+        [Slider]
+        public int MaxRaidPhantoms;
+
+        [Header("LivingWorld")]
+        [DefaultValue(true)]
+        public bool EnableCalamityRippers;
+
+        [DefaultValue(true)]
+        public bool EnableBossDeathSpectate;
+
+        [DefaultValue(true)]
+        public bool AutoSpectateOnBossDeath;
+
+        [DefaultValue(true)]
+        public bool HideDeathTextWhileSpectating;
+
+        [Range(4, 25)]
+        [DefaultValue(10)]
+        [Slider]
+        public int SpectateCameraSmoothness;
+
+        [DefaultValue(true)]
+        public bool EnableLivingWorldBuilder;
+
+        [DefaultValue(true)]
+        public bool EnableGuildFishing;
+
+        [DefaultValue(true)]
+        public bool EnableGuildShimmer;
+
+        [DefaultValue(true)]
+        public bool EnableRealPlayerKits;
+
+        [DefaultValue(true)]
+        public bool AutoFarmBosses;
+
+        [DefaultValue(true)]
+        public bool AutoUpgradeMagicStorage;
 
         [Header("GuildAutonomy")]
         [DefaultValue(true)]

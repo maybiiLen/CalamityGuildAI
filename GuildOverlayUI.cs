@@ -12,7 +12,7 @@ using Terraria.Map;
 using Terraria.ModLoader;
 using Terraria.UI;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class GuildOverlayUI : ModSystem
     {
@@ -61,9 +61,9 @@ namespace CalamityGuildAI9
 
             for (int i = 0; i < Main.maxPlayers; i++)
             {
-                if (CompanionBridge.IsTerramateSlot(i))
-                    continue;
                 if (!CompanionBridge.IsActiveCompanion(i, out Player p))
+                    continue;
+                if (CompanionBridge.IsTerramateBody(p))
                     continue;
 
                 string label = p.dead ? p.name + " (KO)" : p.name;
@@ -251,7 +251,7 @@ namespace CalamityGuildAI9
                     if (!CompanionBridge.IsActiveCompanion(i, out Player p) || p.dead)
                         continue;
 
-                    bool isTerramate = CompanionBridge.IsTerramateSlot(i);
+                    bool isTerramate = CompanionBridge.IsTerramateBody(p);
                     Color drawCol = (drawIcons && !isTerramate) ? RedTeamColor : Color.Transparent;
                     float scale = isTerramate ? 1.8f : 1.15f;
 

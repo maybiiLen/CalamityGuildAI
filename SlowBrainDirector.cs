@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -118,6 +118,12 @@ namespace CalamityGuildAI9
         {
             if (string.IsNullOrEmpty(memberName))
                 return "";
+            if (GuildLifeSkillController.Instance != null)
+            {
+                string lifeTag = GuildLifeSkillController.Instance.GetActivityShortTag("", memberName);
+                if (!string.IsNullOrEmpty(lifeTag))
+                    return lifeTag;
+            }
             if (nameToGoalCache.TryGetValue(memberName, out string gid))
             {
                 GuildGoalDef def = CalamityProgressionDB.GetGoalById(gid);
@@ -129,6 +135,12 @@ namespace CalamityGuildAI9
 
         public string GetGoalDisplayName(string stableId, string memberName)
         {
+            if (GuildLifeSkillController.Instance != null)
+            {
+                string lifeAct = GuildLifeSkillController.Instance.GetActivityDisplayName(stableId, memberName);
+                if (!string.IsNullOrEmpty(lifeAct))
+                    return lifeAct;
+            }
             string gid = "";
             if (!string.IsNullOrEmpty(stableId) && GuildWorldData.Instance != null && GuildWorldData.Instance.Records.TryGetValue(stableId, out MemberRecord rec))
                 gid = rec.GoalId;
@@ -697,8 +709,32 @@ namespace CalamityGuildAI9
                 return 0;
 
             GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
+            MemberRecord memberRec = GuildWorldData.Instance?.GetOrCreate(m);
+            GuildArchetype archetype = memberRec != null ? memberRec.Archetype : GuildArchetype.Balanced;
 
-            // Continuous Bag Offload & Sort (Terramate + Phantoms: mats, Boss Bags, spare gear, coins & off-class ammo/Fallen Stars!)
+            // v4.0 Anti-Clone Class-Twin Snapshot: collect items already worn by any other guildmate sharing our class!
+            var twinWeapons = new HashSet<int>();
+            var twinAccs = new HashSet<int>();
+            var twinArmorSets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var allMembers = CompanionBridge.GetAllActiveMembers(m.Owner);
+            for (int ti = 0; ti < allMembers.Count; ti++)
+            {
+                GuildMember other = allMembers[ti];
+                if (other == null || other.StableId == m.StableId)
+                    continue;
+                GuildClass oCls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(other) : GuildClass.Summoner;
+                if (oCls != cls)
+                    continue;
+                Item oWep = CompanionBridge.GetPrimaryWeapon(other);
+                if (oWep != null && !oWep.IsAir) twinWeapons.Add(oWep.type);
+                string oSet = GetArmorSetPrefix(CompanionBridge.GetArmor(other, 0));
+                if (!string.IsNullOrEmpty(oSet)) twinArmorSets.Add(oSet);
+                var oAccList = CompanionBridge.GetUnlockedAccessories(other, out _);
+                for (int ai = 0; ai < oAccList.Count; ai++)
+                    if (oAccList[ai] != null && !oAccList[ai].IsAir) twinAccs.Add(oAccList[ai].type);
+            }
+
+            // Continuous Bag Offload & Sort (Kit-Aware in v4.0 — keeps potions, torches, rope, platforms, ammo & hobby gear!)
             if (cfg == null || cfg.EnableContinuousBagOffload)
             {
                 int offloaded = CompanionBridge.TryOffloadMemberBag(m, cls, heart);
@@ -721,7 +757,7 @@ namespace CalamityGuildAI9
             if (m.IsTerramate)
                 CompanionBridge.ApplyClassCombatStyle(m, cls);
 
-            // 1. Class Armor (Head, Body, Legs): Atomic 3-Piece Set Upgrades when already wearing 3/3, else Piece-by-Piece w/ Set Synergy!
+            // 1. Class Armor (Head, Body, Legs): Atomic 3-Piece Set Upgrades w/ Anti-Clone Set Diversity + Strict Set Integrity Guard!
             Item curHelm = CompanionBridge.GetArmor(m, 0);
             Item curBody = CompanionBridge.GetArmor(m, 1);
             Item curLegs = CompanionBridge.GetArmor(m, 2);
@@ -735,16 +771,16 @@ namespace CalamityGuildAI9
             if (hasFullSet)
             {
                 int setUpgrades = TryAtomicArmorSetUpgrade(m, cls, cat, helmSet, curHelm, curBody, curLegs,
-                    heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg);
+                    heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg, twinArmorSets);
                 if (setUpgrades > 0)
                 {
                     upgrades += setUpgrades;
                 }
                 else
                 {
-                    // Hold active 3/3 set bonus unless current set isn't even a valid class catalog set
+                    // Strict 3/3 Set Integrity Guard: NEVER break an active on-class 3/3 set bonus for a lone off-set piece!
                     int curSetScore = GetEffectiveScore(cls, curHelm.type, "") + GetEffectiveScore(cls, curBody.type, "") + GetEffectiveScore(cls, curLegs.type, "");
-                    if (curSetScore <= 36)
+                    if (curSetScore <= 15)
                     {
                         if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Helmets,
                                 () => CompanionBridge.GetArmor(m, 0), it => CompanionBridge.SetArmor(m, 0, it), cfg, "", bodySet, legsSet)) upgrades++;
@@ -769,15 +805,27 @@ namespace CalamityGuildAI9
                         () => CompanionBridge.GetArmor(m, 2), it => CompanionBridge.SetArmor(m, 2, it), cfg, "", helmSet, bodySet)) upgrades++;
             }
 
-            // 2. Class Primary Weapon (in-place upgrades like Volcano -> Night's Edge + Town NPC buys like Minishark/Bandit/Sea King!)
+            // 2. Class Primary Weapon (with Anti-Clone Penalty + Character Archetype Sub-Build Preference!)
             if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cat.Weapons,
-                    () => CompanionBridge.GetPrimaryWeapon(m), it => CompanionBridge.SetPrimaryWeapon(m, it), cfg)) upgrades++;
+                    () => CompanionBridge.GetPrimaryWeapon(m), it => CompanionBridge.SetPrimaryWeapon(m, it), cfg, "", "", "",
+                    archetype, twinWeapons, 0)) upgrades++;
+
+            // 2B. Multi-Weapon Hotbar: equip a complementary Secondary Wiki Weapon in Hotbar[1] from free Magic Storage stock!
+            Item primNow = CompanionBridge.GetPrimaryWeapon(m);
+            int primType = (primNow != null && !primNow.IsAir) ? primNow.type : 0;
+            if (primType > 0)
+            {
+                if (TryUpgradeSlot(m, cls, heart, counts, stations, null, ref availCopper, reserveCopper, false, stage, cat.Weapons,
+                        () => CompanionBridge.GetSecondaryWeapon(m), it => CompanionBridge.SetSecondaryWeapon(m, it), cfg, "", "", "",
+                        GuildArchetype.Balanced, twinWeapons, primType)) upgrades++;
+            }
 
             // 3. Summoner Minion & Sentry Staffs
             if (cls == GuildClass.Summoner)
             {
+                string minionRole = archetype == GuildArchetype.TacticalSummoner ? "DoT" : "Swarm";
                 if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, CalamityProgressionDB.Minions,
-                        () => CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, m.RoleHint)) upgrades++;
+                        () => CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, minionRole)) upgrades++;
                 if (!m.IsTerramate)
                 {
                     if (TryUpgradeSlot(m, cls, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, CalamityProgressionDB.Sentries,
@@ -806,10 +854,10 @@ namespace CalamityGuildAI9
             // 4. Pickaxe (in-place upgrades + Town NPC buys)
             if (TryUpgradePickaxe(m, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg)) upgrades++;
 
-            // 5. Class + Shared Accessories (Two-Path: Standard Slot + In-Place Equipped Upgrade like Spectre -> Lightning -> Frostspark -> Terraspark Boots!)
-            if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg)) upgrades++;
+            // 5. Class + Shared Accessories (with Anti-Clone Diversity for non-staple accs — Wings & Boots stay shared!)
+            if (TryUpgradeAccessory(m, cls, cat, heart, counts, stations, shops, ref availCopper, reserveCopper, allowCraft, stage, cfg, twinAccs)) upgrades++;
 
-            // 6. Auto-Consume Permanent Crystals/Fruits + Potions, Ammo & AlchemistNPCLite Buff Combos (Terramate!)
+            // 6. Auto-Consume Permanent Crystals/Fruits, Calamity Ripper Boosts, Potions, Ammo & Real Terraria Player Kit!
             if (cfg == null || cfg.EnableAutoCrystalsAndPotions)
             {
                 if (m.IsTerramate)
@@ -819,8 +867,12 @@ namespace CalamityGuildAI9
                 }
                 TryStockPotionsAndAmmo(m, cls, heart, counts, stations, allowCraft, cfg);
             }
+            if (cfg == null || cfg.EnableCalamityRippers)
+                upgrades += CalamityRipperSystem.TryConsumeRipperUpgrades(m, heart, cfg);
+            if (cfg == null || cfg.EnableRealPlayerKits)
+                PlayerKitManager.RestockMemberKit(m, cls, heart, shops, cfg);
 
-            // 7. Autonomous Goblin Tinkerer Reforging
+            // 7. Personality-Driven Goblin Tinkerer Reforging
             if ((cfg == null || cfg.EnableAutoReforge) && NPC.savedGoblin)
             {
                 upgrades += ReforgeManager.TryReforgeMember(m, cls, heart, cfg, 5);
@@ -845,13 +897,14 @@ namespace CalamityGuildAI9
             return (it == null || it.IsAir) ? "" : GetArmorSetPrefixByType(it.type);
         }
 
-        // Atomic 3-Piece Armor Set Upgrade: upgrades all 3 armor pieces together so active 3/3 set bonuses are never broken mid-craft!
+        // Atomic 3-Piece Armor Set Upgrade w/ Anti-Clone Class-Twin Diversity!
         private int TryAtomicArmorSetUpgrade(
             GuildMember m, GuildClass cls, ClassCatalog cat, string curSetKey, Item curHelm, Item curBody, Item curLegs,
             TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, TownShopSnapshot shops,
-            ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+            ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg, HashSet<string> twinArmorSets = null)
         {
-            int curTotal = GetEffectiveScore(cls, curHelm.type, "") + GetEffectiveScore(cls, curBody.type, "") + GetEffectiveScore(cls, curLegs.type, "");
+            int curTwinPen = (twinArmorSets != null && twinArmorSets.Contains(curSetKey)) ? 20 : 0;
+            int curTotal = GetEffectiveScore(cls, curHelm.type, "") + GetEffectiveScore(cls, curBody.type, "") + GetEffectiveScore(cls, curLegs.type, "") - curTwinPen;
 
             var helmBySet = new Dictionary<string, TieredItem>(StringComparer.OrdinalIgnoreCase);
             var bodyBySet = new Dictionary<string, TieredItem>(StringComparer.OrdinalIgnoreCase);
@@ -892,7 +945,8 @@ namespace CalamityGuildAI9
                     continue;
 
                 TieredItem hPiece = kv.Value;
-                int setScore = hPiece.Score + bPiece.Score + lPiece.Score;
+                int twinPen = (twinArmorSets != null && twinArmorSets.Contains(setKey)) ? 25 : 0;
+                int setScore = hPiece.Score + bPiece.Score + lPiece.Score - twinPen;
                 if (setScore <= curTotal || setScore < bestSetScore)
                     continue;
 
@@ -1044,15 +1098,77 @@ namespace CalamityGuildAI9
             return "[Guild] " + memberName + tag + " crafted " + acquired.Name + " from Magic Storage!";
         }
 
+        // v4.0 Character Archetype Sub-Build Preference Bonus (+18 for signature Wiki weapon style!)
+        private static int GetArchetypeWeaponBonus(GuildArchetype arch, int itemType)
+        {
+            if (arch == GuildArchetype.Balanced || itemType <= 0)
+                return 0;
+            if (!ContentSamples.ItemsByType.TryGetValue(itemType, out Item sample) || sample == null || sample.IsAir)
+                return 0;
+
+            string nm = (Lang.GetItemNameValue(itemType) ?? "").ToLowerInvariant();
+            switch (arch)
+            {
+                case GuildArchetype.BurstCaster: // Asuna: Spellbooks / burst tomes
+                    if (nm.Contains("tome") || nm.Contains("book") || nm.Contains("bolt") || nm.Contains("scythe") || nm.Contains("shower") || nm.Contains("storm") || nm.Contains("flare") || nm.Contains("typhoon"))
+                        return 18;
+                    return 0;
+
+                case GuildArchetype.BattleMage: // Eugeo: Staves / magic guns / beams / frost
+                    if ((itemType < Item.staff.Length && Item.staff[itemType]) || nm.Contains("staff") || nm.Contains("scepter") || nm.Contains("wand") || nm.Contains("gun") || nm.Contains("pistol") || nm.Contains("frost") || nm.Contains("ice") || nm.Contains("anurian") || nm.Contains("rod"))
+                        return 18;
+                    return 0;
+
+                case GuildArchetype.BowKnight: // Alice: Bows / repeaters
+                    if (sample.useAmmo == AmmoID.Arrow || nm.Contains("bow") || nm.Contains("repeater"))
+                        return 22;
+                    return 0;
+
+                case GuildArchetype.GunSniper: // Sinon: Guns / blasters / snipers / launchers
+                    if (sample.useAmmo == AmmoID.Bullet || sample.useAmmo == AmmoID.Rocket || sample.useAmmo == AmmoID.Gel || sample.useAmmo == AmmoID.FallenStar || nm.Contains("gun") || nm.Contains("blaster") || nm.Contains("rifle") || nm.Contains("sniper") || nm.Contains("cannon") || nm.Contains("shot") || nm.Contains("shark"))
+                        return 22;
+                    return 0;
+
+                case GuildArchetype.SpeedRogue: // Yuuki: Fast darts / blades / daggers / disks
+                    if (sample.useTime <= 18 || nm.Contains("dart") || nm.Contains("blade") || nm.Contains("dagger") || nm.Contains("knife") || nm.Contains("disk") || nm.Contains("star") || nm.Contains("shuriken"))
+                        return 18;
+                    return 0;
+
+                case GuildArchetype.StealthRogue: // Argo: Javelins / spears / bombs / boomerangs / stealth strikes
+                    if (sample.useTime > 18 || nm.Contains("javelin") || nm.Contains("spear") || nm.Contains("bomb") || nm.Contains("glaive") || nm.Contains("scourge") || nm.Contains("lionfish") || nm.Contains("boomerang") || nm.Contains("mycoroot") || nm.Contains("kris"))
+                        return 18;
+                    return 0;
+
+                case GuildArchetype.SwarmSummoner: // Silica: Fast whips
+                    if (sample.useTime <= 28)
+                        return 12;
+                    return 0;
+
+                case GuildArchetype.TacticalSummoner: // Yui: High-reach / tactical whips
+                    if (sample.useTime > 28 || nm.Contains("onyx") || nm.Contains("snap") || nm.Contains("dark") || nm.Contains("kaleidoscope"))
+                        return 12;
+                    return 0;
+
+                case GuildArchetype.SylphBruiser: // Leafa: Fast swords / yoyos / boomerangs
+                    if (nm.Contains("blade") || nm.Contains("sword") || nm.Contains("ark") || nm.Contains("edge") || nm.Contains("yoyo") || nm.Contains("cascade") || nm.Contains("boomerang"))
+                        return 16;
+                    return 0;
+            }
+            return 0;
+        }
+
         private bool TryUpgradeSlot(
             GuildMember m, GuildClass cls, TileEntity heart, Dictionary<int, int> counts, CraftingContext stations, TownShopSnapshot shops,
             ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, List<TieredItem> catalog,
-            Func<Item> getSlotFn, Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "", string setHint1 = "", string setHint2 = "")
+            Func<Item> getSlotFn, Func<Item, Item> equipFn, GuildAIConfig cfg, string roleHint = "", string setHint1 = "", string setHint2 = "",
+            GuildArchetype archetype = GuildArchetype.Balanced, HashSet<int> twinDislikedItems = null, int excludeItemType = 0)
         {
             Item current = getSlotFn();
             int curType = (current != null && !current.IsAir) ? current.type : 0;
             string curName = curType > 0 ? current.Name : "";
-            int curScore = GetEffectiveScore(cls, curType, roleHint) + GetSetSynergyBonus(curType, setHint1, setHint2);
+            int curTwinPen = (twinDislikedItems != null && curType > 0 && twinDislikedItems.Contains(curType)) ? 40 : 0;
+            int curScore = GetEffectiveScore(cls, curType, roleHint) + GetSetSynergyBonus(curType, setHint1, setHint2)
+                         + GetArchetypeWeaponBonus(archetype, curType) - curTwinPen;
 
             HashSet<int> inPlaceTargets = (curType > 0 && current != null && !current.favorited)
                 ? MagicStorageBridge.GetInPlaceUpgradeTargets(curType, 4)
@@ -1066,10 +1182,13 @@ namespace CalamityGuildAI9
 
             foreach (TieredItem cand in catalog)
             {
-                if (cand.ItemType == curType)
+                if (cand.ItemType == curType || (excludeItemType > 0 && cand.ItemType == excludeItemType))
                     continue;
+                int twinPen = (twinDislikedItems != null && twinDislikedItems.Contains(cand.ItemType)) ? 45 : 0;
                 int sc = cand.Score + (!string.IsNullOrEmpty(roleHint) && cand.RoleHint == roleHint ? 4 : 0)
-                                    + GetSetSynergyBonus(cand.ItemType, setHint1, setHint2);
+                                    + GetSetSynergyBonus(cand.ItemType, setHint1, setHint2)
+                                    + GetArchetypeWeaponBonus(archetype, cand.ItemType)
+                                    - twinPen;
                 if (sc <= curScore)
                     continue;
 
@@ -1244,7 +1363,7 @@ namespace CalamityGuildAI9
         }
 
         private bool TryUpgradeAccessory(GuildMember m, GuildClass cls, ClassCatalog cat, TileEntity heart, Dictionary<int, int> counts,
-            CraftingContext stations, TownShopSnapshot shops, ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg)
+            CraftingContext stations, TownShopSnapshot shops, ref long availCopper, long reserveCopper, bool allowCraft, GuildStage stage, GuildAIConfig cfg, HashSet<int> twinAccs = null)
         {
             var equipped = CompanionBridge.GetUnlockedAccessories(m, out List<int> slotIndices);
             if (equipped.Count == 0)
@@ -1353,38 +1472,42 @@ namespace CalamityGuildAI9
                 if (cand.AccCat == AccCategory.Boots && wearingSeraph)
                     continue;
 
+                // v4.0 Anti-Clone Accessory Diversity: Wings & Mobility Boots remain shared staples; other accs take -35 if class twin already wears them!
+                bool isSharedStaple = cand.AccCat == AccCategory.Wings || cand.AccCat == AccCategory.Boots;
+                int candEffScore = cand.Score - (!isSharedStaple && twinAccs != null && twinAccs.Contains(cand.ItemType) ? 35 : 0);
+
                 // Path A: Standard category slot selection (including CSWA 1-Grip mutual exclusivity!)
                 bool candIsGrip = CalamityProgressionDB.IsCswaGrip(cand.ItemType);
                 int stdSlotPos = -1;
                 int stdBaseScore = 0;
                 if (candIsGrip)
                 {
-                    if (gripPos >= 0 && cand.Score > gripScore) { stdSlotPos = gripPos; stdBaseScore = gripScore; }
+                    if (gripPos >= 0 && candEffScore > gripScore) { stdSlotPos = gripPos; stdBaseScore = gripScore; }
                     else if (gripPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (gripPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    else if (gripPos == -1 && worstPos >= 0 && candEffScore > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else if (cand.AccCat == AccCategory.Wings)
                 {
-                    if (wingsPos >= 0 && cand.Score > wingsScore) { stdSlotPos = wingsPos; stdBaseScore = wingsScore; }
+                    if (wingsPos >= 0 && candEffScore > wingsScore) { stdSlotPos = wingsPos; stdBaseScore = wingsScore; }
                     else if (wingsPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (wingsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    else if (wingsPos == -1 && worstPos >= 0 && candEffScore > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else if (cand.AccCat == AccCategory.Boots)
                 {
-                    if (bootsPos >= 0 && cand.Score > bootsScore) { stdSlotPos = bootsPos; stdBaseScore = bootsScore; }
+                    if (bootsPos >= 0 && candEffScore > bootsScore) { stdSlotPos = bootsPos; stdBaseScore = bootsScore; }
                     else if (bootsPos == -1 && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (bootsPos == -1 && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    else if (bootsPos == -1 && worstPos >= 0 && candEffScore > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else if (cand.AccCat == AccCategory.Defense)
                 {
-                    if (defCount >= maxDefenseAccs && worstDefPos >= 0 && cand.Score > worstDefScore) { stdSlotPos = worstDefPos; stdBaseScore = worstDefScore; }
+                    if (defCount >= maxDefenseAccs && worstDefPos >= 0 && candEffScore > worstDefScore) { stdSlotPos = worstDefPos; stdBaseScore = worstDefScore; }
                     else if (defCount < maxDefenseAccs && emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (defCount < maxDefenseAccs && worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    else if (defCount < maxDefenseAccs && worstPos >= 0 && candEffScore > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
                 else
                 {
                     if (emptySlotPos >= 0) { stdSlotPos = emptySlotPos; stdBaseScore = 0; }
-                    else if (worstPos >= 0 && cand.Score > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
+                    else if (worstPos >= 0 && candEffScore > worstScore) { stdSlotPos = worstPos; stdBaseScore = worstScore; }
                 }
 
                 // Path B: In-Place upgrade of an equipped accessory (even if an empty slot exists!)
@@ -1397,7 +1520,7 @@ namespace CalamityGuildAI9
                     if (cand.AccCat == AccCategory.Boots && bootsPos >= 0 && bootsPos != k) catOk = false;
                     if (cand.AccCat == AccCategory.Wings && wingsPos >= 0 && wingsPos != k) catOk = false;
                     if (cand.AccCat == AccCategory.Defense && defCount >= maxDefenseAccs && !isDefenseSlot[k]) catOk = false;
-                    if (catOk && cand.Score > slotScore[k])
+                    if (catOk && candEffScore > slotScore[k])
                     {
                         inPlacePos = k;
                         inPlaceBaseScore = slotScore[k];
@@ -1412,7 +1535,7 @@ namespace CalamityGuildAI9
                 // Option 1: Direct free withdraw from Magic Storage
                 if (stdSlotPos >= 0 && directAvail)
                 {
-                    int gain = cand.Score - stdBaseScore + 5;
+                    int gain = candEffScore - stdBaseScore + 5;
                     if (gain > bestGain || (gain == bestGain && 0L < bestCost))
                     {
                         bestGain = gain;
@@ -1429,13 +1552,13 @@ namespace CalamityGuildAI9
                     continue;
 
                 // Option 2: Path B In-Place Equipped Upgrade (e.g. Spectre Boots -> Lightning -> Frostspark -> Terraspark Boots!)
-                if (inPlacePos >= 0 && allowCraft && (cand.Score - inPlaceBaseScore + 2) >= bestGain)
+                if (inPlacePos >= 0 && allowCraft && (candEffScore - inPlaceBaseScore + 2) >= bestGain)
                 {
                     CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
                         cand.ItemType, counts, stations, shops, budget, equipped[inPlacePos], 3, true, false);
                     if (plan != null)
                     {
-                        int gain = cand.Score - inPlaceBaseScore + (plan.UsesEquippedItem ? 2 : 0);
+                        int gain = candEffScore - inPlaceBaseScore + (plan.UsesEquippedItem ? 2 : 0);
                         if (gain > bestGain || (gain == bestGain && plan.TotalShopCopper < bestCost))
                         {
                             bestGain = gain;
@@ -1449,13 +1572,13 @@ namespace CalamityGuildAI9
                 }
 
                 // Option 3: Path A Pure Storage/Shop Craft or Direct Town NPC Buy (e.g. Pygmy Necklace from Witch Doctor!)
-                if (stdSlotPos >= 0 && (allowCraft || shops != null) && (cand.Score - stdBaseScore) >= bestGain)
+                if (stdSlotPos >= 0 && (allowCraft || shops != null) && (candEffScore - stdBaseScore) >= bestGain)
                 {
                     CraftPlan plan = MagicStorageBridge.TryPlanAcquire(
                         cand.ItemType, counts, stations, shops, budget, null, 3, allowCraft, shops != null);
                     if (plan != null)
                     {
-                        int gain = cand.Score - stdBaseScore;
+                        int gain = candEffScore - stdBaseScore;
                         if (gain > bestGain || (gain == bestGain && plan.TotalShopCopper < bestCost))
                         {
                             bestGain = gain;
@@ -1832,8 +1955,10 @@ namespace CalamityGuildAI9
 
             long goldCopper = heart != null ? MagicStorageBridge.GetTotalUnfavoritedCopper(heart) : 0L;
             string bridgeInfo = AntigravityBridge.Instance != null ? AntigravityBridge.Instance.LastBridgeStatus : "Offline";
-            Main.NewText("=== Calamity Guild AI v3.3 (" + st + ") ===", GuildChatColor);
-            Main.NewText("Brain: " + lastBrainStatus + " | " + bridgeInfo + " | Storage: " + (heart != null ? (ReforgeManager.FormatCopper(goldCopper) + " avail") : "No Heart"), Color.LightGray);
+            Main.NewText("=== Calamity Guild AI v4.0 — Living SAO World (" + st + ") ===", GuildChatColor);
+            var msCap = heart != null ? MagicStorageBridge.GetStorageCapacity(heart) : null;
+            string capStr = (msCap != null && msCap.TotalCapacity > 0) ? (" | Slots " + msCap.UsedSlots + "/" + msCap.TotalCapacity + " (" + msCap.FillPercent.ToString("0") + "%)") : "";
+            Main.NewText("Brain: " + lastBrainStatus + " | " + bridgeInfo + " | Storage: " + (heart != null ? (ReforgeManager.FormatCopper(goldCopper) + capStr) : "No Heart"), Color.LightGray);
             if (AntigravityBridge.Instance != null && !string.IsNullOrWhiteSpace(AntigravityBridge.Instance.CurrentPriorityNote))
                 Main.NewText("Priority: " + AntigravityBridge.Instance.CurrentPriorityNote, new Color(110, 245, 255));
 
@@ -1883,8 +2008,8 @@ namespace CalamityGuildAI9
     {
         public override CommandType Type => CommandType.Chat;
         public override string Command => "guild";
-        public override string Usage => "/guild [status|sao|explore|follow|rally|gear|deposit|reforge|shops|dps|tp <name>|class <name> <class>|rename <old> <new>|think|stats|rescan]";
-        public override string Description => "Command your SAO Multi-Class Calamity AI Guild";
+        public override string Usage => "/guild [status|sao|auto|follow|rally|autofarm|cancel|spectate|build <biome|hellbridge|arena>|fish <biome>|shimmer|storage|gear|deposit|reforge|shops|dps|tp <name>|class <name> <class>|rename <old> <new>|stats|rescan]";
+        public override string Description => "Command your 10-Player Living SAO Calamity AI Guild";
 
         private static string NormalizeName(string s)
         {
@@ -1931,12 +2056,93 @@ namespace CalamityGuildAI9
                     Main.NewText("[Guild] Equipped " + upgrades + " class upgrades from Magic Storage!", new Color(145, 245, 175));
                 SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito just formed the full SAO Multi-Class Raid Guild (Asuna Melee, Eugeo Mage, Alice Melee, Sinon Ranger, Yuuki Rogue, Silica Summoner)!", false);
             }
-            else if (sub == "explore" || sub == "roam" || sub == "go")
+            else if (sub == "auto" || sub == "explore" || sub == "roam" || sub == "go")
             {
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(me) : 0;
-                Main.NewText("[Guild] Unleashed " + n + " guildmates on Whole-World Biome Expeditions! Hit M to watch them spread across the map!", new Color(135, 225, 255));
+                Main.NewText("[Guild] Auto Mode ON — " + n + " guildmates exploring, building towns, fishing, scouting Shimmer & gearing passively!", new Color(135, 225, 255));
                 if (AntigravityBridge.Instance == null || !AntigravityBridge.Instance.IsAntigravityOverrideActive)
-                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito unleashed the whole guild to explore across the entire world!", false);
+                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito activated Living World Auto Mode!", false);
+            }
+            else if (sub == "spectate" || sub == "cam")
+            {
+                BossSpectateSystem.ToggleSpectate();
+            }
+            else if (sub == "autofarm" || sub == "farm")
+            {
+                if (args.Length >= 2 && args[1].Equals("now", StringComparison.OrdinalIgnoreCase))
+                {
+                    string explicitBoss = args.Length >= 3 ? string.Join(" ", args, 2, args.Length - 2) : "";
+                    if (GuildEconomySystem.Instance == null || !GuildEconomySystem.Instance.ScheduleFarmBoss(me, "Yuuki", explicitBoss))
+                        Main.NewText("[AutoFarm] Cannot schedule farm boss right now (boss active, cooldown, or no safe beaten boss available).", new Color(255, 165, 120));
+                }
+                else if (GuildEconomySystem.Instance != null)
+                {
+                    bool on = GuildEconomySystem.Instance.ToggleAutoFarm();
+                    Main.NewText("[AutoFarm] Smart Gold-Farm Boss Summons: " + (on ? "ON" : "OFF (Paused)"), new Color(255, 215, 100));
+                }
+            }
+            else if (sub == "cancel" || sub == "abort")
+            {
+                bool cFarm = GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.CancelPendingFarm();
+                GuildLifeSkillController.Instance?.CancelAllProjects();
+                Main.NewText(cFarm ? "[Guild] Cancelled pending farm boss & active life-skill projects." : "[Guild] Cancelled active life-skill projects.", new Color(255, 185, 130));
+            }
+            else if (sub == "build")
+            {
+                string what = args.Length >= 2 ? args[1].Trim().ToLowerInvariant() : "auto";
+                string who = args.Length >= 3 ? args[2] : "";
+                bool ok = false;
+                if (GuildArchitectSystem.Instance != null)
+                {
+                    if (what == "hellbridge" || what == "hell" || what == "wof")
+                        ok = GuildArchitectSystem.Instance.QueueBuildHellbridge(me, who, 1400);
+                    else if (what == "arena" || what == "boss")
+                        ok = GuildArchitectSystem.Instance.QueueBuildArena(me, who);
+                    else if (what == "auto" || what == "next")
+                        ok = GuildArchitectSystem.Instance.TryStartNextAutoBuild(me);
+                    else
+                        ok = GuildArchitectSystem.Instance.QueueBuildTown(me, what, who, 3, true);
+                }
+                Main.NewText(ok ? ("[Architect] Queued build: " + GuildArchitectSystem.Instance.ActiveProjectSummary) : "[Architect] Could not start build (no safe site or missing materials).", new Color(165, 235, 255));
+            }
+            else if (sub == "fish")
+            {
+                string biome = args.Length >= 2 ? args[1].Trim() : "Jungle";
+                string who = args.Length >= 3 ? args[2] : "Eugeo";
+                bool ok = GuildFishingSystem.Instance != null && GuildFishingSystem.Instance.AssignFishing(me, who, biome, 6, true);
+                Main.NewText(ok ? ("[Fishing] Dispatched " + who + " to fish " + biome + " pond!") : ("[Fishing] Could not find a valid >=75-tile pond in " + biome + "."), new Color(135, 225, 255));
+            }
+            else if (sub == "shimmer" || sub == "aether")
+            {
+                if (GuildShimmerSystem.Instance != null)
+                {
+                    if (GuildWorldData.Instance != null && !GuildWorldData.Instance.AetherScouted)
+                    {
+                        bool ok = GuildShimmerSystem.Instance.QueueScoutShimmer(args.Length >= 2 ? args[1] : "Argo");
+                        Main.NewText(ok ? "[Shimmer] Dispatched scout to locate & mark the Aether pool!" : "[Shimmer] Still scanning world for Aether pool — try again in a second!", new Color(210, 165, 255));
+                    }
+                    else
+                    {
+                        int n = GuildShimmerSystem.Instance.RunShimmerUpgradePass(me, true);
+                        Main.NewText("[Shimmer] Aether at " + GuildShimmerSystem.Instance.GetCompassString() + " (" + n + " Kirito-first shimmer upgrades completed).", new Color(210, 165, 255));
+                    }
+                }
+            }
+            else if (sub == "storage")
+            {
+                TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                if (heart == null)
+                {
+                    Main.NewText("[Storage] No Magic Storage Heart found in world.", new Color(255, 150, 120));
+                    return;
+                }
+                var cap = MagicStorageBridge.GetStorageCapacity(heart);
+                Main.NewText("[Storage] Capacity: " + cap.UsedSlots + "/" + cap.TotalCapacity + " slots (" + cap.FillPercent.ToString("0.0") + "% across " + cap.UnitCount + " units, " + cap.UpgradeableUnitCount + " upgradeable).", new Color(155, 235, 255));
+                long res = (GuildAIConfig.Instance != null ? GuildAIConfig.Instance.GoldReserveForKirito : 25) * 10000L;
+                if (MagicStorageBridge.TryUpgradeLowestStorageUnitInPlace(heart, me, res, out string sum, out int missId))
+                    Main.NewText("[Storage] Upgraded Storage Unit in-place -> " + sum + "!", new Color(145, 245, 175));
+                else if (missId > 0)
+                    Main.NewText("[Storage] Next tier needs materials for " + Lang.GetItemNameValue(missId) + ".", new Color(255, 210, 130));
             }
             else if (sub == "follow" || sub == "escort")
             {

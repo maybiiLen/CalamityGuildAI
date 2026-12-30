@@ -7,10 +7,11 @@ using System.Threading.Tasks;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.DataStructures;
+using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class AntigravityBridge : ModSystem
     {
@@ -32,7 +33,7 @@ namespace CalamityGuildAI9
         private int antigravityOverrideTicks;
         public string CurrentPriorityNote { get; private set; } = "";
         public bool IsAntigravityOverrideActive => antigravityOverrideTicks > 0;
-        public string LastBridgeStatus { get; private set; } = "Bridge Ready";
+        public string LastBridgeStatus { get; private set; } = "Bridge v4.0 Ready";
 
         public override void Load()
         {
@@ -57,7 +58,7 @@ namespace CalamityGuildAI9
 
         public override void OnWorldLoad()
         {
-            exportTick = 540; // Export shortly after world entry (~1s)
+            exportTick = 540;
             pollTick = 0;
             lastOrdersWriteUtc = DateTime.MinValue;
             antigravityOverrideTicks = 0;
@@ -108,6 +109,23 @@ namespace CalamityGuildAI9
             catch { }
         }
 
+        private static GuildMember ResolveMember(List<GuildMember> members, Dictionary<string, GuildMember> byName, string query)
+        {
+            if (string.IsNullOrWhiteSpace(query))
+                return null;
+            if (byName.TryGetValue(query, out GuildMember exact))
+                return exact;
+            string q = query.Trim();
+            for (int i = 0; i < members.Count; i++)
+            {
+                GuildMember m = members[i];
+                if (string.Equals(m.StableId, q, StringComparison.OrdinalIgnoreCase) ||
+                    m.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                    return m;
+            }
+            return null;
+        }
+
         private void PollOrders(Player owner, GuildAIConfig cfg)
         {
             if (string.IsNullOrEmpty(ordersPath) || !File.Exists(ordersPath))
@@ -146,6 +164,28 @@ namespace CalamityGuildAI9
                         byName[m.Name] = m;
 
                     bool touchedAssignments = false;
+                    int holdMinutes = 8;
+                    if (root.TryGetProperty("holdMinutes", out JsonElement hmEl) && hmEl.ValueKind == JsonValueKind.Number)
+                        holdMinutes = Math.Clamp(hmEl.GetInt32(), 2, 30);
+
+                    // 0. v4.0 Live Renames (e.g. fixing "Asuna ddddd" -> "Asuna", "Bew" -> "Leafa", "Petra" -> "Argo")
+                    if (root.TryGetProperty("renames", out JsonElement renArr) && renArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement el in renArr.EnumerateArray())
+                        {
+                            string from = el.TryGetProperty("from", out JsonElement fEl) ? fEl.GetString() : (el.TryGetProperty("stableId", out JsonElement sEl) ? sEl.GetString() : null);
+                            string to = el.TryGetProperty("to", out JsonElement tEl) ? tEl.GetString() : null;
+                            if (!string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to))
+                            {
+                                GuildMember target = ResolveMember(members, byName, from);
+                                if (target != null && CompanionBridge.RenameMember(target, to))
+                                {
+                                    byName[target.Name] = target;
+                                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, "rename", "completed", "Renamed -> " + target.Name);
+                                }
+                            }
+                        }
+                    }
 
                     // 1. Optional class overrides
                     if (root.TryGetProperty("classes", out JsonElement clsArr) && clsArr.ValueKind == JsonValueKind.Array)
@@ -154,9 +194,8 @@ namespace CalamityGuildAI9
                         {
                             string nm = el.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString() : null;
                             string cs = el.TryGetProperty("class", out JsonElement cEl) ? cEl.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(nm) && !string.IsNullOrWhiteSpace(cs) &&
-                                byName.TryGetValue(nm, out GuildMember m) &&
-                                GuildWorldData.TryParseClass(cs, out GuildClass parsed))
+                            GuildMember m = ResolveMember(members, byName, nm);
+                            if (m != null && !string.IsNullOrWhiteSpace(cs) && GuildWorldData.TryParseClass(cs, out GuildClass parsed))
                             {
                                 GuildWorldData.Instance?.SetClass(m, parsed);
                                 CompanionBridge.ApplyClassCombatStyle(m, parsed);
@@ -171,7 +210,8 @@ namespace CalamityGuildAI9
                         {
                             string nm = el.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString() : null;
                             string gl = el.TryGetProperty("goal", out JsonElement gEl) ? gEl.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(nm) && !string.IsNullOrWhiteSpace(gl) && byName.TryGetValue(nm, out GuildMember m))
+                            GuildMember m = ResolveMember(members, byName, nm);
+                            if (m != null && !string.IsNullOrWhiteSpace(gl))
                             {
                                 GuildGoalDef def = CalamityProgressionDB.GetGoalById(gl);
                                 if (def != null)
@@ -183,11 +223,19 @@ namespace CalamityGuildAI9
                         }
                     }
 
-                    // 3. Priority note (shown in /guild status and fed into local Ollama context)
-                    if (root.TryGetProperty("priorityNote", out JsonElement pnEl) && pnEl.ValueKind == JsonValueKind.String)
+                    // 2B. v4.0 Rich Living World Directives Queue!
+                    if (root.TryGetProperty("directives", out JsonElement dirArr) && dirArr.ValueKind == JsonValueKind.Array)
                     {
-                        CurrentPriorityNote = (pnEl.GetString() ?? "").Trim();
+                        foreach (JsonElement dir in dirArr.EnumerateArray())
+                        {
+                            if (ExecuteDirective(owner, orderId, dir, members, byName, cfg))
+                                touchedAssignments = true;
+                        }
                     }
+
+                    // 3. Priority note
+                    if (root.TryGetProperty("priorityNote", out JsonElement pnEl) && pnEl.ValueKind == JsonValueKind.String)
+                        CurrentPriorityNote = (pnEl.GetString() ?? "").Trim();
 
                     // 4. Direct command action
                     if (root.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String)
@@ -222,13 +270,144 @@ namespace CalamityGuildAI9
                     }
 
                     if (touchedAssignments)
-                        antigravityOverrideTicks = 18000; // Hold Antigravity's custom biome plan for 5 mins
+                        antigravityOverrideTicks = holdMinutes * 3600;
 
-                    LastBridgeStatus = "Antigravity LIVE (order " + orderId + ")";
+                    LastBridgeStatus = "Antigravity LIVE v4.0 (order " + orderId + ")";
                     RequestImmediateExport();
                 }
             }
             catch { }
+        }
+
+        private static bool ExecuteDirective(Player owner, string orderId, JsonElement dir, List<GuildMember> members, Dictionary<string, GuildMember> byName, GuildAIConfig cfg)
+        {
+            if (dir.ValueKind != JsonValueKind.Object)
+                return false;
+            string type = dir.TryGetProperty("type", out JsonElement tEl) ? (tEl.GetString() ?? "").Trim().ToLowerInvariant() : "";
+            string assignee = dir.TryGetProperty("assignee", out JsonElement aEl) ? (aEl.GetString() ?? "").Trim() : "";
+            if (string.IsNullOrEmpty(type))
+                return false;
+
+            try
+            {
+                if (type == "build_town")
+                {
+                    string biome = dir.TryGetProperty("biome", out JsonElement bEl) ? (bEl.GetString() ?? "Cavern") : "Cavern";
+                    int rooms = dir.TryGetProperty("houses", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.Number ? hEl.GetInt32() : 3;
+                    bool pylon = !dir.TryGetProperty("placePylon", out JsonElement pEl) || pEl.ValueKind != JsonValueKind.False;
+                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildTown(owner, biome, assignee, rooms, pylon);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Build " + biome + " town (" + rooms + " rooms)");
+                    return ok;
+                }
+                if (type == "move_npcs")
+                {
+                    string biome = dir.TryGetProperty("biome", out JsonElement bEl) ? (bEl.GetString() ?? "") : "";
+                    var npcs = new List<string>();
+                    if (dir.TryGetProperty("npcs", out JsonElement nArr) && nArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement ne in nArr.EnumerateArray())
+                            if (ne.ValueKind == JsonValueKind.String) npcs.Add(ne.GetString());
+                    }
+                    int moved = GuildArchitectSystem.Instance != null ? GuildArchitectSystem.Instance.RelocateHappyNpcsToTown(owner, biome, npcs.Count > 0 ? npcs : null) : 0;
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, moved > 0 ? "completed" : "noop", "Moved " + moved + " NPCs to " + biome);
+                    return moved > 0;
+                }
+                if (type == "place_pylon")
+                {
+                    string biome = dir.TryGetProperty("biome", out JsonElement bEl) ? (bEl.GetString() ?? "") : "";
+                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.TryInstallTownPylon(owner, biome);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "completed" : "failed", "Install " + biome + " Pylon");
+                    return ok;
+                }
+                if (type == "build_hellbridge")
+                {
+                    int len = dir.TryGetProperty("lengthTiles", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.Number ? lEl.GetInt32() : 1400;
+                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildHellbridge(owner, assignee, len);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Hellbridge " + len + " tiles");
+                    return ok;
+                }
+                if (type == "build_arena")
+                {
+                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildArena(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Surface Boss Arena");
+                    return ok;
+                }
+                if (type == "scout_shimmer")
+                {
+                    bool ok = GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.QueueScoutShimmer(assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Scout Aether pool");
+                    return ok;
+                }
+                if (type == "shimmer_upgrade")
+                {
+                    int n = GuildShimmerSystem.Instance != null ? GuildShimmerSystem.Instance.RunShimmerUpgradePass(owner, true) : 0;
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, n > 0 ? "completed" : "noop", "Shimmered " + n + " permanent upgrades");
+                    return n > 0;
+                }
+                if (type == "shimmer_item")
+                {
+                    string inp = dir.TryGetProperty("inputItem", out JsonElement iEl) ? (iEl.GetString() ?? "") : "";
+                    int cnt = dir.TryGetProperty("count", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Number ? cEl.GetInt32() : 1;
+                    bool ok = GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.QueueShimmerItem(inp, cnt);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "completed" : "failed", "Shimmer " + cnt + "x " + inp);
+                    return ok;
+                }
+                if (type == "fish_biome")
+                {
+                    string biome = dir.TryGetProperty("biome", out JsonElement bEl) ? (bEl.GetString() ?? "Jungle") : "Jungle";
+                    int mins = dir.TryGetProperty("durationMinutes", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetInt32() : 6;
+                    bool brew = !dir.TryGetProperty("autoBrew", out JsonElement abEl) || abEl.ValueKind != JsonValueKind.False;
+                    bool ok = GuildFishingSystem.Instance != null && GuildFishingSystem.Instance.AssignFishing(owner, assignee, biome, mins, brew);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", assignee + " fishing " + biome);
+                    return ok;
+                }
+                if (type == "upgrade_storage")
+                {
+                    TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                    long res = (cfg != null ? cfg.GoldReserveForKirito : 25) * 10000L;
+                    string sum = "";
+                    bool ok = heart != null && MagicStorageBridge.TryUpgradeLowestStorageUnitInPlace(heart, owner, res, out sum, out _);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "completed" : "noop", ok ? sum : "No upgradeable unit/mats");
+                    return ok;
+                }
+                if (type == "farm_boss")
+                {
+                    string boss = dir.TryGetProperty("boss", out JsonElement bEl) ? (bEl.GetString() ?? "") : "";
+                    bool ok = GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.ScheduleFarmBoss(owner, assignee, boss);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "scheduled" : "skipped", "Farm boss " + boss);
+                    return ok;
+                }
+                if (type == "set_hobby")
+                {
+                    string hobby = dir.TryGetProperty("hobby", out JsonElement hEl) ? (hEl.GetString() ?? "") : "";
+                    GuildMember m = ResolveMember(members, byName, assignee);
+                    if (m != null && !string.IsNullOrWhiteSpace(hobby))
+                    {
+                        MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                        if (rec != null) rec.HobbyId = hobby;
+                        GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, "completed", m.Name + " hobby -> " + hobby);
+                        return true;
+                    }
+                    return false;
+                }
+                if (type == "companion_chat")
+                {
+                    string speaker = dir.TryGetProperty("speaker", out JsonElement sEl) ? (sEl.GetString() ?? "Guild") : "Guild";
+                    string text = dir.TryGetProperty("text", out JsonElement txtEl) ? (txtEl.GetString() ?? "") : "";
+                    if (!string.IsNullOrWhiteSpace(text) && (cfg == null || cfg.ShowGuildChatUpdates))
+                        Main.NewText(speaker + ": " + text, BridgeSpeakerColor);
+                    return true;
+                }
+                if (type == "cancel_project")
+                {
+                    GuildLifeSkillController.Instance?.CancelAllProjects();
+                    GuildEconomySystem.Instance?.CancelPendingFarm();
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, "completed", "Cancelled active projects");
+                    return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void ExecuteBridgeAction(Player owner, string act)
@@ -236,10 +415,10 @@ namespace CalamityGuildAI9
             if (string.IsNullOrEmpty(act))
                 return;
 
-            if (act == "explore" || act == "roam")
+            if (act == "auto" || act == "explore" || act == "roam")
             {
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(owner) : 0;
-                Main.NewText("[Antigravity] Unleashed " + n + " guildmates on Whole-World Expeditions!", BridgeChatColor);
+                Main.NewText("[Antigravity] Auto Mode ON — unleashed " + n + " guildmates across the Living World!", BridgeChatColor);
             }
             else if (act == "follow")
             {
@@ -268,7 +447,7 @@ namespace CalamityGuildAI9
             else if (act == "sao")
             {
                 string summary = SaoPresetManager.ApplyFullSaoPreset(owner, false);
-                Main.NewText("[Antigravity] SAO Preset applied: " + summary, BridgeChatColor);
+                Main.NewText("[Antigravity] 10-Player SAO Preset applied: " + summary, BridgeChatColor);
             }
         }
 
@@ -279,11 +458,11 @@ namespace CalamityGuildAI9
 
             try
             {
-                // Snapshot all game state safely on the Main Thread first!
                 GuildStage stage = CalamityProgressionDB.GetCurrentStage();
                 TileEntity heart = MagicStorageBridge.FindStorageHeart();
                 var counts = heart != null ? MagicStorageBridge.GetUnfavoritedItemCounts(heart) : new Dictionary<int, int>();
                 long totalCopper = heart != null ? MagicStorageBridge.GetTotalUnfavoritedCopper(heart) : 0L;
+                var msCap = heart != null ? MagicStorageBridge.GetStorageCapacity(heart) : new MagicStorageBridge.StorageCapacityInfo();
 
                 var members = CompanionBridge.GetAllActiveMembers(owner);
                 var memberDtos = new List<object>();
@@ -295,7 +474,13 @@ namespace CalamityGuildAI9
                     Item b = CompanionBridge.GetArmor(m, 1);
                     Item l = CompanionBridge.GetArmor(m, 2);
                     Item w = CompanionBridge.GetPrimaryWeapon(m);
+                    Item w2 = CompanionBridge.GetSecondaryWeapon(m);
                     Item mn = CompanionBridge.GetMinionStaff(m);
+                    Item pet = CompanionBridge.GetMiscEquip(m, 0);
+                    Item lpet = CompanionBridge.GetMiscEquip(m, 1);
+                    Item mnt = CompanionBridge.GetMiscEquip(m, 3);
+                    Item hook = CompanionBridge.GetMiscEquip(m, 4);
+
                     var accs = CompanionBridge.GetUnlockedAccessories(m, out _);
                     var accNames = new List<string>();
                     foreach (Item a in accs)
@@ -311,12 +496,18 @@ namespace CalamityGuildAI9
                     {
                         name = m.Name,
                         stableId = m.StableId,
+                        slotIndex = m.SlotIndex,
                         isTerramate = m.IsTerramate,
                         guildClass = cls.ToString(),
+                        archetype = rec != null ? rec.Archetype.ToString() : "Balanced",
+                        reforgeStyle = rec != null ? rec.ReforgeStyle.ToString() : "Balanced",
+                        hobby = rec != null ? (rec.HobbyId ?? "") : "",
                         goalId = gid,
                         goalName = gName,
                         atBiome = atBiome,
                         distFeet = distFt,
+                        tileX = m.Body != null ? (int)(m.Body.Center.X / 16f) : 0,
+                        tileY = m.Body != null ? (int)(m.Body.Center.Y / 16f) : 0,
                         hp = m.Body != null ? m.Body.statLife : 0,
                         maxHp = m.Body != null ? m.Body.statLifeMax2 : 0,
                         mana = m.Body != null ? m.Body.statMana : 0,
@@ -326,16 +517,24 @@ namespace CalamityGuildAI9
                         chest = FormatItemWithPrefix(b),
                         legs = FormatItemWithPrefix(l),
                         weapon = FormatItemWithPrefix(w),
+                        secondaryWeapon = FormatItemWithPrefix(w2),
                         minion = FormatItemWithPrefix(mn),
                         pickPower = CompanionBridge.GetPickaxePower(m),
                         accessories = accNames,
+                        pet = FormatItemWithPrefix(pet),
+                        lightPet = FormatItemWithPrefix(lpet),
+                        mount = FormatItemWithPrefix(mnt),
+                        hook = FormatItemWithPrefix(hook),
+                        shimmerUpgrades = GuildShimmerSystem.GetMemberShimmerNames(rec != null ? rec.ShimmerUpgradesMask : (byte)0),
                         matsGathered = rec != null ? rec.MatsGathered : 0,
                         upgrades = rec != null ? rec.GearUpgrades : 0,
-                        crafted = rec != null ? rec.ItemsCrafted : 0
+                        crafted = rec != null ? rec.ItemsCrafted : 0,
+                        fishCaught = rec != null ? rec.FishCaught : 0,
+                        cratesCaught = rec != null ? rec.CratesCaught : 0,
+                        tilesBuilt = rec != null ? rec.TilesBuilt : 0
                     });
                 }
 
-                // Summarize key storage materials (crystals, stars, coins, top stack mats)
                 var storageHighlights = new Dictionary<string, int>();
                 if (counts.Count > 0)
                 {
@@ -366,27 +565,110 @@ namespace CalamityGuildAI9
                     lastParseDto = new { bossName = parse.BossName, victory = parse.Victory, durationSeconds = parse.DurationSeconds, totalDamage = parse.TotalDamage, rows = rowDtos };
                 }
 
-                // Compact live Town NPC Shop intel (only notable gear, key stations & progression craft ingredients!)
                 TownShopSnapshot shopSnap = TownShopBridge.GetSnapshot(owner);
                 object aliveTownShopsDto = BuildTownShopsDto(shopSnap, stage);
                 int goldReserveCfg = GuildAIConfig.Instance != null ? GuildAIConfig.Instance.GoldReserveForKirito : 25;
 
+                // v4.0 World Intelligence (Aether, Pylons, Built Towns, Housing, Active Projects)
+                var pylonsActive = new List<string>();
+                var pylonsMissing = new List<string>();
+                var pylonCheckList = new KeyValuePair<string, TeleportPylonType>[]
+                {
+                    new KeyValuePair<string, TeleportPylonType>("Forest", TeleportPylonType.SurfacePurity),
+                    new KeyValuePair<string, TeleportPylonType>("Cavern", TeleportPylonType.Underground),
+                    new KeyValuePair<string, TeleportPylonType>("Snow", TeleportPylonType.Snow),
+                    new KeyValuePair<string, TeleportPylonType>("Jungle", TeleportPylonType.Jungle),
+                    new KeyValuePair<string, TeleportPylonType>("Desert", TeleportPylonType.Desert),
+                    new KeyValuePair<string, TeleportPylonType>("Ocean", TeleportPylonType.Beach),
+                    new KeyValuePair<string, TeleportPylonType>("Mushroom", TeleportPylonType.GlowingMushroom),
+                    new KeyValuePair<string, TeleportPylonType>("Hallow", TeleportPylonType.Hallow)
+                };
+                for (int pi = 0; pi < pylonCheckList.Length; pi++)
+                {
+                    bool hasP = Main.PylonSystem != null && Main.PylonSystem.HasPylonOfType(pylonCheckList[pi].Value);
+                    if (hasP) pylonsActive.Add(pylonCheckList[pi].Key);
+                    else pylonsMissing.Add(pylonCheckList[pi].Key);
+                }
+
+                var homelessNpcs = new List<string>();
+                for (int ni = 0; ni < Main.maxNPCs; ni++)
+                {
+                    NPC n = Main.npc[ni];
+                    if (n != null && n.active && n.townNPC && !NPCID.Sets.IsTownPet[n.type] && n.homeless)
+                        homelessNpcs.Add(Lang.GetNPCNameValue(n.type));
+                }
+
+                var builtTownDtos = new List<object>();
+                var wd = GuildWorldData.Instance;
+                if (wd != null)
+                {
+                    for (int ti = 0; ti < wd.BuiltTowns.Count; ti++)
+                    {
+                        BuiltTownRecord t = wd.BuiltTowns[ti];
+                        builtTownDtos.Add(new
+                        {
+                            biome = t.BiomeKey,
+                            tileX = t.OriginX,
+                            tileY = t.OriginY,
+                            completed = t.Completed,
+                            pylonPlaced = t.PylonPlaced,
+                            npcCount = t.AssignedNpcTypes.Count
+                        });
+                    }
+                }
+
                 var payload = new
                 {
+                    schemaVersion = 4,
                     timestampUtc = DateTime.UtcNow.ToString("o"),
-                    modVersion = (Mod != null && Mod.Version != null) ? Mod.Version.ToString() : "3.4.0",
+                    modVersion = (Mod != null && Mod.Version != null) ? Mod.Version.ToString() : "4.0.0",
                     worldName = Main.worldName,
                     stage = stage.ToString(),
                     stageSummary = CalamityProgressionDB.GetStageSummary(),
                     bossAlive = FastBrainRoamAndRally.IsAnyBossAlive(),
+                    autoModeActive = wd != null && wd.SquadExploreActive,
+                    autoFarmEnabled = wd == null || wd.AutoFarmEnabled,
+                    farmBossPending = GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.IsFarmBossPending,
                     lastKilledBoss = GuildBossTracker.LastKilledBossName ?? "",
-                    bossKills = GuildWorldData.Instance != null ? GuildWorldData.Instance.BossKills : 0,
+                    bossKills = wd != null ? wd.BossKills : 0,
                     goblinSaved = NPC.savedGoblin,
                     hardmode = Main.hardMode,
                     expert = Main.expertMode,
                     master = Main.masterMode,
                     priorityNote = CurrentPriorityNote,
                     lastAppliedOrderId = lastAppliedOrderId,
+                    worldSize = new
+                    {
+                        maxTilesX = Main.maxTilesX,
+                        maxTilesY = Main.maxTilesY,
+                        worldSurface = (int)Main.worldSurface,
+                        rockLayer = (int)Main.rockLayer,
+                        dungeonSide = Main.dungeonX < Main.maxTilesX / 2 ? "West" : "East",
+                        sulphurousSide = WorldBiomeLocator.SulphurousSideDetected ? (WorldBiomeLocator.SulphurousSideIsEast ? "East" : "West") : "Unknown"
+                    },
+                    worldIntel = new
+                    {
+                        aether = new
+                        {
+                            found = wd != null && wd.AetherFound,
+                            scouted = wd != null && wd.AetherScouted,
+                            tileX = wd != null ? wd.AetherX : 0,
+                            tileY = wd != null ? wd.AetherY : 0,
+                            compass = GuildShimmerSystem.Instance != null ? GuildShimmerSystem.Instance.GetCompassString() : ""
+                        },
+                        housing = new
+                        {
+                            totalTownNpcs = shopSnap != null ? shopSnap.AllAliveTownNpcNames.Count : 0,
+                            homelessNpcs = homelessNpcs,
+                            pylonsActive = pylonsActive,
+                            pylonsMissing = pylonsMissing
+                        },
+                        builtTowns = builtTownDtos,
+                        hellbridgeDone = wd != null && wd.HellbridgeDone,
+                        arenaBuilt = wd != null && wd.ArenaBuilt,
+                        activeProjects = GuildLifeSkillController.Instance != null ? GuildLifeSkillController.Instance.GetActiveProjectsDto() : new List<object>(),
+                        recentOrderResults = GuildLifeSkillController.Instance != null ? GuildLifeSkillController.Instance.GetRecentOrderResultsDto() : new List<object>()
+                    },
                     lastBossParse = lastParseDto,
                     kirito = new
                     {
@@ -401,13 +683,29 @@ namespace CalamityGuildAI9
                         helmet = FormatItemWithPrefix(owner.armor.Length > 0 ? owner.armor[0] : null),
                         chest = FormatItemWithPrefix(owner.armor.Length > 1 ? owner.armor[1] : null),
                         legs = FormatItemWithPrefix(owner.armor.Length > 2 ? owner.armor[2] : null),
-                        heldItem = FormatItemWithPrefix(owner.HeldItem)
+                        heldItem = FormatItemWithPrefix(owner.HeldItem),
+                        shimmerUsed = new
+                        {
+                            aegisCrystal = owner.usedAegisCrystal,
+                            arcaneCrystal = owner.usedArcaneCrystal,
+                            aegisFruit = owner.usedAegisFruit,
+                            ambrosia = owner.usedAmbrosia,
+                            gummyWorm = owner.usedGummyWorm,
+                            galaxyPearl = owner.usedGalaxyPearl,
+                            peddlersSatchel = NPC.peddlersSatchelWasUsed
+                        }
                     },
                     magicStorage = new
                     {
                         connected = heart != null,
                         unfavoritedGold = Math.Round(totalCopper / 10000.0, 2),
                         goldReserve = goldReserveCfg,
+                        usedSlots = msCap.UsedSlots,
+                        totalCapacity = msCap.TotalCapacity,
+                        fillPercent = msCap.FillPercent,
+                        unitCount = msCap.UnitCount,
+                        upgradeableUnits = msCap.UpgradeableUnitCount,
+                        lowestTier = msCap.LowestTierName,
                         highlights = storageHighlights
                     },
                     aliveTownShops = aliveTownShopsDto,
@@ -460,7 +758,7 @@ namespace CalamityGuildAI9
 
         private sealed class NotableOfferRow
         {
-            public int Priority; // 3=gear, 2=station, 1=ingredient
+            public int Priority;
             public int Score;
             public long Copper;
             public object Dto;
@@ -494,38 +792,20 @@ namespace CalamityGuildAI9
 
                     if (CalamityProgressionDB.TryGetGlobalTierInfo(off.ItemType, out TieredItem ti) && ti.MinStage <= maxStage)
                     {
-                        rows.Add(new NotableOfferRow
-                        {
-                            Priority = 3,
-                            Score = ti.Score,
-                            Copper = off.CopperPrice,
-                            Dto = new { item = nm, gold = gold, kind = "gear" }
-                        });
+                        rows.Add(new NotableOfferRow { Priority = 3, Score = ti.Score, Copper = off.CopperPrice, Dto = new { item = nm, gold = gold, kind = "gear" } });
                         continue;
                     }
 
                     if (sample.createTile >= 0 && KeyStationTiles.Contains(sample.createTile))
                     {
-                        rows.Add(new NotableOfferRow
-                        {
-                            Priority = 2,
-                            Score = 100,
-                            Copper = off.CopperPrice,
-                            Dto = new { item = nm, gold = gold, kind = "station" }
-                        });
+                        rows.Add(new NotableOfferRow { Priority = 2, Score = 100, Copper = off.CopperPrice, Dto = new { item = nm, gold = gold, kind = "station" } });
                         continue;
                     }
 
                     bool nonJunk = sample.accessory || sample.damage > 0 || KeyStackableIngredients.Contains(off.ItemType);
                     if (nonJunk && MagicStorageBridge.TryFindHighestStageUsage(off.ItemType, maxStage, out string usedFor, out int targetScore))
                     {
-                        rows.Add(new NotableOfferRow
-                        {
-                            Priority = 1,
-                            Score = targetScore,
-                            Copper = off.CopperPrice,
-                            Dto = new { item = nm, gold = gold, kind = "ingredient", usedFor = usedFor }
-                        });
+                        rows.Add(new NotableOfferRow { Priority = 1, Score = targetScore, Copper = off.CopperPrice, Dto = new { item = nm, gold = gold, kind = "ingredient", usedFor = usedFor } });
                     }
                 }
 

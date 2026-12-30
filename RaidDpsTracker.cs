@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class RaidParseRow
     {
@@ -85,8 +85,16 @@ namespace CalamityGuildAI9
                 GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetClass(m) : GuildClass.Summoner;
                 slotClassCache[m.SlotIndex] = cls.ToString();
             }
-            if (!slotNameCache.ContainsKey(254)) { slotNameCache[254] = "Asuna"; slotClassCache[254] = "Melee"; }
-            if (!slotNameCache.ContainsKey(253)) { slotNameCache[253] = "Eugeo"; slotClassCache[253] = "Mage"; }
+            // Dynamically label Terramate slots even if temporarily KO during parse finish
+            for (int who = 0; who < 2; who++)
+            {
+                int slot = CompanionBridge.GetTerramateBodySlot(who);
+                if (slot >= 0 && !slotNameCache.ContainsKey(slot))
+                {
+                    slotNameCache[slot] = who == 0 ? "Asuna" : "Eugeo";
+                    slotClassCache[slot] = "Mage";
+                }
+            }
         }
 
         public static void FinishEncounter(Player owner, bool victory, string killedBossName)
@@ -131,6 +139,11 @@ namespace CalamityGuildAI9
                 {
                     nm = Main.player[slot].name;
                     cls = slot == Main.myPlayer ? "Leader" : "Guild";
+                }
+                else if (CompanionBridge.TryGetPalicoSlotName(slot, out string palicoName))
+                {
+                    nm = palicoName;
+                    cls = "Palico";
                 }
                 else
                 {

@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public static class SaoPresetManager
     {
@@ -14,6 +14,9 @@ namespace CalamityGuildAI9
         {
             public string Name;
             public GuildClass Class;
+            public GuildArchetype Archetype;
+            public ReforgePersonality ReforgeStyle;
+            public string HobbyId;
             public int SkinVariant; // FemaleCoat=7, FemaleDress=9, FemaleStarter=4, FemaleGangster=6
             public int Hair;
             public Color HairColor;
@@ -23,22 +26,26 @@ namespace CalamityGuildAI9
             public Color UnderShirtColor;
             public Color PantsColor;
             public Color ShoeColor;
-            public string ModVanityMod; // e.g. "AnimeOverhaul"
+            public string ModVanityMod;
             public string ModHead, ModBody, ModLegs;
             public int FallbackHead, FallbackBody, FallbackLegs;
             public int CapeId;
             public int DyeId;
         }
 
+        // 7 Balanced SAO Phantoms + 2 Terramates (Asuna=Mage, Eugeo=Mage) + Kirito (Player Melee Tank) = 10-Player 2/2/2/2/2 Raid!
         private static readonly SaoCharDef[] PhantomPresets = new SaoCharDef[]
         {
-            // 1. Alice (Integrity Knight — Ranger Backline DPS!)
+            // 1. Alice (Integrity Bow-Knight — Ranger)
             new SaoCharDef
             {
                 Name = "Alice",
                 Class = GuildClass.Ranger,
-                SkinVariant = 9, // FemaleDress
-                Hair = 51,       // Long blonde braided style
+                Archetype = GuildArchetype.BowKnight,
+                ReforgeStyle = ReforgePersonality.HybridBruiser,
+                HobbyId = "fortifier",
+                SkinVariant = 9,
+                Hair = 51,
                 HairColor = new Color(248, 214, 92),
                 SkinColor = new Color(255, 224, 198),
                 EyeColor = new Color(70, 145, 235),
@@ -52,13 +59,16 @@ namespace CalamityGuildAI9
                 CapeId = ItemID.PrinceCape,
                 DyeId = 0
             },
-            // 2. Sinon (GGO Hecate II Sniper — Ranger; uses official AnimeOverhaul Sinon set if loaded!)
+            // 2. Sinon (GGO Sniper — Ranger; official AnimeOverhaul Sinon if loaded)
             new SaoCharDef
             {
                 Name = "Sinon",
                 Class = GuildClass.Ranger,
-                SkinVariant = 6, // FemaleGangster
-                Hair = 12,       // Short sleek bob
+                Archetype = GuildArchetype.GunSniper,
+                ReforgeStyle = ReforgePersonality.GlassCannon,
+                HobbyId = "recon_angler",
+                SkinVariant = 6,
+                Hair = 12,
                 HairColor = new Color(75, 205, 225),
                 SkinColor = new Color(252, 224, 204),
                 EyeColor = new Color(55, 185, 210),
@@ -76,13 +86,16 @@ namespace CalamityGuildAI9
                 CapeId = ItemID.WinterCape,
                 DyeId = 0
             },
-            // 3. Yuuki (Zekken / Absolute Sword — Calamity Rogue Stealth!)
+            // 3. Yuuki (Zekken / Absolute Sword — Speed Rogue)
             new SaoCharDef
             {
                 Name = "Yuuki",
                 Class = GuildClass.Rogue,
-                SkinVariant = 7, // FemaleCoat
-                Hair = 65,       // Long flowing dark-violet hair
+                Archetype = GuildArchetype.SpeedRogue,
+                ReforgeStyle = ReforgePersonality.GlassCannon,
+                HobbyId = "vanguard_farmer",
+                SkinVariant = 7,
+                Hair = 65,
                 HairColor = new Color(118, 56, 168),
                 SkinColor = new Color(252, 222, 200),
                 EyeColor = new Color(195, 55, 110),
@@ -96,13 +109,16 @@ namespace CalamityGuildAI9
                 CapeId = ItemID.HunterCloak,
                 DyeId = 0
             },
-            // 4. Silica (Dragon Tamer — Summoner co-DPS!)
+            // 4. Silica (Dragon Tamer — Swarm Summoner)
             new SaoCharDef
             {
                 Name = "Silica",
                 Class = GuildClass.Summoner,
-                SkinVariant = 4, // FemaleStarter
-                Hair = 36,       // Cute twin-tails
+                Archetype = GuildArchetype.SwarmSummoner,
+                ReforgeStyle = ReforgePersonality.GlassCannon,
+                HobbyId = "cozy_angler",
+                SkinVariant = 4,
+                Hair = 36,
                 HairColor = new Color(158, 102, 68),
                 SkinColor = new Color(255, 224, 202),
                 EyeColor = new Color(205, 72, 62),
@@ -116,13 +132,16 @@ namespace CalamityGuildAI9
                 CapeId = 0,
                 DyeId = 0
             },
-            // 5. Yui (ALO Navigation Pixie — Summoner; long dark hair & white-pink fairy dress!)
+            // 5. Yui (Navigation Pixie — Tactical Support Summoner)
             new SaoCharDef
             {
                 Name = "Yui",
                 Class = GuildClass.Summoner,
-                SkinVariant = 9, // FemaleDress
-                Hair = 6,        // Long straight black hair
+                Archetype = GuildArchetype.TacticalSummoner,
+                ReforgeStyle = ReforgePersonality.TankSupport,
+                HobbyId = "shimmer_analyst",
+                SkinVariant = 9,
+                Hair = 6,
                 HairColor = new Color(24, 24, 34),
                 SkinColor = new Color(255, 228, 208),
                 EyeColor = new Color(40, 35, 55),
@@ -136,13 +155,16 @@ namespace CalamityGuildAI9
                 CapeId = 0,
                 DyeId = 0
             },
-            // 6. Leafa (Sylph Wind Mage — Mage; blonde ponytail & emerald-white sylph outfit!)
+            // 6. Leafa (Sylph Swordsman — Melee Bruiser co-frontline with Kirito!)
             new SaoCharDef
             {
                 Name = "Leafa",
-                Class = GuildClass.Mage,
-                SkinVariant = 7, // FemaleCoat
-                Hair = 21,       // Ponytail
+                Class = GuildClass.Melee,
+                Archetype = GuildArchetype.SylphBruiser,
+                ReforgeStyle = ReforgePersonality.SpeedMelee,
+                HobbyId = "storage_miner",
+                SkinVariant = 7,
+                Hair = 21,
                 HairColor = new Color(245, 215, 95),
                 SkinColor = new Color(255, 226, 202),
                 EyeColor = new Color(55, 185, 95),
@@ -153,7 +175,30 @@ namespace CalamityGuildAI9
                 FallbackHead = ItemID.FamiliarWig,
                 FallbackBody = ItemID.FamiliarShirt,
                 FallbackLegs = ItemID.FamiliarPants,
-                CapeId = 0,
+                CapeId = ItemID.MysteriousCape,
+                DyeId = 0
+            },
+            // 7. Argo (Argo the Rat / Info Broker — Stealth Rogue & Aether Scout!)
+            new SaoCharDef
+            {
+                Name = "Argo",
+                Class = GuildClass.Rogue,
+                Archetype = GuildArchetype.StealthRogue,
+                ReforgeStyle = ReforgePersonality.StealthCrit,
+                HobbyId = "aether_scout",
+                SkinVariant = 6,
+                Hair = 45,
+                HairColor = new Color(188, 134, 62),
+                SkinColor = new Color(255, 225, 198),
+                EyeColor = new Color(175, 118, 42),
+                ShirtColor = new Color(168, 128, 64),
+                UnderShirtColor = new Color(62, 48, 38),
+                PantsColor = new Color(54, 44, 38),
+                ShoeColor = new Color(92, 62, 36),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = ItemID.CrimsonCloak,
                 DyeId = 0
             }
         };
@@ -162,7 +207,7 @@ namespace CalamityGuildAI9
         {
             var members = CompanionBridge.GetAllActiveMembers(owner);
             if (members.Count == 0)
-                return "No active guildmates summoned! Summon Asuna, Eugeo & your 4 Phantoms first.";
+                return "No active guildmates summoned! Summon Asuna, Eugeo & your Phantoms first.";
 
             var summary = new List<string>();
             int phantomIdx = 0;
@@ -173,17 +218,35 @@ namespace CalamityGuildAI9
                 {
                     if (m.TerramateWho == 0)
                     {
-                        GuildWorldData.Instance?.SetClass(m, GuildClass.Mage);
+                        if (!string.Equals(m.Name, "Asuna", StringComparison.Ordinal))
+                            CompanionBridge.RenameMember(m, "Asuna");
+                        MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                        if (rec != null)
+                        {
+                            rec.Class = GuildClass.Mage;
+                            rec.Archetype = GuildArchetype.BurstCaster;
+                            rec.ReforgeStyle = ReforgePersonality.HybridBruiser;
+                            rec.HobbyId = "architect";
+                        }
                         CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Mage);
                         if (applyAsunaVanity)
                             TryApplyAnimeOverhaulToTerramate(m, "AsunaHead", "Asuna", "AsunaLegs");
-                        summary.Add(m.Name + "=Mage");
+                        summary.Add("Asuna=Mage");
                     }
                     else
                     {
-                        GuildWorldData.Instance?.SetClass(m, GuildClass.Mage);
+                        if (!string.Equals(m.Name, "Eugeo", StringComparison.Ordinal))
+                            CompanionBridge.RenameMember(m, "Eugeo");
+                        MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                        if (rec != null)
+                        {
+                            rec.Class = GuildClass.Mage;
+                            rec.Archetype = GuildArchetype.BattleMage;
+                            rec.ReforgeStyle = ReforgePersonality.TankSupport;
+                            rec.HobbyId = "angler";
+                        }
                         CompanionBridge.ApplyClassCombatStyle(m, GuildClass.Mage);
-                        summary.Add(m.Name + "=Mage");
+                        summary.Add("Eugeo=Mage");
                     }
                 }
                 else
@@ -192,7 +255,14 @@ namespace CalamityGuildAI9
                     phantomIdx++;
 
                     CompanionBridge.RenameMember(m, def.Name);
-                    GuildWorldData.Instance?.SetClass(m, def.Class);
+                    MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                    if (rec != null)
+                    {
+                        rec.Class = def.Class;
+                        rec.Archetype = def.Archetype;
+                        rec.ReforgeStyle = def.ReforgeStyle;
+                        rec.HobbyId = def.HobbyId;
+                    }
                     ApplyPhantomAppearanceAndVanity(m, def);
                     summary.Add(def.Name + "=" + def.Class);
                 }
@@ -211,7 +281,6 @@ namespace CalamityGuildAI9
                 Type profType = m.RawProfile.GetType();
                 BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-                // 1. Suppress MoreAIPlayer's random CompanionOutfit (clears random hats, capes & ears/tails!)
                 PropertyInfo outfitProp = profType.GetProperty("Outfit", any);
                 object outfit = outfitProp != null ? outfitProp.GetValue(m.RawProfile) : null;
                 if (outfit != null)
@@ -226,7 +295,6 @@ namespace CalamityGuildAI9
                         Array.Clear(pieces, 0, pieces.Length);
                 }
 
-                // 2. Apply exact SAO hair, skin variant, and 7-channel color palette (also sets MirrorsOwnerAppearance=false)
                 profType.GetMethod("SetSkinVariant", any)?.Invoke(m.RawProfile, new object[] { def.SkinVariant });
                 profType.GetMethod("SetHair", any)?.Invoke(m.RawProfile, new object[] { def.Hair });
 
@@ -243,7 +311,6 @@ namespace CalamityGuildAI9
                     setCol.Invoke(m.RawProfile, new object[] { Enum.ToObject(colorEnum, 6), def.ShoeColor });
                 }
 
-                // 3. Apply Vanity[0..2] (AnimeOverhaul official SAO sprite if available, else Familiar/Knight vanity!)
                 int headId = ResolveModOrFallback(def.ModVanityMod, def.ModHead, def.FallbackHead);
                 int bodyId = ResolveModOrFallback(def.ModVanityMod, def.ModBody, def.FallbackBody);
                 int legsId = ResolveModOrFallback(def.ModVanityMod, def.ModLegs, def.FallbackLegs);
@@ -256,15 +323,11 @@ namespace CalamityGuildAI9
                     vanity[2] = MakeItem(legsId);
                 }
 
-                // 4. Apply optional Cape[0] (skip cape when wearing AnimeOverhaul full outfit like Sinon)
                 bool usedModSet = !string.IsNullOrEmpty(def.ModVanityMod) && headId != def.FallbackHead;
                 Item[] cape = profType.GetProperty("Cape", any)?.GetValue(m.RawProfile) as Item[];
                 if (cape != null && cape.Length >= 1)
-                {
                     cape[0] = (!usedModSet && def.CapeId > 0) ? MakeItem(def.CapeId) : new Item();
-                }
 
-                // 5. Clear random vanity dyes
                 Item[] dyes = profType.GetProperty("Dyes", any)?.GetValue(m.RawProfile) as Item[];
                 if (dyes != null && dyes.Length >= 3)
                 {
@@ -273,7 +336,6 @@ namespace CalamityGuildAI9
                     dyes[2] = def.DyeId > 0 ? MakeItem(def.DyeId) : new Item();
                 }
 
-                // 6. Immediately sync sprite & invalidate top portrait bar cache!
                 CompanionBridge.SyncPhantomEquipment(m);
             }
             catch { }

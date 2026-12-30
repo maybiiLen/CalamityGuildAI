@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -9,14 +10,14 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public class UnifiedPortraitBar : ModSystem
     {
         private const int TileSize = 54;
         private const int TileGap = 6;
         private const int QuickBtnHeight = 20;
-        private const int QuickBtnGap = 4;
+        private const int QuickBtnGap = 5;
 
         // Exact MoreAIPlayer quick bar palette
         private static readonly Color BgNormal = new Color(24, 31, 42, 220);
@@ -25,13 +26,17 @@ namespace CalamityGuildAI9
         private static readonly Color BorderHover = new Color(145, 215, 255);
         private static readonly Color BorderOpen = new Color(100, 255, 170);
         private static readonly Color BorderActive = new Color(120, 215, 255);
+        private static readonly Color BorderSpectate = new Color(255, 220, 95);
         private static readonly Color HpTrack = new Color(10, 12, 16, 230);
         private static readonly Color HpLow = new Color(220, 65, 65);
         private static readonly Color HpHigh = new Color(75, 220, 120);
+        private static readonly Color RageBarColor = new Color(245, 65, 65);
+        private static readonly Color AdrenBarColor = new Color(75, 225, 255);
         private static readonly Color KoOverlay = new Color(38, 10, 14, 175);
         private static readonly Color KoTextCol = new Color(255, 110, 110);
 
         private delegate void OrigDrawQuickBar();
+        private delegate void OrigDrawQuickPreviews(object listObj);
         private delegate void OrigSidebarDraw(object sidebar, SpriteBatch sb);
         private delegate void OrigSidebarUpdate(object sidebar, GameTime gt);
 
@@ -48,7 +53,6 @@ namespace CalamityGuildAI9
 
         // Terramate reflection
         private static MethodInfo tmateOfMethod;
-        private static MethodInfo tmatePortraitDraw;
         private static FieldInfo tmateSummonedField;
         private static FieldInfo tmateRespawnTimerField;
         private static FieldInfo tmateNameField;
@@ -60,6 +64,7 @@ namespace CalamityGuildAI9
         private static MethodInfo tmateCloseMethod;
         private static object tmateUiSysInstance;
 
+        private static readonly Item BlankHeldItem = new Item();
         private static int lastHoveredWho = -1;
         private static int lastHoveredBtn = -1;
 
@@ -72,14 +77,13 @@ namespace CalamityGuildAI9
             public string Tooltip;
         }
 
+        // v4.0 Ultra-Clean Passive-First 4-Button Strip (Gear, Deposit & Reforge run 100% passively!)
         private static readonly QuickBtnDef[] QuickButtons = new QuickBtnDef[]
         {
-            new QuickBtnDef { Id = "explore", Label = "Explore", Width = 54, Accent = new Color(115, 230, 255), Tooltip = "Send all 6 on Whole-World Biome Expeditions (/guild explore)" },
-            new QuickBtnDef { Id = "follow",  Label = "Follow",  Width = 48, Accent = new Color(145, 245, 175), Tooltip = "Recall all 6 to combat-follow Kirito (/guild follow)" },
-            new QuickBtnDef { Id = "rally",   Label = "Rally",   Width = 42, Accent = new Color(255, 120, 120), Tooltip = "Warp all 6 straight to Kirito now (/guild rally)" },
-            new QuickBtnDef { Id = "gear",    Label = "Gear",    Width = 40, Accent = new Color(255, 220, 120), Tooltip = "Auto-equip, smelt, craft & consume crystals from Magic Storage (/guild gear)" },
-            new QuickBtnDef { Id = "deposit", Label = "Deposit", Width = 54, Accent = new Color(195, 175, 255), Tooltip = "Deposit & sort all 6 guildmates' bags & coins into Magic Storage (/guild deposit)" },
-            new QuickBtnDef { Id = "reforge", Label = "Reforge", Width = 54, Accent = new Color(255, 195, 95),  Tooltip = "Goblin Tinkerer auto-reforge weapons, accessories & armor (/guild reforge)" }
+            new QuickBtnDef { Id = "auto",     Label = "Auto",     Width = 50, Accent = new Color(115, 230, 255), Tooltip = "Full Living World Auto Mode — explore, build towns/pylons, fish, scout Shimmer, gear, deposit & reforge passively (/guild auto)" },
+            new QuickBtnDef { Id = "follow",   Label = "Follow",   Width = 52, Accent = new Color(145, 245, 175), Tooltip = "Recall all 9 guildmates to combat-follow Kirito (/guild follow)" },
+            new QuickBtnDef { Id = "rally",    Label = "Rally",    Width = 46, Accent = new Color(255, 120, 120), Tooltip = "Warp all 9 guildmates straight to Kirito in Combat Follow (/guild rally)" },
+            new QuickBtnDef { Id = "autofarm", Label = "AutoFarm", Width = 66, Accent = new Color(255, 205, 95),  Tooltip = "Toggle 15s-warned Gold-Farm Boss Summons when guild bank runs low (/guild autofarm)" }
         };
 
         public override void PostSetupContent()
@@ -125,12 +129,20 @@ namespace CalamityGuildAI9
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI9: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
+                    Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
+                }
+
+                // Wrap MoreAIPlayer's DrawQuickPreviews in full-bright mode so Phantoms NEVER turn pitch-black underground!
+                MethodInfo drawPreviews = panelType.GetMethod("DrawQuickPreviews", any);
+                if (drawPreviews != null && drawPreviews.GetParameters().Length == 1)
+                {
+                    MonoModHooks.Add(drawPreviews, (Action<OrigDrawQuickPreviews, object>)DetourDrawQuickPreviews);
+                    Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI9: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI10: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -145,7 +157,6 @@ namespace CalamityGuildAI9
                 BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
                 Type cpType = asm.GetType("AICompanion.Common.Players.CompanionPlayer");
-                Type portraitType = asm.GetType("AICompanion.Common.UI.CompanionPortrait");
                 Type sidebarType = asm.GetType("AICompanion.Common.UI.CompanionSidebar");
                 tmateUiSysType = asm.GetType("AICompanion.Common.Systems.CompanionUISystem");
 
@@ -156,8 +167,6 @@ namespace CalamityGuildAI9
                     tmateRespawnTimerField = cpType.GetField("RespawnTimer", any);
                     tmateNameField = cpType.GetField("CompanionName", any);
                 }
-                if (portraitType != null)
-                    tmatePortraitDraw = portraitType.GetMethod("Draw", BindingFlags.Public | BindingFlags.Static);
 
                 if (tmateUiSysType != null)
                 {
@@ -178,12 +187,12 @@ namespace CalamityGuildAI9
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI9: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI10: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI9: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI10: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 
@@ -233,6 +242,26 @@ namespace CalamityGuildAI9
             orig(sidebar, gt);
         }
 
+        // Forces LegacyPlayerRenderer.DrawPlayerFull to render at full-bright white (matching Character Select) even when Kirito is in pitch-black caves!
+        private static void DetourDrawQuickPreviews(OrigDrawQuickPreviews orig, object listObj)
+        {
+            if (!IsUnifiedEnabled())
+            {
+                orig(listObj);
+                return;
+            }
+            bool prevMenu = Main.gameMenu;
+            try
+            {
+                Main.gameMenu = true;
+                orig(listObj);
+            }
+            finally
+            {
+                Main.gameMenu = prevMenu;
+            }
+        }
+
         private static void DetourDrawQuickBar(OrigDrawQuickBar orig)
         {
             try
@@ -257,15 +286,21 @@ namespace CalamityGuildAI9
                 if (me == null || !me.active)
                     return;
 
+                var cfg = GuildAIConfig.Instance;
                 bool isDragging = quickDraggingField != null && (bool)quickDraggingField.GetValue(null);
                 bool wheelOpen = wheelActiveProp != null && (bool)wheelActiveProp.GetValue(null);
                 bool allowInput = !isDragging && !wheelOpen;
+                bool bossCombat = FastBrainRoamAndRally.IsBossCombatActive();
+                bool canSpectate = me.dead && (cfg == null || cfg.EnableBossDeathSpectate);
                 Point mousePt = Main.MouseScreen.ToPoint();
 
-                // 1. Inspect MoreAIPlayer's drawn Phantom tiles
+                // 1. Inspect MoreAIPlayer's drawn Phantom tiles (supports multi-row safely!)
                 bool hasAnchor = false;
-                Rectangle firstPhantomRect = default(Rectangle);
-                Rectangle lastPhantomRect = default(Rectangle);
+                int barMinX = int.MaxValue;
+                int barMaxX = int.MinValue;
+                int barBottom = 18 + TileSize;
+                Rectangle anchorRightmost = default(Rectangle);
+                Rectangle anchorLeftmost = default(Rectangle);
 
                 if (quickPreviewDrawsField != null && quickPreviewDrawsField.GetValue(null) is IList draws && draws.Count > 0)
                 {
@@ -283,14 +318,21 @@ namespace CalamityGuildAI9
                         Rectangle r = (Rectangle)tupleRectField.GetValue(entry);
                         if (!hasAnchor)
                         {
-                            firstPhantomRect = r;
-                            lastPhantomRect = r;
+                            anchorLeftmost = r;
+                            anchorRightmost = r;
+                            barMinX = r.X;
+                            barMaxX = r.Right;
+                            barBottom = r.Bottom;
                             hasAnchor = true;
                         }
                         else
                         {
-                            if (r.X < firstPhantomRect.X) firstPhantomRect = r;
-                            if (r.X > lastPhantomRect.X) lastPhantomRect = r;
+                            if (r.X < barMinX) barMinX = r.X;
+                            if (r.Right > barMaxX) barMaxX = r.Right;
+                            if (r.Bottom > barBottom) barBottom = r.Bottom;
+                            if (r.Y == anchorRightmost.Y && r.Right > anchorRightmost.Right) anchorRightmost = r;
+                            else if (r.Y > anchorRightmost.Y) anchorRightmost = r;
+                            if (r.Y == anchorLeftmost.Y && r.X < anchorLeftmost.X) anchorLeftmost = r;
                         }
 
                         if (tupleInstField != null && instEntityProp != null)
@@ -298,25 +340,47 @@ namespace CalamityGuildAI9
                             object inst = tupleInstField.GetValue(entry);
                             Player phantomBody = inst != null ? instEntityProp.GetValue(inst) as Player : null;
 
-                            if (phantomBody != null && phantomBody.dead)
+                            if (phantomBody != null)
                             {
-                                int revTicks = instReviveTicksField != null ? (int)instReviveTicksField.GetValue(inst)
-                                             : (instReviveTicksProp != null ? (int)instReviveTicksProp.GetValue(inst) : 0);
-                                DrawKoOverlay(r, revTicks);
-                            }
+                                if (bossCombat && !phantomBody.dead)
+                                    DrawRipperPips(r, phantomBody.whoAmI);
 
-                            if (allowInput && phantomBody != null && phantomBody.active && !phantomBody.dead &&
-                                r.Contains(mousePt) && Main.mouseRight && Main.mouseRightRelease)
-                            {
-                                me.mouseInterface = true;
-                                Main.mouseRightRelease = false;
-                                GuildMapLayer.TryWormholeToCompanion(me, phantomBody);
+                                if (canSpectate && BossSpectateSystem.IsSpectating && BossSpectateSystem.WatchedSlot == phantomBody.whoAmI)
+                                    DrawSpectateHighlight(r);
+
+                                if (phantomBody.dead)
+                                {
+                                    int revTicks = instReviveTicksField != null ? (int)instReviveTicksField.GetValue(inst)
+                                                 : (instReviveTicksProp != null ? (int)instReviveTicksProp.GetValue(inst) : 0);
+                                    DrawKoOverlay(r, revTicks);
+                                }
+                                else if (allowInput && phantomBody.active && r.Contains(mousePt))
+                                {
+                                    if (canSpectate)
+                                    {
+                                        me.mouseInterface = true;
+                                        Main.instance.MouseText(phantomBody.name + " (" + phantomBody.statLife + "/" + phantomBody.statLifeMax2 + ")\nClick to Spectate!");
+                                        if ((Main.mouseLeft && Main.mouseLeftRelease) || (Main.mouseRight && Main.mouseRightRelease))
+                                        {
+                                            Main.mouseLeftRelease = false;
+                                            Main.mouseRightRelease = false;
+                                            BossSpectateSystem.SetTargetSlot(phantomBody.whoAmI);
+                                            SoundEngine.PlaySound(SoundID.MenuTick);
+                                        }
+                                    }
+                                    else if (Main.mouseRight && Main.mouseRightRelease)
+                                    {
+                                        me.mouseInterface = true;
+                                        Main.mouseRightRelease = false;
+                                        GuildMapLayer.TryWormholeToCompanion(me, phantomBody);
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // 2. Collect summoned Terramate companions (including KO/respawning ones so tiles NEVER vanish!)
+                // 2. Collect summoned Terramate companions dynamically (zero hardcoded 254/253!)
                 int[] activeWhos = new int[2];
                 Player[] activeBodies = new Player[2];
                 object[] activeCps = new object[2];
@@ -332,9 +396,9 @@ namespace CalamityGuildAI9
                         object cp = tmateOfMethod.Invoke(null, new object[] { me, who });
                         if (cp == null) continue;
 
-                        int slot = who == 0 ? 254 : 253;
+                        Player body = CompanionBridge.GetTerramateActiveBody(who);
                         bool summoned = tmateSummonedField != null && (bool)tmateSummonedField.GetValue(cp);
-                        bool bodyAlive = CompanionBridge.IsActiveCompanion(slot, out Player body) && !body.dead;
+                        bool bodyAlive = body != null && body.active && !body.dead && body.statLife > 0;
                         if (!summoned && !bodyAlive)
                             continue;
 
@@ -367,20 +431,16 @@ namespace CalamityGuildAI9
                 int startX = 0;
                 int startY = 18;
 
-                int barMinX = hasAnchor ? firstPhantomRect.X : int.MaxValue;
-                int barMaxX = hasAnchor ? lastPhantomRect.Right : int.MinValue;
-                int barBottom = hasAnchor ? lastPhantomRect.Bottom : 18 + TileSize;
-
                 if (activeCount > 0)
                 {
                     if (hasAnchor)
                     {
-                        startY = lastPhantomRect.Y;
-                        int rightX = lastPhantomRect.Right + TileGap;
+                        startY = anchorRightmost.Y;
+                        int rightX = anchorRightmost.Right + TileGap;
                         if (rightX + terramateTotalW <= uiW - 8f)
                             startX = rightX;
                         else
-                            startX = Math.Max(8, firstPhantomRect.X - TileGap - terramateTotalW);
+                            startX = Math.Max(8, anchorLeftmost.X - TileGap - terramateTotalW);
                     }
                     else
                     {
@@ -400,26 +460,30 @@ namespace CalamityGuildAI9
                     {
                         int who = activeWhos[idx];
                         Player body = activeBodies[idx];
-                        object cp = activeCps[idx];
                         bool dead = isKo[idx];
                         string nm = displayNames[idx];
 
                         Rectangle tile = new Rectangle(startX + idx * (TileSize + TileGap), startY, TileSize, TileSize);
                         bool hovered = allowInput && tile.Contains(mousePt);
                         bool isOpenForThis = panelOpen && panelSelected == who;
+                        bool isWatched = canSpectate && !dead && body != null && BossSpectateSystem.IsSpectating && BossSpectateSystem.WatchedSlot == body.whoAmI;
 
                         Color bg = hovered ? BgHover : BgNormal;
-                        Color border = isOpenForThis ? BorderOpen : (hovered ? BorderHover : BorderNormal);
-                        int borderThick = isOpenForThis ? 3 : 2;
+                        Color border = isWatched ? BorderSpectate : (isOpenForThis ? BorderOpen : (hovered ? BorderHover : BorderNormal));
+                        int borderThick = (isWatched || isOpenForThis) ? 3 : 2;
 
                         DrawRect(tile, bg);
                         DrawBorder(tile, border, borderThick);
 
-                        if (tmatePortraitDraw != null)
-                        {
-                            Rectangle portraitArea = new Rectangle(tile.X + 4, tile.Y + 3, tile.Width - 8, tile.Height - 10);
-                            tmatePortraitDraw.Invoke(null, new object[] { Main.spriteBatch, cp, portraitArea, true });
-                        }
+                        // UNIFIED FULL-BRIGHT STANDING SPRITE — identical style, scale & brightness to all 7 Phantoms!
+                        if (body != null)
+                            DrawUnifiedStandingSprite(body, tile);
+
+                        if (bossCombat && !dead && body != null)
+                            DrawRipperPips(tile, body.whoAmI);
+
+                        if (isWatched)
+                            DrawSpectateBadge(tile);
 
                         if (dead)
                             DrawKoOverlay(tile, koTicks[idx]);
@@ -442,22 +506,33 @@ namespace CalamityGuildAI9
                             me.mouseInterface = true;
 
                             string stableId = "tmate:" + who;
-                            GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(stableId, nm).Class : GuildClass.Summoner;
+                            GuildClass cls = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(stableId, nm).Class : GuildClass.Mage;
                             string tip;
                             if (dead)
                             {
                                 int secs = (int)Math.Ceiling(Math.Max(0, koTicks[idx]) / 60f);
                                 tip = nm + " [" + cls + "] (KO — respawning in " + secs + "s)\nLeft-click: Panel";
                             }
+                            else if (canSpectate && body != null)
+                            {
+                                tip = nm + " [" + cls + "] (" + body.statLife + "/" + body.statLifeMax2 + ")\nClick to Spectate!";
+                            }
                             else
                             {
-                                string goal = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.GetGoalDisplayName(stableId, nm) : "Exploring";
+                                string goal = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.GetGoalDisplayName(stableId, nm) : "Auto";
                                 int feet = body != null ? (int)(Vector2.Distance(me.Center, body.Center) / 8f) : 0;
                                 tip = nm + " [" + cls + "] (" + body.statLife + "/" + body.statLifeMax2 + ") - " + goal + " (" + feet + " ft)\nLeft-click: Panel | Right-click: Teleport";
                             }
                             Main.instance.MouseText(tip);
 
-                            if (Main.mouseLeft && Main.mouseLeftRelease)
+                            if (canSpectate && !dead && body != null && ((Main.mouseLeft && Main.mouseLeftRelease) || (Main.mouseRight && Main.mouseRightRelease)))
+                            {
+                                Main.mouseLeftRelease = false;
+                                Main.mouseRightRelease = false;
+                                BossSpectateSystem.SetTargetSlot(body.whoAmI);
+                                SoundEngine.PlaySound(SoundID.MenuTick);
+                            }
+                            else if (Main.mouseLeft && Main.mouseLeftRelease)
                             {
                                 Main.mouseLeftRelease = false;
                                 ToggleTerramatePanel(who, panelOpen, panelSelected);
@@ -480,14 +555,123 @@ namespace CalamityGuildAI9
                     lastHoveredWho = hoveredNow;
                 }
 
-                // 3. Quick-Action Micro Button Bar directly beneath the 6 portraits!
-                var cfg = GuildAIConfig.Instance;
+                // 3. Minimal 4-Button Action Strip ([Auto] [Follow] [Rally] [AutoFarm]) centered beneath all 9 portraits!
                 if ((cfg == null || cfg.ShowQuickCommandBar) && !isDragging && !wheelOpen && barMinX < barMaxX)
                 {
                     DrawQuickCommandStrip(me, barMinX, barMaxX, barBottom + 4, (int)uiW, mousePt);
                 }
             }
             catch { }
+        }
+
+        // Renders Terramate companions with the EXACT same full-body standing portrait style & full-bright lighting as MoreAIPlayer Phantoms!
+        private static void DrawUnifiedStandingSprite(Player body, Rectangle tile)
+        {
+            if (body == null)
+                return;
+
+            bool prevMenu = Main.gameMenu;
+            int prevDir = body.direction;
+            int prevItemAnim = body.itemAnimation;
+            int prevSelected = body.selectedItem;
+            Item savedHeld = null;
+            Vector2 prevVel = body.velocity;
+            float prevGfx = body.gfxOffY;
+            float prevFullRot = body.fullRotation;
+            Rectangle prevBodyFrame = body.bodyFrame;
+            Rectangle prevLegFrame = body.legFrame;
+            bool hadMount = body.mount != null && body.mount.Active;
+            int savedMountType = hadMount ? body.mount.Type : -1;
+
+            try
+            {
+                Main.gameMenu = true;
+                body.direction = 1;
+                body.itemAnimation = 0;
+                body.velocity = Vector2.Zero;
+                body.gfxOffY = 0f;
+                body.fullRotation = 0f;
+                body.bodyFrame = new Rectangle(0, 0, 40, 56);
+                body.legFrame = new Rectangle(0, 0, 40, 56);
+                if (body.inventory != null && prevSelected >= 0 && prevSelected < body.inventory.Length)
+                {
+                    savedHeld = body.inventory[prevSelected];
+                    body.inventory[prevSelected] = BlankHeldItem;
+                }
+                if (hadMount)
+                    body.mount._active = false;
+
+                // Convert UI-scaled tile coordinates cleanly to screen coordinates for PlayerRenderer
+                float scale = 0.82f;
+                Vector2 uiCenter = new Vector2(tile.X + tile.Width * 0.5f - 10f * scale, tile.Y + tile.Height * 0.5f - 20f * scale);
+                Vector2 screenPos = uiCenter * Main.UIScale;
+
+                Main.spriteBatch.End();
+                Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, Main.Rasterizer, null, Main.UIScaleMatrix);
+                Main.PlayerRenderer.DrawPlayer(Main.Camera, body, screenPos / Main.UIScale + Main.screenPosition, 0f, Vector2.Zero, 0f, scale);
+                Main.spriteBatch.End();
+                Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, Main.Rasterizer, null, Main.UIScaleMatrix);
+            }
+            catch
+            {
+                try
+                {
+                    Main.spriteBatch.End();
+                    Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, Main.Rasterizer, null, Main.UIScaleMatrix);
+                }
+                catch { }
+            }
+            finally
+            {
+                if (hadMount && body.mount != null && savedMountType >= 0)
+                    body.mount._active = true;
+                if (savedHeld != null && body.inventory != null && prevSelected >= 0 && prevSelected < body.inventory.Length)
+                    body.inventory[prevSelected] = savedHeld;
+                body.direction = prevDir;
+                body.itemAnimation = prevItemAnim;
+                body.velocity = prevVel;
+                body.gfxOffY = prevGfx;
+                body.fullRotation = prevFullRot;
+                body.bodyFrame = prevBodyFrame;
+                body.legFrame = prevLegFrame;
+                Main.gameMenu = prevMenu;
+            }
+        }
+
+        private static void DrawRipperPips(Rectangle tile, int slotIndex)
+        {
+            if (!CalamityRipperSystem.TryGetRipperState(slotIndex, out float ragePct, out bool rageAct, out float adrenPct, out bool adrenAct))
+                return;
+
+            int barY = tile.Bottom - 10;
+            int halfW = (tile.Width - 10) / 2;
+            if (halfW <= 2) return;
+
+            Rectangle rageBg = new Rectangle(tile.X + 4, barY, halfW, 2);
+            Rectangle adrenBg = new Rectangle(tile.X + 6 + halfW, barY, halfW, 2);
+            DrawRect(rageBg, HpTrack);
+            DrawRect(adrenBg, HpTrack);
+
+            int rW = (int)Math.Round(halfW * MathHelper.Clamp(ragePct, 0f, 1f));
+            int aW = (int)Math.Round(halfW * MathHelper.Clamp(adrenPct, 0f, 1f));
+            float pulse = 0.72f + 0.28f * (float)Math.Sin(Main.GameUpdateCount * 0.25f);
+
+            if (rW > 0)
+                DrawRect(new Rectangle(rageBg.X, rageBg.Y, rW, 2), rageAct ? Color.Lerp(RageBarColor, Color.White, pulse * 0.5f) : RageBarColor);
+            if (aW > 0)
+                DrawRect(new Rectangle(adrenBg.X, adrenBg.Y, aW, 2), adrenAct ? Color.Lerp(AdrenBarColor, Color.White, pulse * 0.5f) : AdrenBarColor);
+        }
+
+        private static void DrawSpectateHighlight(Rectangle tile)
+        {
+            DrawBorder(tile, BorderSpectate, 3);
+            DrawSpectateBadge(tile);
+        }
+
+        private static void DrawSpectateBadge(Rectangle tile)
+        {
+            DrawRect(new Rectangle(tile.X + 3, tile.Y + 3, 24, 11), new Color(20, 24, 34, 210));
+            Utils.DrawBorderString(Main.spriteBatch, "CAM", new Vector2(tile.X + 5, tile.Y + 2), BorderSpectate, 0.52f);
         }
 
         private static void DrawQuickCommandStrip(Player me, int barMinX, int barMaxX, int stripY, int uiW, Point mousePt)
@@ -499,7 +683,11 @@ namespace CalamityGuildAI9
             int centerX = (barMinX + barMaxX) / 2;
             int curX = Math.Clamp(centerX - totalW / 2, 8, Math.Max(8, uiW - totalW - 8));
 
-            bool anyExploring = FastBrainRoamAndRally.Instance != null && FastBrainRoamAndRally.Instance.IsAnyMemberExploring(me);
+            bool autoActive = (GuildWorldData.Instance != null && GuildWorldData.Instance.SquadExploreActive) ||
+                              (FastBrainRoamAndRally.Instance != null && FastBrainRoamAndRally.Instance.IsAnyMemberExploring(me));
+            bool autoFarmOn = GuildWorldData.Instance == null || GuildWorldData.Instance.AutoFarmEnabled;
+            bool farmPending = GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.IsFarmBossPending;
+
             var font = FontAssets.MouseText.Value;
             const float textScale = 0.66f;
             int hoveredBtn = -1;
@@ -511,32 +699,50 @@ namespace CalamityGuildAI9
                 curX += btn.Width + QuickBtnGap;
 
                 bool hovered = r.Contains(mousePt);
-                bool activeHighlight = (btn.Id == "explore" && anyExploring) || (btn.Id == "follow" && !anyExploring);
+                bool activeHighlight = (btn.Id == "auto" && autoActive) ||
+                                       (btn.Id == "follow" && !autoActive) ||
+                                       (btn.Id == "autofarm" && autoFarmOn);
 
                 Color bg = hovered ? BgHover : BgNormal;
                 Color border = hovered ? BorderHover : (activeHighlight ? BorderActive : BorderNormal);
+                if (btn.Id == "autofarm" && farmPending)
+                {
+                    float pulse = 0.5f + 0.5f * (float)Math.Sin(Main.GameUpdateCount * 0.25f);
+                    border = Color.Lerp(new Color(255, 165, 65), Color.White, pulse * 0.5f);
+                }
 
                 DrawRect(r, bg);
                 DrawBorder(r, border, 1);
 
-                // Tiny 2px top accent bar in button's signature color
-                DrawRect(new Rectangle(r.X + 2, r.Y + 1, r.Width - 4, 2), btn.Accent * (hovered ? 0.95f : 0.65f));
+                Color accent = btn.Accent;
+                if (btn.Id == "autofarm" && !autoFarmOn)
+                    accent = new Color(110, 118, 130);
+                DrawRect(new Rectangle(r.X + 2, r.Y + 1, r.Width - 4, 2), accent * (hovered ? 0.95f : 0.7f));
 
-                Vector2 sz = font.MeasureString(btn.Label) * textScale;
+                string label = btn.Label;
+                if (btn.Id == "autofarm" && farmPending && GuildEconomySystem.Instance != null)
+                    label = "Farm " + GuildEconomySystem.Instance.PendingFarmSecondsLeft + "s";
+
+                Vector2 sz = font.MeasureString(label) * textScale;
                 Vector2 pos = new Vector2(r.Center.X - sz.X * 0.5f, r.Center.Y - sz.Y * 0.5f + 2f);
                 Color textCol = hovered ? Color.White : new Color(215, 228, 245);
-                if (btn.Id == "reforge" && !NPC.savedGoblin)
+                if (btn.Id == "autofarm" && !autoFarmOn)
                     textCol = new Color(145, 152, 165);
 
-                Utils.DrawBorderString(Main.spriteBatch, btn.Label, pos, textCol, textScale);
+                Utils.DrawBorderString(Main.spriteBatch, label, pos, textCol, textScale);
 
                 if (hovered)
                 {
                     hoveredBtn = i;
                     me.mouseInterface = true;
                     string tip = btn.Tooltip;
-                    if (btn.Id == "reforge" && !NPC.savedGoblin)
-                        tip += "\n(Rescue the Goblin Tinkerer underground first!)";
+                    if (btn.Id == "autofarm")
+                    {
+                        if (farmPending && GuildEconomySystem.Instance != null)
+                            tip = "Pending Gold-Farm Boss: " + GuildEconomySystem.Instance.PendingFarmBossName + " in " + GuildEconomySystem.Instance.PendingFarmSecondsLeft + "s!\nClick to CANCEL & pause AutoFarm.";
+                        else
+                            tip += "\nStatus: " + (autoFarmOn ? "ON (Active)" : "OFF (Paused)");
+                    }
                     Main.instance.MouseText(tip);
 
                     if (Main.mouseLeft && Main.mouseLeftRelease)
@@ -560,12 +766,12 @@ namespace CalamityGuildAI9
 
         private static void ExecuteQuickButton(Player me, string id)
         {
-            if (id == "explore")
+            if (id == "auto")
             {
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllExploring(me) : 0;
-                Main.NewText("[Guild] Unleashed " + n + " guildmates on Whole-World Biome Expeditions!", new Color(135, 225, 255));
+                Main.NewText("[Guild] Auto Mode ON — " + n + " guildmates living, building, fishing, gearing & exploring autonomously!", new Color(135, 225, 255));
                 if (AntigravityBridge.Instance == null || !AntigravityBridge.Instance.IsAntigravityOverrideActive)
-                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito clicked Explore — guild spreading across the world!", false);
+                    SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito activated Auto Mode — guild heading out on world projects!", false);
             }
             else if (id == "follow")
             {
@@ -577,28 +783,16 @@ namespace CalamityGuildAI9
                 if (FastBrainRoamAndRally.Instance != null)
                 {
                     FastBrainRoamAndRally.Instance.SetAllFollowing(me);
-                    Main.NewText("[Guild] Rallied squad to " + me.name + " in Combat Follow! (Click [Explore] when ready to send them back out)", new Color(255, 130, 130));
+                    Main.NewText("[Guild] Rallied squad to " + me.name + " in Combat Follow! (Click [Auto] to resume Living World mode)", new Color(255, 130, 130));
                 }
             }
-            else if (id == "gear")
+            else if (id == "autofarm")
             {
-                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunAutoGearAll(me) : 0;
-                Main.NewText("[Guild] Magic Storage gear/smelt/crystal pass complete (" + n + " upgrades equipped).", new Color(255, 220, 120));
-            }
-            else if (id == "deposit")
-            {
-                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunDepositAllBags(me) : 0;
-                Main.NewText("[Guild] Deposited & sorted " + n + " stacks from guild bags into Magic Storage!", new Color(195, 175, 255));
-            }
-            else if (id == "reforge")
-            {
-                if (!NPC.savedGoblin)
+                if (GuildEconomySystem.Instance != null)
                 {
-                    Main.NewText("[Guild] Rescue the Goblin Tinkerer underground first before auto-reforging!", new Color(255, 165, 120));
-                    return;
+                    bool nowOn = GuildEconomySystem.Instance.ToggleAutoFarm();
+                    Main.NewText("[AutoFarm] Smart Gold-Farm Boss Summons: " + (nowOn ? "ON" : "OFF (Paused)"), nowOn ? new Color(255, 215, 100) : new Color(180, 190, 205));
                 }
-                int n = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.RunReforgeAll(me) : 0;
-                Main.NewText("[Guild] Goblin Tinkerer reforge pass complete (" + n + " pieces improved)!", new Color(255, 195, 95));
             }
             AntigravityBridge.Instance?.RequestImmediateExport();
         }

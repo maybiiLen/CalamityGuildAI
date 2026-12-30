@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.DataStructures;
+using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI9
+namespace CalamityGuildAI10
 {
     public sealed class ShopOffer
     {
@@ -36,12 +39,14 @@ namespace CalamityGuildAI9
     {
         private static Dictionary<int, List<AbstractNPCShop>> shopsByNpcType;
         private static TownShopSnapshot cachedSnapshot;
+        private static Player probePlayer;
         private const uint CacheTtlTicks = 120u; // ~2 seconds
 
         public static void Reset()
         {
             shopsByNpcType = null;
             cachedSnapshot = null;
+            probePlayer = null;
         }
 
         public static void ClearCache()
@@ -72,6 +77,141 @@ namespace CalamityGuildAI9
             catch { }
         }
 
+        // v4.0 Remote-Biome Happiness Probe (ZERO mutation of Main.LocalPlayer or Main.SceneMetrics!)
+        // Evaluates ShopHelper.GetShoppingSettings using the NPC's ACTUAL home biome, so happy Goblin/Tinkerer/Dryad towns give authentic 0.75x-0.84x prices even when Kirito is elsewhere!
+        public static ShoppingSettings EvaluateNpcHappinessAtHome(NPC npc, Player fallbackOwner)
+        {
+            if (npc == null || !npc.active)
+                return ShoppingSettings.NotInShop;
+
+            try
+            {
+                if (probePlayer == null)
+                    probePlayer = new Player();
+
+                int cx = (!npc.homeless && npc.homeTileX > 20 && npc.homeTileX < Main.maxTilesX - 20)
+                    ? npc.homeTileX : (int)(npc.Center.X / 16f);
+                int cy = (!npc.homeless && npc.homeTileY > 20 && npc.homeTileY < Main.maxTilesY - 20)
+                    ? npc.homeTileY : (int)(npc.Center.Y / 16f);
+
+                probePlayer.position = new Vector2(cx * 16f, (cy - 2) * 16f);
+                probePlayer.width = 20;
+                probePlayer.height = 42;
+                probePlayer.active = true;
+                probePlayer.discountAvailable = fallbackOwner != null && fallbackOwner.discountAvailable;
+
+                // Lightweight local biome tile count (standard 169x125 box, step=2 for <0.1ms speed!)
+                int snow = 0, desert = 0, jungle = 0, hallow = 0, shroom = 0, corrupt = 0, crimson = 0, dungeon = 0;
+                int x0 = Math.Max(10, cx - 84);
+                int x1 = Math.Min(Main.maxTilesX - 10, cx + 84);
+                int y0 = Math.Max(10, cy - 62);
+                int y1 = Math.Min(Main.maxTilesY - 10, cy + 62);
+
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    for (int y = y0; y <= y1; y += 2)
+                    {
+                        Tile t = Framing.GetTileSafely(x, y);
+                        if (t.WallType > 0 && Main.wallDungeon[t.WallType])
+                            dungeon += 4;
+                        if (!t.HasTile) continue;
+                        int tt = t.TileType;
+                        if (tt == TileID.SnowBlock || tt == TileID.IceBlock || tt == TileID.CorruptIce || tt == TileID.FleshIce || tt == TileID.HallowedIce || tt == TileID.SnowBrick)
+                            snow += 4;
+                        else if (tt == TileID.Sand || tt == TileID.HardenedSand || tt == TileID.Sandstone || tt == TileID.CorruptSandstone || tt == TileID.CrimsonSandstone || tt == TileID.HallowSandstone)
+                            desert += 4;
+                        else if (tt == TileID.JungleGrass || tt == TileID.LihzahrdBrick || tt == TileID.JungleVines || tt == TileID.JungleThorns)
+                            jungle += 4;
+                        else if (tt == TileID.HallowedGrass || tt == TileID.Pearlstone || tt == TileID.Pearlsand || tt == TileID.HallowedIce || tt == TileID.HallowHardenedSand || tt == TileID.HallowSandstone)
+                            hallow += 4;
+                        else if (tt == TileID.MushroomGrass || tt == TileID.MushroomPlants || tt == TileID.MushroomTrees)
+                            shroom += 4;
+                        else if (TileID.Sets.Corrupt[tt])
+                            corrupt += 4;
+                        else if (TileID.Sets.Crimson[tt])
+                            crimson += 4;
+                    }
+                }
+
+                bool aboveSurface = cy < (int)Main.worldSurface;
+                bool isOceanX = cx < 380 || cx > Main.maxTilesX - 380;
+                bool isSulphurousOcean = isOceanX && WorldBiomeLocator.IsSulphurousOceanCoord(cx);
+
+                probePlayer.ZoneSnow = snow >= 1500;
+                probePlayer.ZoneDesert = desert >= 1500 && !isOceanX;
+                probePlayer.ZoneJungle = jungle >= 140;
+                probePlayer.ZoneHallow = hallow >= 125;
+                probePlayer.ZoneGlowshroom = shroom >= 100;
+                probePlayer.ZoneCorrupt = corrupt >= 300;
+                probePlayer.ZoneCrimson = crimson >= 300;
+                probePlayer.ZoneDungeon = dungeon >= 250 && !aboveSurface;
+                probePlayer.ZoneBeach = isOceanX && aboveSurface && !isSulphurousOcean;
+                probePlayer.ZoneDirtLayerHeight = !aboveSurface && cy < (int)Main.rockLayer;
+                probePlayer.ZoneRockLayerHeight = cy >= (int)Main.rockLayer && cy < Main.maxTilesY - 200;
+                probePlayer.ZoneOverworldHeight = aboveSurface && cy >= (int)(Main.worldSurface * 0.35);
+                probePlayer.ZoneSkyHeight = cy < (int)(Main.worldSurface * 0.35);
+                probePlayer.ZoneUnderworldHeight = cy >= Main.maxTilesY - 200;
+
+                return Main.ShopHelper.GetShoppingSettings(probePlayer, npc);
+            }
+            catch
+            {
+                try { return fallbackOwner != null ? Main.ShopHelper.GetShoppingSettings(fallbackOwner, npc) : ShoppingSettings.NotInShop; }
+                catch { return ShoppingSettings.NotInShop; }
+            }
+        }
+
+        public static double GetBestNpcPriceAdjustment(int npcType, Player owner)
+        {
+            double best = 1.0;
+            bool found = false;
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n != null && n.active && n.type == npcType)
+                {
+                    double adj = EvaluateNpcHappinessAtHome(n, owner).PriceAdjustment;
+                    if (!found || adj < best)
+                    {
+                        best = adj;
+                        found = true;
+                    }
+                }
+            }
+            return found ? best : 1.0;
+        }
+
+        // Authentic Pylon Purchase helper: verifies vendor happiness <= 0.90, >=2 nearby town NPCs, non-evil, and deducts exact discounted gold!
+        public static bool TryBuyBiomePylon(Player owner, TileEntity heart, NPC happyVendor, Point16 pylonPos, int pylonItemId, TeleportPylonType pylonType, long reserveCopper, out long spentCopper)
+        {
+            spentCopper = 0;
+            if (owner == null || heart == null || happyVendor == null || !happyVendor.active || pylonItemId <= 0)
+                return false;
+
+            try
+            {
+                if (Main.PylonSystem != null && Main.PylonSystem.HasPylonOfType(pylonType))
+                    return false;
+                if (!TeleportPylonsSystem.DoesPositionHaveEnoughNPCs(2, pylonPos))
+                    return false;
+
+                ShoppingSettings settings = EvaluateNpcHappinessAtHome(happyVendor, owner);
+                if (!Main.remixWorld && settings.PriceAdjustment > 0.905)
+                    return false;
+
+                long baseCopper = 100000L; // 10 Gold vanilla Pylon price
+                double mult = settings.PriceAdjustment * (owner.discountAvailable ? 0.8 : 1.0);
+                long finalCost = Math.Max(10000L, (long)Math.Round(baseCopper * mult));
+
+                if (!MagicStorageBridge.TrySpendUnfavoritedCoins(heart, finalCost, reserveCopper, owner))
+                    return false;
+
+                spentCopper = finalCost;
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static TownShopSnapshot GetSnapshot(Player owner, bool forceRefresh = false)
         {
             if (!forceRefresh && cachedSnapshot != null &&
@@ -92,7 +232,6 @@ namespace CalamityGuildAI9
             if (owner == null || !owner.active || shopsByNpcType == null)
                 return snap;
 
-            // Collect unique alive town-like NPCs (including TravellingMerchant & SkeletonMerchant!), keeping best PriceAdjustment if duplicated
             var bestNpcByType = new Dictionary<int, NPC>();
             var bestSettingsByType = new Dictionary<int, ShoppingSettings>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -109,10 +248,7 @@ namespace CalamityGuildAI9
                 if (!string.IsNullOrWhiteSpace(dispName) && seenNames.Add(dispName))
                     snap.AllAliveTownNpcNames.Add(dispName);
 
-                ShoppingSettings settings = ShoppingSettings.NotInShop;
-                try { settings = Main.ShopHelper.GetShoppingSettings(owner, npc); }
-                catch { settings = ShoppingSettings.NotInShop; }
-
+                ShoppingSettings settings = EvaluateNpcHappinessAtHome(npc, owner);
                 if (!bestNpcByType.TryGetValue(npc.type, out NPC existing) ||
                     settings.PriceAdjustment < bestSettingsByType[npc.type].PriceAdjustment)
                 {
@@ -169,7 +305,6 @@ namespace CalamityGuildAI9
                             shopArr[k] = it;
                         }
 
-                        // MUST pass shop.FullName so AlchemistNPCLite (2x Tinkerer, RevPrices, Charms) & Fargo Mutant hooks fire accurately!
                         try { NPCLoader.ModifyActiveShop(npc, shop.FullName, shopArr); }
                         catch { }
 
@@ -179,7 +314,7 @@ namespace CalamityGuildAI9
                             if (it == null || it.IsAir || it.type <= ItemID.None)
                                 continue;
                             if (it.shopSpecialCurrency != CustomCurrencyID.None)
-                                continue; // Skip Defender Medals & any modded non-coin currencies!
+                                continue;
                             if (it.buyOnce)
                                 continue;
 

@@ -1,0 +1,242 @@
+Mods: {
+	CalamityGuildAI10: {
+		Configs: {
+			GuildAIConfig: {
+				DisplayName: Calamity Guild AI v4.0 (Living SAO World)
+
+				Headers: {
+					FastBrain: Fast Brain (10-Player Auto Mode, Boss Lock & Spectating)
+					LivingWorld: Living SAO World (Towns, Pylons, Shimmer, Fishing, Rippers & Economy)
+					GuildAutonomy: Autonomous Gathering, Real Player Kits, Town Shopping & Reforging
+					LocalLLMSlowBrain: Antigravity Live Brain v4.0 & Local Ollama Slow Brain
+					OverlayUI: Unified 9-Portrait Bar, Minimal Action Strip & DPS Parse
+				}
+
+				EnableFreeRoam: {
+					Label: Enable Guild Auto Mode (Free Roam)
+					Tooltip: Lets all 9 AI guildmates (7 Phantoms + Asuna & Eugeo) roam, build, fish, scout Shimmer, and gear up freely.
+				}
+
+				WholeWorldRoam: {
+					Label: Whole-World Biome Expeditions (No Leash)
+					Tooltip: Guildmates travel across the entire world to their assigned biomes, towns, ponds, and Aether pool, unveiling the map!
+				}
+
+				ExpeditionSpeed: {
+					Label: Expedition Travel Speed (Tiles/Sec)
+					Tooltip: How fast roaming teammates travel toward their target biome or project (default: 9 tiles/sec).
+				}
+
+				RoamRadiusTiles: {
+					Label: Leashed Roam Radius (Only if Whole-World Off)
+					Tooltip: Used only if Whole-World Biome Expeditions is turned off (default 320 tiles).
+				}
+
+				EnableBossRally: {
+					Label: Ironclad Boss Combat Follow Lock (All 9)
+					Tooltip: Instantly warps all 9 teammates onto Kirito on boss spawn, pauses life skills, dismounts ground mounts, enforces Combat Follow, and resumes Auto Mode 3s after the fight!
+				}
+
+				BossRespawnSeconds: {
+					Label: Boss Fight Respawn Timer (Seconds, 0 = Vanilla)
+					Tooltip: Sets high-stakes boss respawn timer (default: 30s) for Kirito AND all AI teammates while a boss is alive, snapping back to 3s once the fight ends.
+				}
+
+				EnableMapReveal: {
+					Label: Passive Minimap & World Map Reveal
+					Tooltip: Automatically unveils fog-of-war around roaming teammates and scouted landmarks.
+				}
+
+				KeepRunningWhenTabbedOut: {
+					Label: Keep Single Player Running When Alt-Tabbed
+					Tooltip: Prevents Single Player from pausing when you Alt-Tab so your living guild keeps building, fishing, and gearing in the background (Esc still pauses normally).
+				}
+
+				FreePhantomRaidSlots: {
+					Label: Free 10-Player Phantom Raid Slots
+					Tooltip: Stops MoreAIPlayer Phantoms from consuming Kirito's minion slots so up to 7 Phantoms + 2 Terramates can join your 10-player raid without stealing your minion cap!
+				}
+
+				MaxRaidPhantoms: {
+					Label: Max Free Raid Phantoms (Default 7 = 10-Player Raid)
+					Tooltip: Number of Phantoms allowed to bypass Kirito's minion slot limit (7 Phantoms + 2 Terramates + Kirito = 10 players).
+				}
+
+				EnableCalamityRippers: {
+					Label: Native Calamity Rage & Adrenaline (AI Guild)
+					Tooltip: Lets all 9 AI companions automatically unleash Calamity Rage & Adrenaline when charged during boss fights, complete with real Calamity multipliers, VFX, SFX & portrait pips!
+				}
+
+				EnableBossDeathSpectate: {
+					Label: Native Boss Death Spectate Camera
+					Tooltip: Lets you spectate your alive SAO guildmates during your 30s boss death timer (A/D, arrows, or click portraits to switch; Space toggles cam; HighFPSSupport-safe!).
+				}
+
+				AutoSpectateOnBossDeath: {
+					Label: Auto-Lock Spectate Camera on Boss Death
+					Tooltip: Automatically glides the camera onto the closest alive teammate when Kirito falls during a boss fight.
+				}
+
+				HideDeathTextWhileSpectating: {
+					Label: Hide Giant Vanilla Death Text While Spectating
+					Tooltip: Hides the center-screen 'You were slain' overlay while spectating so your boss view stays crystal clear (countdown moves into the compact spectate banner).
+				}
+
+				SpectateCameraSmoothness: {
+					Label: Spectate Camera Smoothness
+					Tooltip: Frame-rate-independent camera follow responsiveness while spectating (default: 10).
+				}
+
+				EnableLivingWorldBuilder: {
+					Label: Continuous Brick-by-Brick Biome Towns, Pylons & Arenas
+					Tooltip: Guild architects continuously build themed biome cottages (>=125 tiles from your base, zero chest/wall damage), relocate happy NPC pairs (1.50x -> 0.75x!), install real Biome Pylons, and build an Expert lava-proof Hellbridge & Surface Arena.
+				}
+
+				EnableGuildFishing: {
+					Label: Authentic Off-Screen Biome Fishing & Auto-Brewing
+					Tooltip: Anglers visibly fish real >=75-tile biome ponds with authentic Vanilla + Calamity crates, potion fish & daily quest fish, and brew combat potions at your Alchemy Table!
+				}
+
+				EnableGuildShimmer: {
+					Label: Shimmer Discovery & Kirito-First Permanent Upgrades
+					Tooltip: Scouts locate the Aether pool, reveal it on your map, and shimmer permanent upgrades (Vital/Arcane/Aegis/Ambrosia/Gummy/Galaxy/Peddler's) for Kirito FIRST before empowering the guild!
+				}
+
+				EnableRealPlayerKits: {
+					Label: Real Terraria Player Kits, Pets/Mounts & Class Buff Potions
+					Tooltip: Keeps lived-in backpacks (multi-weapon hotbars, torches, platforms, rope, bombs, mirror, ammo, hobby tools, distinct Pets/Light Pets/Hooks/Mounts) and drinks class-specific buff potions on bosses!
+				}
+
+				AutoFarmBosses: {
+					Label: Smart Gold-Farm Boss Summons (15s Warning)
+					Tooltip: When unfavorited gold dips near Kirito's reserve, announces a 15-second warning and summons an already-beaten safe farm boss (never bugged Infernum King Slime) to fund reforges & towns!
+				}
+
+				AutoUpgradeMagicStorage: {
+					Label: Auto-Upgrade Magic Storage Units When >75% Full
+					Tooltip: Monitors connected Magic Storage capacity and upgrades existing Storage Units in-place (Crimtane/Hellstone/Hallowed) when space runs low — never modifies your layout!
+				}
+
+				EnableBiomeGathering: {
+					Label: Passive Biome Gathering & Coin Hauls
+					Tooltip: Roaming teammates bring back progression-gated biome mats and stage-scaled coins into Magic Storage.
+				}
+
+				GatherIntervalSeconds: {
+					Label: Gathering Interval (Seconds)
+					Tooltip: How often a roaming teammate completes a biome foraging haul.
+				}
+
+				EnableMagicStorageAutoGear: {
+					Label: Anti-Clone Multi-Class Wiki BiS Auto-Equip
+					Tooltip: Teammates pick distinct Wiki-recommended sub-builds (avoiding identical class-twin clones!) with 3/3 armor set protection and multi-weapon hotbars.
+				}
+
+				EnableMagicStorageAutoCraft: {
+					Label: Depth-3 Auto-Craft, Auto-Smelt & In-Place Upgrades
+					Tooltip: Teammates smelt Ore -> Bars and upgrade equipped gear in-place using your Crafting Access stations!
+				}
+
+				EnableAutoCrystalsAndPotions: {
+					Label: Auto-Crystals, Fallen Star Mana & Potions
+					Tooltip: Companions auto-use unfavorited Life/Mana Crystals, Life Fruits & Demon Hearts and maintain healing/mana/ammo supplies.
+				}
+
+				KiritoFirstCrystalGuard: {
+					Label: Kirito-First Crystal & Shimmer Reserve Guard
+					Tooltip: Always reserves permanent upgrades (Life/Mana Crystals, Life Fruits, Shimmer Crystals, Calamity Ripper boosts) for Kirito first!
+				}
+
+				EnableContinuousBagOffload: {
+					Label: Smart Kit-Aware Bag & Coin Offload (All 9)
+					Tooltip: Deposits excess loot, ores, bags, and coins into Magic Storage while keeping every teammate's authentic player kit intact!
+				}
+
+				EnableAutoReforge: {
+					Label: Personality-Driven Goblin Tinkerer Reforging
+					Tooltip: Reforges weapons, accessories & ArmorReforge armor to each character's unique style (Menacing/Lucky vs Warding/Arcane vs Silent/Quick) using happy Goblin discounts!
+				}
+
+				EnableGuildBossBags: {
+					Label: Authentic Guild Boss Treasure Bags (All 9)
+					Tooltip: On Expert/Master boss kills (including kills while Kirito spectates!), all 9 teammates open authentic Boss Treasure Bags into Magic Storage.
+				}
+
+				EnableNpcShopAutoBuy: {
+					Label: Live Town NPC Shopping (Remote Biome Happiness)
+					Tooltip: Evaluates every Town NPC in their actual home biome for authentic 0.75x happy discounts when buying gear, pylons, hooks, and combat potions!
+				}
+
+				MaxGoldPerNpcUpgrade: {
+					Label: Max Gold Per Single NPC Upgrade (0 = Unlimited)
+					Tooltip: Maximum gold spent on a single Town NPC upgrade (default: 150 Gold; always respects Kirito's reserve).
+				}
+
+				GoldReserveForKirito: {
+					Label: Gold Reserve Kept For Kirito (Gold Coins)
+					Tooltip: Minimum unfavorited gold kept untouched in Magic Storage for Kirito (default: 25 Gold).
+				}
+
+				EnableAntigravityBridge: {
+					Label: Direct Antigravity Live Brain Bridge v4.0
+					Tooltip: Exports rich world intelligence (Aether, Towns, Pylons, Storage Capacity, Hobbies, Boss Parses) to state.json and executes directives[] & renames[] from orders.json!
+				}
+
+				EnableOllamaSlowBrain: {
+					Label: Enable Local Ollama Slow Brain
+					Tooltip: Optional off-thread local LLM flavor lines & planning between Antigravity orders.
+				}
+
+				OllamaUrl: {
+					Label: Ollama API URL
+					Tooltip: Default local Ollama endpoint (http://127.0.0.1:11434).
+				}
+
+				OllamaModel: {
+					Label: Ollama Model Name
+					Tooltip: Fast local model (default: qwen3:4b).
+				}
+
+				OllamaIntervalSeconds: {
+					Label: Slow Brain Planning Interval (Seconds)
+					Tooltip: How often the Slow Brain reassesses guild goals.
+				}
+
+				EnableUnifiedPortraitBar: {
+					Label: Unified 9-Portrait Bar (Identical Full-Bright Icons)
+					Tooltip: Renders all 9 guildmates with the exact same bright full-body standing icon, Rage/Adrenaline pips, KO timers, click-to-spectate when dead, and right-click TP when alive!
+				}
+
+				ShowQuickCommandBar: {
+					Label: Minimal Action Strip ([Auto][Follow][Rally][AutoFarm])
+					Tooltip: Clean 4-button strip centered under the 9 portraits — Gear, Deposit & Reforge run 100% passively!
+				}
+
+				EnableRedTeamUI: {
+					Label: Red Team Nameplates, Edge Tags & Map Icons
+					Tooltip: Shows overhead names, off-screen distance + activity tags ([BUILD]/[FISH]/[SHIMMER]), and map icons.
+				}
+
+				EnableMapClickTeleport: {
+					Label: Click Teammate on Map to Wormhole TP
+					Tooltip: Click any of your 9 guildmates on the Fullscreen Map (M) to teleport straight to them!
+				}
+
+				RequireWormholePotion: {
+					Label: Require Wormhole Potion to Teleport
+					Tooltip: Off = Free Wormhole TP (default). Turn On to consume 1 Wormhole Potion per teleport.
+				}
+
+				ShowGuildChatUpdates: {
+					Label: Show Guild Chat Updates
+					Tooltip: Announces builds, Pylons, Shimmer finds, fishing hauls, upgrades, reforges, and SAO banter.
+				}
+
+				ShowRaidDpsParse: {
+					Label: Named 10-Player SAO Raid DPS Parse
+					Tooltip: Prints a clean named DPS breakdown (#1 MVP, damage, %, DPS) for Kirito + all 9 teammates + Palico after every boss fight!
+				}
+			}
+		}
+	}
+}
