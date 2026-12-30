@@ -11,7 +11,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class AntigravityBridge : ModSystem
     {
@@ -399,6 +399,96 @@ namespace CalamityGuildAI19
                 {
                     bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueCrystalConservatory(owner, assignee);
                     GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Crystal Botanical Conservatory (104x36)");
+                    return ok;
+                }
+                if (type == "build_tree_hotel")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueYggdrasilTreeHotel(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Yggdrasil World-Tree House Hotel (112x86)");
+                    return ok;
+                }
+                if (type == "repair_castle_entry")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueRepairCastleTerrainBlend(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Imperial Castle Terrain-Blended Entryways");
+                    return ok;
+                }
+                if (type == "polish_observatory")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueObservatoryPolishAndSkyRail(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Observatory Bright Lighting & 45-Deg Sky-Rail Express");
+                    return ok;
+                }
+                if (type == "clean_legacy_boxes")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueCleanOutOfPlaceBoxes(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Retiring Out-of-Place Legacy Boxes");
+                    return ok;
+                }
+                if (type == "build_ocean_capital")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueOceanHarborCapital(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aincrad Coastal Harbor & Lighthouse");
+                    return ok;
+                }
+                if (type == "build_jungle_capital")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueJungleCanopyCapital(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aincrad Emerald Canopy Palace");
+                    return ok;
+                }
+                if (type == "build_snow_capital")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueSnowFrostspireCapital(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aincrad Frostspire Alpine Citadel");
+                    return ok;
+                }
+                if (type == "build_desert_capital")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueDesertOasisCapital(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aincrad Sunstone Oasis Palace");
+                    return ok;
+                }
+                if (type == "build_shimmer_sanctuary")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueShimmerCrystalSanctuary(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aether Shimmer Crystal Sanctuary");
+                    return ok;
+                }
+                if (type == "build_mushroom_capital")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueMushroomSanctuary(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Luminous Mycelium Grotto Village");
+                    return ok;
+                }
+                if (type == "build_hidden_grotto")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueHiddenGrottoVillage(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Hidden Waterfall Fishing Grotto & Surface Gazebo");
+                    return ok;
+                }
+                if (type == "build_skull_hellevator")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueSkullHellevatorEntrance(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Giant Carved Stone Skull Hellevator Entrance");
+                    return ok;
+                }
+                if (type == "upgrade_hellbridge")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueGothicHellbridgeUpgrade(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Gothic Arched Hellbridge Upgrade");
+                    return ok;
+                }
+                if (type == "build_sakura_pagoda")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueSakuraPagodaBridge(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Sakura Blossom Tree, Crimson Pagoda & Twin-Arched Bridge");
+                    return ok;
+                }
+                if (type == "build_royal_highway")
+                {
+                    bool ok = GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.QueueImperialRoyalHighway(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Imperial Paved Royal Highway");
                     return ok;
                 }
                 if (type == "build_shimmer_town")

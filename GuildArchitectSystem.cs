@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -543,7 +543,7 @@ namespace CalamityGuildAI19
             int standX = Math.Clamp(act.X + sideOffset, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
-            // v5.1.0 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
+            // v5.2.0 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
             // anchor the builder on the highest solid/platform floor within 26 tiles BELOW act.Y!
             // With BuilderReachTiles = 32, Klein walks smoothly along ground / Tier 1 / Tier 2 instead of WingFly-bouncing into empty sky!
             if (proj.Kind == "spawn_arena" || proj.Kind == "surface_arena" || proj.Kind == "sky_house")
@@ -1799,7 +1799,7 @@ namespace CalamityGuildAI19
             if (biomeKey == "Jungle") return "Jungle Rich Mahogany Pagoda (" + rooms + "R)";
             if (biomeKey == "Snow") return "Snow Nordic A-Frame Lodge (" + rooms + "R)";
             if (biomeKey == "Desert") return "Desert Sandstone Oasis Villa (" + rooms + "R)";
-            if (biomeKey == "Cavern") return "Cavern Dwarven Stone Keep (" + rooms + "R)";
+            if (biomeKey == "Cavern") return "Aether Shimmer Crystal Sanctuary (" + rooms + "R)";
             if (biomeKey == "Ocean") return "Ocean Stilt Pier Bungalow (" + rooms + "R)";
             if (biomeKey == "Mushroom") return "Mushroom Glowing Cap Dome (" + rooms + "R)";
             if (biomeKey == "Hallow") return "Hallow Crystal Spire Hall (" + rooms + "R)";
@@ -2753,97 +2753,102 @@ namespace CalamityGuildAI19
         }
 
         // -------------------------------------------------------------------------
-        // STYLE 5: CAVERN (Dwarven Stone Brick Keep — Battlements + Vaulted Corbels)
+        // STYLE 5: CAVERN / AETHER SHIMMER (Mystical Pearlescent Aether Crystal Sanctuary!)
+        // Replaces medieval stone battlements with glowing ShimmerBrick, Marble, Crystal & Stained Glass shrine arches!
         // -------------------------------------------------------------------------
         private static List<BuildAction> BuildCavernDwarvenKeepBlueprint(int ox, int oy, int rooms, BiomePalette pal)
         {
-            var list = new List<BuildAction>(760);
+            var list = new List<BuildAction>(860);
             bool hasAttic = rooms >= 3;
-            int roofTopDy = hasAttic ? -18 : -12;
+            int roofTopDy = hasAttic ? -20 : -13;
 
-            int brickTile = pal.BlockTile; // GrayBrick
-            int slabTile = TileID.StoneSlab;
+            int shimmerTile = TileID.ShimmerBrick;
+            int marbleTile = TileID.MarbleBlock;
+            int crystalTile = TileID.CrystalBlock;
+            int gemTile = TileID.AmethystGemspark;
 
             AddClearBoxAndApproaches(list, ox, oy, 0, CottageWidth - 1, roofTopDy);
-            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, slabTile, brickTile, 4);
-            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, slabTile, brickTile, slabTile, brickTile, pal.PlatformStyle);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, marbleTile, TileID.MarbleColumn, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, shimmerTile, marbleTile, shimmerTile, TileID.MarbleColumn, pal.PlatformStyle);
 
-            // Fortified stone arch header on porch
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 23, oy - 6, slabTile, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 27, oy - 6, slabTile, 0, 0));
+            // Solid 2-tile crystal footing directly under sanctuary floor so zero rough rock bleeds through
+            for (int dx = 0; dx < CottageWidth; dx++)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Foundation", ox + dx, oy + 1, marbleTile, 0, 0));
 
-            // Recessed Vaulted Ceiling Corners inside EVERY chamber!
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 1, oy - 6, brickTile, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 10, oy - 6, brickTile, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 12, oy - 6, brickTile, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 21, oy - 6, brickTile, 0, 0));
-            if (hasAttic)
+            // Glowing Ethereal Shrine Arch Corbels & Pylon Altar Canopy
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 23, oy - 6, shimmerTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 27, oy - 6, shimmerTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 25, oy - 7, gemTile, 0, 0));
+
+            // Actuated glowing Marble Shrine Pillars framing the porch & central altar
+            for (int dy = -6; dy <= -1; dy++)
             {
-                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 6, oy - 13, brickTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 17, oy - 13, brickTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Sanctuary Pillars", ox + 5, oy + dy, TileID.MarbleColumn, 0, 0));
+                list.Add(MakeAction(BuildOp.ActuateTile, "Sanctuary Pillars", ox + 5, oy + dy, 0, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Sanctuary Pillars", ox + 17, oy + dy, TileID.MarbleColumn, 0, 0));
+                list.Add(MakeAction(BuildOp.ActuateTile, "Sanctuary Pillars", ox + 17, oy + dy, 0, 0, 0));
             }
 
-            // Heavy Crenellated Castle Battlements across the top!
+            // Curved Celestial Crystal Dome Shrine Roof (NO castle battlements in the Shimmer cavern!)
             if (hasAttic)
             {
-                // Lower left & right fortified bastion parapets with raised corner watchtowers
-                for (int dx = 0; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 0, oy - 9, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 1, oy - 9, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 3, oy - 9, slabTile, 0, 0));
+                // Graceful upturned wing eaves over ground wings & Pylon porch
+                for (int dx = -1; dx <= 4; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + dx, oy - 8, (dx == -1) ? gemTile : shimmerTile, 0, 0));
+                for (int dx = 19; dx <= 29; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + dx, oy - 8, (dx == 29) ? gemTile : shimmerTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + 0, oy - 9, crystalTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + 28, oy - 9, crystalTile, 0, 0));
 
-                for (int dx = 19; dx <= 28; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
-                for (int dx = 20; dx <= 28; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 27, oy - 9, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 28, oy - 10, slabTile, 0, 0));
-
-                // Upper Keep Rampart + Heavy Double-High Crenellated Battlements (dx = 4..19, dy = -15..-17)
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, slabTile, 0, 0));
-                for (int dx = 4; dx <= 19; dx++)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 15, brickTile, 0, 0));
-                // Alternating merlons (2 wide, 1 embrasure gap)
-                int[] merlons = new int[] { 4, 5, 7, 8, 11, 12, 15, 16, 18, 19 };
-                for (int m = 0; m < merlons.Length; m++)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + merlons[m], oy - 16, slabTile, 0, 0));
-                // Corner keep turret crowns
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 17, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 17, slabTile, 0, 0));
+                // Smooth stepped Crystal & ShimmerBrick Dome crowning the upper Sanctuary (dx = 4..19, dy = -15..-19)
+                for (int step = 0; step < 5; step++)
+                {
+                    int dy = -15 - step;
+                    int xL = 4 + step * 1;
+                    int xR = 19 - step * 1;
+                    if (step >= 3) { xL += (step - 2); xR -= (step - 2); }
+                    for (int dx = xL; dx <= xR; dx++)
+                    {
+                        int rt = (step == 4) ? gemTile : ((dx == xL || dx == xR) ? crystalTile : shimmerTile);
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + dx, oy + dy, rt, 0, 0));
+                    }
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xL, oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xR, oy + dy, 0, 0, 1));
+                }
             }
             else
             {
-                for (int dx = 0; dx < CottageWidth; dx++)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
-                for (int dx = 0; dx < CottageWidth; dx += 3)
+                for (int step = 0; step < 4; step++)
                 {
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, slabTile, 0, 0));
-                    if (dx + 1 < CottageWidth)
-                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx + 1, oy - 9, slabTile, 0, 0));
+                    int dy = -8 - step;
+                    int xL = step * 3;
+                    int xR = CottageWidth - 1 - step * 3;
+                    for (int dx = xL; dx <= xR; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Shrine Roof", ox + dx, oy + dy, (step == 3) ? gemTile : shimmerTile, 0, 0));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xL, oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xR, oy + dy, 0, 0, 1));
                 }
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 0, oy - 10, slabTile, 0, 0));
-                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 28, oy - 10, slabTile, 0, 0));
             }
 
-            // Stone Slab + Gray Brick Keep Masonry & Fortress Arrow-Slit Windows
+            // Luminous Marble + Purple/Blue Stained-Glass Starlight Walls!
             for (int dy = -1; dy >= -6; dy--)
             {
                 for (int dx = 1; dx <= 10; dx++)
                 {
-                    bool isSlit = (dx == 5 && dy >= -5 && dy <= -3);
-                    bool isHearthBack = (dx >= 7 && dx <= 9);
-                    int wType = isSlit ? pal.WindowWall : (isHearthBack ? WallID.StoneSlab : (dy >= -2 ? WallID.StoneSlab : pal.Wall1));
+                    bool isWin = (dx >= 4 && dx <= 7 && dy >= -5 && dy <= -3);
+                    int wType = isWin ? WallID.PurpleStainedGlass : ((dy >= -2) ? WallID.StoneSlab : WallID.MarbleBlock);
                     list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
                 }
                 for (int dx = 12; dx <= 21; dx++)
                 {
-                    bool isSlit = ((dx == 15 || dx == 18) && dy >= -5 && dy <= -3);
-                    int wType = isSlit ? pal.WindowWall : (dy >= -2 ? WallID.StoneSlab : pal.Wall1);
+                    bool isWin = (dx >= 15 && dx <= 18 && dy >= -5 && dy <= -3);
+                    int wType = isWin ? WallID.BlueStainedGlass : ((dy >= -2) ? WallID.StoneSlab : WallID.MarbleBlock);
                     list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
                 }
             }
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, WallID.StoneSlab, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, WallID.StoneSlab, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, WallID.MarbleBlock, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, WallID.MarbleBlock, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, WallID.MarbleBlock, 0, 0));
 
             if (hasAttic)
             {
@@ -2851,40 +2856,30 @@ namespace CalamityGuildAI19
                 {
                     for (int dx = 6; dx <= 17; dx++)
                     {
-                        bool isSlit = ((dx == 9 || dx == 14) && dy >= -12 && dy <= -10);
-                        int wType = isSlit ? pal.WindowWall : (dy >= -9 ? WallID.StoneSlab : pal.Wall1);
+                        bool isWin = (dx >= 9 && dx <= 14 && dy >= -12 && dy <= -10);
+                        int wType = isWin ? WallID.PurpleStainedGlass : WallID.MarbleBlock;
                         list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
                     }
                 }
             }
 
-            // Dwarven Forge Hearth + Keep Banners + Furniture
-            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: true, withBanners: true);
-
-            // Battlement watchfire torches in embrasures
+            // Bright Crystal Chandeliers, Shimmer Torches (style 23) & Cozy Sanctuary Furnishings!
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: false, withBanners: true);
+            list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 5, oy - 6, TileID.Chandeliers, 0, 1));
+            list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 16, oy - 6, TileID.Chandeliers, 0, 1));
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 2, oy - 5, TileID.Torches, 23, 0));
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 20, oy - 5, TileID.Torches, 23, 0));
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 25, oy - 6, TileID.Torches, 23, 0));
             if (hasAttic)
             {
-                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 6, oy - 16, TileID.Torches, pal.TorchStyle, 0));
-                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 17, oy - 16, TileID.Torches, pal.TorchStyle, 0));
-            }
-            else
-            {
-                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 2, oy - 9, TileID.Torches, pal.TorchStyle, 0));
-                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 26, oy - 9, TileID.Torches, pal.TorchStyle, 0));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 11, oy - 13, TileID.Chandeliers, 0, 1));
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 7, oy - 12, TileID.Torches, 23, 0));
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 16, oy - 12, TileID.Torches, 23, 0));
             }
 
-            // Hammer vaulted ceiling corbels inside rooms & porch arch!
-            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 6, 0, 0, 4));
-            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 10, oy - 6, 0, 0, 3));
-            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 12, oy - 6, 0, 0, 4));
-            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 6, 0, 0, 3));
+            // Hammered porch arch corbels
             list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 23, oy - 6, 0, 0, 4));
             list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 27, oy - 6, 0, 0, 3));
-            if (hasAttic)
-            {
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 6, oy - 13, 0, 0, 4));
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 17, oy - 13, 0, 0, 3));
-            }
 
             return list;
         }
@@ -4170,6 +4165,9 @@ namespace CalamityGuildAI19
             GuildMember builder = PickBuilderMember(owner, assigneeName, preferFortifier);
             if (builder == null)
                 return false;
+
+            // Never leave an assigned builder simultaneously holding a hobby Fishing job!
+            GuildFishingSystem.Instance?.CancelFishing(builder.Name);
 
             bool allowNearSpawn = safeKind == "base_renovation" || safeKind == "base_demolish" || safeKind == "spawn_arena" || safeKind == "megabuild";
 

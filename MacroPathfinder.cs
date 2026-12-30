@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public sealed class MacroPathfinder
     {

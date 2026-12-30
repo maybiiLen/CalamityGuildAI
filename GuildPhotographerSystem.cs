@@ -9,7 +9,7 @@ using Terraria.Graphics.Capture;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     /// <summary>
     /// AI Guild Photographer (Yui / Argo): uses Terraria's native CaptureManager (UI-free tile snapshot)

@@ -4,7 +4,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public static class GuildBuffService
     {

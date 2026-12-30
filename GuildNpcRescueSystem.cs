@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     /// <summary>
     /// Dedicated Full-Time NPC Finder & Rescuer (Sinon by default, fallback Argo/idle scout):
@@ -1254,7 +1254,7 @@ namespace CalamityGuildAI19
                 }
             }
 
-            // v5.1.0 Triple-Booking Guard: if Sinon has finished spawning while someone else was holding temp scout duty,
+            // v5.2.0 Triple-Booking Guard: if Sinon has finished spawning while someone else was holding temp scout duty,
             // smoothly hand off NPC Finder duty to Sinon (and detach Sinon from any Co-Op helper role)!
             if (!string.Equals(scoutName, "Sinon", StringComparison.OrdinalIgnoreCase))
             {
@@ -1332,30 +1332,30 @@ namespace CalamityGuildAI19
         {
             try
             {
-                int occupiedRooms = 0;
-                int totalTownNpcs = 0;
+                // Collect exact home coordinates of all currently housed Town NPCs so we test per-room occupancy
+                // instead of subtracting global Biome Town NPCs from local Spawn rooms!
+                var npcHomes = new List<Point>(48);
                 for (int i = 0; i < Main.maxNPCs; i++)
                 {
                     NPC n = Main.npc[i];
                     if (n == null || !n.active || !n.townNPC || NPCID.Sets.IsTownPet[n.type] || n.type == NPCID.OldMan || n.type == NPCID.TravellingMerchant || n.type == NPCID.SkeletonMerchant)
                         continue;
-                    totalTownNpcs++;
-                    if (!n.homeless)
-                        occupiedRooms++;
+                    if (!n.homeless && n.homeTileX > 10 && n.homeTileY > 10)
+                        npcHomes.Add(new Point(n.homeTileX, n.homeTileY));
                 }
 
-                // Quick table+chair room probe around Spawn (±340t covering Citadel, Imperial Castle, Conservatory & Guest Inns!)
+                // Probe valid housing rooms around Spawn (±360t covering Imperial Castle, Conservatory, Observatory, Guild Hall & Guest Inns!)
                 var roomCenters = new List<Point>();
                 int spawnX = Main.spawnTileX;
                 int surfY = WorldBiomeLocator.FindSurfaceY(spawnX);
-                int minX = Math.Max(60, spawnX - 340);
-                int maxX = Math.Min(Main.maxTilesX - 60, spawnX + 340);
-                int minY = Math.Max(60, surfY - 120);
+                int minX = Math.Max(60, spawnX - 360);
+                int maxX = Math.Min(Main.maxTilesX - 60, spawnX + 360);
+                int minY = Math.Max(60, surfY - 170);
                 int maxY = Math.Min(Main.maxTilesY - 60, surfY + 30);
 
-                for (int x = minX; x <= maxX; x += 6)
+                for (int x = minX; x <= maxX; x += 5)
                 {
-                    for (int y = minY; y <= maxY; y += 6)
+                    for (int y = minY; y <= maxY; y += 5)
                     {
                         Tile t = Framing.GetTileSafely(x, y);
                         if (t.WallType > 0 && Main.wallHouse[t.WallType] && !t.HasTile)
@@ -1365,7 +1365,7 @@ namespace CalamityGuildAI19
                                 bool dup = false;
                                 for (int k = 0; k < roomCenters.Count; k++)
                                 {
-                                    if (Math.Abs(roomCenters[k].X - x) <= 8 && Math.Abs(roomCenters[k].Y - y) <= 5)
+                                    if (Math.Abs(roomCenters[k].X - x) <= 7 && Math.Abs(roomCenters[k].Y - y) <= 5)
                                     {
                                         dup = true;
                                         break;
@@ -1378,16 +1378,45 @@ namespace CalamityGuildAI19
                     }
                 }
 
-                int totalRooms = roomCenters.Count;
+                // Also include completed Biome Town rooms
                 if (GuildWorldData.Instance != null)
                 {
                     var towns = GuildWorldData.Instance.BuiltTowns;
                     for (int i = 0; i < towns.Count; i++)
-                        if (towns[i] != null && towns[i].Completed)
-                            totalRooms += towns[i].RoomCentersX.Count;
+                    {
+                        BuiltTownRecord tr = towns[i];
+                        if (tr == null || !tr.Completed) continue;
+                        for (int r = 0; r < tr.RoomCentersX.Count && r < tr.RoomCentersY.Count; r++)
+                        {
+                            int rx = tr.RoomCentersX[r];
+                            int ry = tr.RoomCentersY[r];
+                            bool dup = false;
+                            for (int k = 0; k < roomCenters.Count; k++)
+                                if (Math.Abs(roomCenters[k].X - rx) <= 7 && Math.Abs(roomCenters[k].Y - ry) <= 5) { dup = true; break; }
+                            if (!dup)
+                                roomCenters.Add(new Point(rx, ry));
+                        }
+                    }
                 }
 
-                return Math.Max(0, totalRooms - occupiedRooms);
+                int vacant = 0;
+                for (int r = 0; r < roomCenters.Count; r++)
+                {
+                    Point rc = roomCenters[r];
+                    bool occupied = false;
+                    for (int n = 0; n < npcHomes.Count; n++)
+                    {
+                        if (Math.Abs(npcHomes[n].X - rc.X) <= 8 && Math.Abs(npcHomes[n].Y - rc.Y) <= 6)
+                        {
+                            occupied = true;
+                            break;
+                        }
+                    }
+                    if (!occupied)
+                        vacant++;
+                }
+
+                return vacant;
             }
             catch
             {

@@ -5,14 +5,15 @@ using System.Text.Json;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.DataStructures;
+using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     /// <summary>
-    /// Monumental Khaios-Style Home Base Megabuild Architect (v5.1.0):
+    /// Monumental Khaios-Style Home Base Megabuild Architect (v5.2.0):
     /// 1. Grand Aincrad Imperial Castle (144x62, ~8,500 actions) — 3-Tower Gothic Citadel with Stained-Glass
     ///    Cathedral Throne Hall, Courtyard Water Fountain, Actuated Portcullis Archway, 40x11 Marble Magic Storage
     ///    & Artisan Cathedral Vault, Subterranean Vaulted Undercroft, and 10 Royal NPC Suites!
@@ -40,6 +41,8 @@ namespace CalamityGuildAI19
         public const int ObservatoryHeight = 66;   // dy = -56..+10
         public const int ConservatoryWidth = 104;  // dx = 0..103
         public const int ConservatoryHeight = 36;  // dy = -35..0
+        public const int TreeHotelWidth = 112;     // dx = 0..111 (Giant Yggdrasil World-Tree House Hotel — 14 Cozy NPC Suites!)
+        public const int TreeHotelHeight = 86;     // dy = -85..0
 
         private const int MagicStorageShield = 12;
 
@@ -47,11 +50,16 @@ namespace CalamityGuildAI19
         public bool RomanColosseumBuilt { get; private set; }
         public bool CelestialObservatoryBuilt { get; private set; }
         public bool CrystalConservatoryBuilt { get; private set; }
+        public bool YggdrasilTreeHotelBuilt { get; private set; }
+        public bool CastleEntryBlended { get; private set; }
+        public bool ObservatoryLitAndRail { get; private set; }
+        public bool OutOfPlaceBoxesCleaned { get; private set; }
 
         public Rectangle CastleBounds { get; private set; } = Rectangle.Empty;
         public Rectangle ColosseumBounds { get; private set; } = Rectangle.Empty;
         public Rectangle ObservatoryBounds { get; private set; } = Rectangle.Empty;
         public Rectangle ConservatoryBounds { get; private set; } = Rectangle.Empty;
+        public Rectangle TreeHotelBounds { get; private set; } = Rectangle.Empty;
 
         private readonly Dictionary<string, uint> failCooldownUntil = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
@@ -82,10 +90,15 @@ namespace CalamityGuildAI19
             RomanColosseumBuilt = false;
             CelestialObservatoryBuilt = false;
             CrystalConservatoryBuilt = false;
+            YggdrasilTreeHotelBuilt = false;
+            CastleEntryBlended = false;
+            ObservatoryLitAndRail = false;
+            OutOfPlaceBoxesCleaned = false;
             CastleBounds = Rectangle.Empty;
             ColosseumBounds = Rectangle.Empty;
             ObservatoryBounds = Rectangle.Empty;
             ConservatoryBounds = Rectangle.Empty;
+            TreeHotelBounds = Rectangle.Empty;
             failCooldownUntil.Clear();
         }
 
@@ -94,7 +107,9 @@ namespace CalamityGuildAI19
             return ContainsPad(CastleBounds, x, y, pad) ||
                    ContainsPad(ColosseumBounds, x, y, pad) ||
                    ContainsPad(ObservatoryBounds, x, y, pad) ||
-                   ContainsPad(ConservatoryBounds, x, y, pad);
+                   ContainsPad(ConservatoryBounds, x, y, pad) ||
+                   ContainsPad(TreeHotelBounds, x, y, pad) ||
+                   (GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.IsInsideAnyCapital(x, y, pad));
         }
 
         private static bool ContainsPad(Rectangle r, int x, int y, int pad)
@@ -112,10 +127,15 @@ namespace CalamityGuildAI19
             tag["megaColosseum"] = RomanColosseumBuilt;
             tag["megaObservatory"] = CelestialObservatoryBuilt;
             tag["megaConservatory"] = CrystalConservatoryBuilt;
+            tag["megaTreeHotel"] = YggdrasilTreeHotelBuilt;
+            tag["megaCastleBlend"] = CastleEntryBlended;
+            tag["megaObsRail"] = ObservatoryLitAndRail;
+            tag["megaBoxClean"] = OutOfPlaceBoxesCleaned;
             WriteRect(tag, "mc", CastleBounds);
             WriteRect(tag, "co", ColosseumBounds);
             WriteRect(tag, "ob", ObservatoryBounds);
             WriteRect(tag, "cn", ConservatoryBounds);
+            WriteRect(tag, "th", TreeHotelBounds);
             SaveMegaJsonMirror();
         }
 
@@ -130,15 +150,20 @@ namespace CalamityGuildAI19
                     if (tag.ContainsKey("megaColosseum")) RomanColosseumBuilt = tag.GetBool("megaColosseum");
                     if (tag.ContainsKey("megaObservatory")) CelestialObservatoryBuilt = tag.GetBool("megaObservatory");
                     if (tag.ContainsKey("megaConservatory")) CrystalConservatoryBuilt = tag.GetBool("megaConservatory");
+                    if (tag.ContainsKey("megaTreeHotel")) YggdrasilTreeHotelBuilt = tag.GetBool("megaTreeHotel");
+                    if (tag.ContainsKey("megaCastleBlend")) CastleEntryBlended = tag.GetBool("megaCastleBlend");
+                    if (tag.ContainsKey("megaObsRail")) ObservatoryLitAndRail = tag.GetBool("megaObsRail");
+                    if (tag.ContainsKey("megaBoxClean")) OutOfPlaceBoxesCleaned = tag.GetBool("megaBoxClean");
                     CastleBounds = ReadRect(tag, "mc");
                     ColosseumBounds = ReadRect(tag, "co");
                     ObservatoryBounds = ReadRect(tag, "ob");
                     ConservatoryBounds = ReadRect(tag, "cn");
+                    TreeHotelBounds = ReadRect(tag, "th");
                 }
                 catch { }
             }
 
-            if (!ImperialCastleBuilt && !RomanColosseumBuilt && !CelestialObservatoryBuilt && !CrystalConservatoryBuilt)
+            if (!ImperialCastleBuilt && !RomanColosseumBuilt && !CelestialObservatoryBuilt && !CrystalConservatoryBuilt && !YggdrasilTreeHotelBuilt)
                 TryLoadMegaJsonMirror();
         }
 
@@ -160,10 +185,15 @@ namespace CalamityGuildAI19
             public bool RomanColosseumBuilt { get; set; }
             public bool CelestialObservatoryBuilt { get; set; }
             public bool CrystalConservatoryBuilt { get; set; }
+            public bool YggdrasilTreeHotelBuilt { get; set; }
+            public bool CastleEntryBlended { get; set; }
+            public bool ObservatoryLitAndRail { get; set; }
+            public bool OutOfPlaceBoxesCleaned { get; set; }
             public int[] Mc { get; set; }
             public int[] Co { get; set; }
             public int[] Ob { get; set; }
             public int[] Cn { get; set; }
+            public int[] Th { get; set; }
         }
 
         private static string GetMegaMirrorPath()
@@ -188,10 +218,15 @@ namespace CalamityGuildAI19
                     RomanColosseumBuilt = RomanColosseumBuilt,
                     CelestialObservatoryBuilt = CelestialObservatoryBuilt,
                     CrystalConservatoryBuilt = CrystalConservatoryBuilt,
+                    YggdrasilTreeHotelBuilt = YggdrasilTreeHotelBuilt,
+                    CastleEntryBlended = CastleEntryBlended,
+                    ObservatoryLitAndRail = ObservatoryLitAndRail,
+                    OutOfPlaceBoxesCleaned = OutOfPlaceBoxesCleaned,
                     Mc = new int[] { CastleBounds.X, CastleBounds.Y, CastleBounds.Width, CastleBounds.Height },
                     Co = new int[] { ColosseumBounds.X, ColosseumBounds.Y, ColosseumBounds.Width, ColosseumBounds.Height },
                     Ob = new int[] { ObservatoryBounds.X, ObservatoryBounds.Y, ObservatoryBounds.Width, ObservatoryBounds.Height },
-                    Cn = new int[] { ConservatoryBounds.X, ConservatoryBounds.Y, ConservatoryBounds.Width, ConservatoryBounds.Height }
+                    Cn = new int[] { ConservatoryBounds.X, ConservatoryBounds.Y, ConservatoryBounds.Width, ConservatoryBounds.Height },
+                    Th = new int[] { TreeHotelBounds.X, TreeHotelBounds.Y, TreeHotelBounds.Width, TreeHotelBounds.Height }
                 };
                 File.WriteAllText(path, JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true }));
             }
@@ -210,10 +245,15 @@ namespace CalamityGuildAI19
                 RomanColosseumBuilt = dto.RomanColosseumBuilt;
                 CelestialObservatoryBuilt = dto.CelestialObservatoryBuilt;
                 CrystalConservatoryBuilt = dto.CrystalConservatoryBuilt;
+                YggdrasilTreeHotelBuilt = dto.YggdrasilTreeHotelBuilt;
+                CastleEntryBlended = dto.CastleEntryBlended;
+                ObservatoryLitAndRail = dto.ObservatoryLitAndRail;
+                OutOfPlaceBoxesCleaned = dto.OutOfPlaceBoxesCleaned;
                 CastleBounds = ArrRect(dto.Mc);
                 ColosseumBounds = ArrRect(dto.Co);
                 ObservatoryBounds = ArrRect(dto.Ob);
                 ConservatoryBounds = ArrRect(dto.Cn);
+                TreeHotelBounds = ArrRect(dto.Th);
             }
             catch { }
         }
@@ -243,8 +283,17 @@ namespace CalamityGuildAI19
                 SetCd("mega_castle");
             }
 
-            // 2. MONUMENTAL ARENA OVERHAUL: Imperial Roman Colosseum Boss Arena (184x54 — replaces plain Spawn platforms!)
-            if (!RomanColosseumBuilt && !arch.HasActiveProjectWithId("mega_roman_colosseum") && !IsOnCd("mega_colosseum"))
+            // 1B. TERRAIN-BLEND & GRAND ENTRYWAYS FOR EXISTING IMPERIAL CASTLE (fixes hill-buried East/West doors + floor footing!)
+            if (ImperialCastleBuilt && !CastleEntryBlended && CastleBounds.Width > 0 && !arch.HasActiveProjectWithId("mega_castle_blend") && !IsOnCd("mega_castle_blend"))
+            {
+                if (QueueRepairCastleTerrainBlend(owner, "Asuna"))
+                    return true;
+                SetCd("mega_castle_blend");
+            }
+
+            // 2. MONUMENTAL ARENA OVERHAUL: Imperial Roman Colosseum Boss Arena (184x54 — auto-relocates if old sky copy was at Y < 350!)
+            bool colosseumNeedsRelocate = RomanColosseumBuilt && ColosseumBounds.Width > 0 && ColosseumBounds.Y < 350;
+            if ((!RomanColosseumBuilt || colosseumNeedsRelocate) && !arch.HasActiveProjectWithId("mega_roman_colosseum") && !IsOnCd("mega_colosseum"))
             {
                 if (QueueRomanColosseumArena(owner, "Eugeo"))
                     return true;
@@ -259,12 +308,37 @@ namespace CalamityGuildAI19
                 SetCd("mega_observatory");
             }
 
-            // 4. ROYAL COURTYARD CRYSTAL PALACE: Grand Botanical Conservatory (104x36!)
-            if (!CrystalConservatoryBuilt && !arch.HasActiveProjectWithId("mega_crystal_conservatory") && !IsOnCd("mega_conservatory"))
+            // 3B. OBSERVATORY LIGHTING MAKEOVER + 45-DEGREE MINECART SKY-RAIL EXPRESS & GLOWING CLOUD STAIRS!
+            if (CelestialObservatoryBuilt && !ObservatoryLitAndRail && ObservatoryBounds.Width > 0 && !arch.HasActiveProjectWithId("mega_observatory_rail") && !IsOnCd("mega_obs_rail"))
+            {
+                if (QueueObservatoryPolishAndSkyRail(owner, "Alice"))
+                    return true;
+                SetCd("mega_obs_rail");
+            }
+
+            // 4. ROYAL COURTYARD CRYSTAL PALACE: Grand Botanical Conservatory (104x36 — auto-relocates to natural ground if sky copy was at Y < 350!)
+            bool conservNeedsRelocate = CrystalConservatoryBuilt && ConservatoryBounds.Width > 0 && ConservatoryBounds.Y < 350;
+            if ((!CrystalConservatoryBuilt || conservNeedsRelocate) && !arch.HasActiveProjectWithId("mega_crystal_conservatory") && !IsOnCd("mega_conservatory"))
             {
                 if (QueueCrystalConservatory(owner, "Argo"))
                     return true;
                 SetCd("mega_conservatory");
+            }
+
+            // 5. GIANT LIVING WORLD-TREE HOUSE HOTEL (112x86, 14 Bright Living-Wood NPC Suites for ALL Town & Touhou Villagers!)
+            if (!YggdrasilTreeHotelBuilt && !arch.HasActiveProjectWithId("mega_tree_hotel") && !IsOnCd("mega_tree_hotel"))
+            {
+                if (QueueYggdrasilTreeHotel(owner, "Leafa"))
+                    return true;
+                SetCd("mega_tree_hotel");
+            }
+
+            // 6. RETIRED OUT-OF-PLACE LEGACY BOXES & MISMATCHED SMALL STILT HOUSES DEMOLITION (runs after Treehouse Hotel gives plenty of luxury rooms!)
+            if (YggdrasilTreeHotelBuilt && !OutOfPlaceBoxesCleaned && !arch.HasActiveProjectWithId("mega_retired_boxes") && !IsOnCd("mega_retired_boxes"))
+            {
+                if (QueueCleanOutOfPlaceBoxes(owner, "Yuuki"))
+                    return true;
+                SetCd("mega_retired_boxes");
             }
 
             return false;
@@ -371,7 +445,7 @@ namespace CalamityGuildAI19
             return true;
         }
 
-        private static int ComputeNaturalFloorY(int ox, int width)
+        internal static int ComputeNaturalFloorY(int ox, int width)
         {
             int sum = 0;
             int count = 0;
@@ -389,7 +463,7 @@ namespace CalamityGuildAI19
             return Math.Clamp(oy, 130, Main.maxTilesY - 120);
         }
 
-        private static bool CanSafelyEditTile(int x, int y)
+        internal static bool CanSafelyEditTile(int x, int y)
         {
             if (!WorldGen.InWorld(x, y, 45))
                 return false;
@@ -404,78 +478,199 @@ namespace CalamityGuildAI19
                     tt == TileID.DemonAltar || tt == TileID.LihzahrdAltar || tt == TileID.Larva || tt == TileID.PlanteraBulb)
                     return false;
             }
+            // Also protect the supporting floor tile directly beneath any Pylon, Chest, Container, or Boss Relic!
+            if (y > 46)
+            {
+                Tile above = Framing.GetTileSafely(x, y - 1);
+                if (above.HasTile)
+                {
+                    int att = above.TileType;
+                    if (TileID.Sets.BasicChest[att] || Main.tileContainer[att] || WorldGen.IsAContainer(above) ||
+                        att == TileID.TeleportationPylon || att == TileID.MasterTrophyBase ||
+                        att == TileID.DemonAltar || att == TileID.LihzahrdAltar)
+                        return false;
+                }
+            }
             return true;
         }
 
-        private static void AddTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int tileType, int style = 0)
+        internal static void AddTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int tileType, int style = 0)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, phase, x, y, tileType, style, 0));
         }
 
-        private static void AddWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int wallType)
+        internal static void AddWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int wallType)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, phase, x, y, wallType, 0, 0));
         }
 
-        private static void AddClearTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
+        internal static void AddClearTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
         {
             if (!CanSafelyEditTile(x, y)) return;
             if (Framing.GetTileSafely(x, y).HasTile)
                 list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, phase, x, y, 0, 0, 0));
         }
 
-        private static void AddClearWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
+        internal static void AddClearWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
         {
             if (!CanSafelyEditTile(x, y)) return;
             if (Framing.GetTileSafely(x, y).WallType > 0)
                 list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearWall, phase, x, y, 0, 0, 0));
         }
 
-        private static void AddObj(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int tileType, int style = 0, int dir = 1)
+        internal static void AddObj(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int tileType, int style = 0, int dir = 1)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, phase, x, y, tileType, style, dir));
         }
 
-        private static void AddSlope(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int slope)
+        internal static void AddSlope(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, int slope)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, phase, x, y, 0, 0, slope));
         }
 
-        private static void AddPaintTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, byte paintId)
+        internal static void AddPaintTile(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, byte paintId)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PaintTile, phase, x, y, paintId, 0, 0));
         }
 
-        private static void AddPaintWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, byte paintId)
+        internal static void AddPaintWall(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y, byte paintId)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PaintWall, phase, x, y, paintId, 0, 0));
         }
 
-        private static void AddActuate(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
+        internal static void AddActuate(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ActuateTile, phase, x, y, 0, 0, 0));
         }
 
-        private static void AddWater(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
+        internal static void AddWater(List<GuildArchitectSystem.BuildAction> list, string phase, int x, int y)
         {
             if (!CanSafelyEditTile(x, y)) return;
             list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWaterLiquid, phase, x, y, 0, 0, 0));
         }
 
         // Khaios-style weathered masonry stone blend (deterministic hash so texture looks hand-crafted!)
-        private static int KhaiosStone(int x, int y)
+        internal static int KhaiosStone(int x, int y)
         {
             int h = Math.Abs((x * 73856093) ^ (y * 19349663)) % 10;
             if (h <= 2) return TileID.StoneSlab;
             if (h == 3) return TileID.MarbleBlock;
             return TileID.GrayBrick;
+        }
+
+        /// <summary>
+        /// Universal Khaios Solid 2-Tile Masonry Foundation Skirt + Deep Bedrock Piers:
+        /// Seals oy+1 & oy+2 completely solid across the building width so zero sand/dirt/sky bleeds under the floor,
+        /// and extends deep structural support piers down into natural terrain!
+        /// </summary>
+        internal static void AddSolidFoundationSkirt(List<GuildArchitectSystem.BuildAction> list, int ox, int oy, int width, int mainStone, int accentSlab, int skipInnerMin = -1, int skipInnerMax = -1)
+        {
+            for (int dx = -1; dx <= width; dx++)
+            {
+                int wx = ox + dx;
+                bool inSkip = skipInnerMin >= 0 && dx >= skipInnerMin && dx <= skipInnerMax;
+                if (!inSkip)
+                {
+                    AddTile(list, "Foundation Skirt", wx, oy + 1, (dx % 3 == 0) ? accentSlab : mainStone);
+                    AddTile(list, "Foundation Skirt", wx, oy + 2, (dx % 4 == 0) ? mainStone : accentSlab);
+                    if (dx == -1) AddSlope(list, "Foundation Skirt", wx, oy + 1, 2);
+                    if (dx == width) AddSlope(list, "Foundation Skirt", wx, oy + 1, 1);
+                }
+
+                bool isPier = dx == 0 || dx == 1 || dx == width - 2 || dx == width - 1 || (dx > 0 && dx < width && dx % 8 == 0);
+                if (!isPier || inSkip) continue;
+
+                int pTile = (dx % 2 == 0) ? accentSlab : mainStone;
+                for (int d = 3; d <= 20; d++)
+                {
+                    int fy = oy + d;
+                    if (fy >= Main.maxTilesY - 50) break;
+                    Tile ft = Framing.GetTileSafely(wx, fy);
+                    if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType])
+                        break;
+                    AddTile(list, "Bedrock Piers", wx, fy, pTile);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Universal Khaios Terrain-Blended Grand Entryway & Sloped Staircase:
+        /// Carves a full 7-tile-high walk-through approach corridor 18 tiles outward from either East or West gate,
+        /// steps smoothly up or down to meet the exact natural terrain elevation with hammered slopes,
+        /// adds stone retaining walls + wrought-iron fence balustrades + flanking warm Floor Lamps!
+        /// </summary>
+        internal static void AddTerrainBlendedEntryway(List<GuildArchitectSystem.BuildAction> list, int ox, int oy, int width, bool isEastSide, int mainStone, int accentSlab, int wallBacking = WallID.StoneSlab)
+        {
+            int dir = isEastSide ? 1 : -1;
+            int gateEdgeX = isEastSide ? (ox + width) : (ox - 1);
+            int curY = oy;
+
+            for (int step = 0; step < 18; step++)
+            {
+                int wx = gateEdgeX + dir * step;
+                if (!WorldGen.InWorld(wx, curY, 50)) break;
+
+                int natY = WorldBiomeLocator.FindSurfaceY(wx) + 3;
+                // First 4 tiles right outside the TallGate form a flat level stone welcome porch at oy!
+                if (step >= 4)
+                {
+                    if (natY < curY) curY--;       // Smooth 45-deg ascending staircase up into hills (like the East desert dune!)
+                    else if (natY > curY) curY++;  // Smooth 45-deg descending grand steps down into valleys!
+                }
+
+                // Carve 7-tile headroom open corridor above the staircase so hills/sand/cacti NEVER block the doorway!
+                for (int clearDy = -1; clearDy >= -9; clearDy--)
+                {
+                    int cy = curY + clearDy;
+                    Tile ct = Framing.GetTileSafely(wx, cy);
+                    if (ct.HasTile && (ct.WallType == 0 || !Main.wallHouse[ct.WallType]))
+                        AddClearTile(list, "Entryway Grading", wx, cy);
+                }
+
+                // Solid 2-tile-thick stepped stone promenade tread + deep support column underneath
+                int treadTile = (step % 3 == 0) ? accentSlab : mainStone;
+                AddTile(list, "Entryway Stairs", wx, curY, treadTile);
+                AddTile(list, "Entryway Stairs", wx, curY + 1, mainStone);
+
+                // Hammer slope on staircase transitions for buttery smooth walking!
+                if (step >= 4 && step < 16)
+                {
+                    int nextNatY = WorldBiomeLocator.FindSurfaceY(wx + dir) + 3;
+                    if (nextNatY < curY)
+                        AddSlope(list, "Entryway Stairs", wx, curY, isEastSide ? 2 : 1);
+                    else if (nextNatY > curY)
+                        AddSlope(list, "Entryway Stairs", wx, curY, isEastSide ? 1 : 2);
+                }
+
+                // Retaining skirt beneath steps down to natural ground (so stairs never float in air!)
+                for (int d = 2; d <= 14; d++)
+                {
+                    int fy = curY + d;
+                    if (fy >= Main.maxTilesY - 50) break;
+                    Tile ft = Framing.GetTileSafely(wx, fy);
+                    if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType])
+                        break;
+                    AddTile(list, "Entryway Footing", wx, fy, (d == 2) ? accentSlab : mainStone);
+                }
+
+                // Decorative wrought-iron balustrade fence along the approach steps
+                if (step <= 12)
+                {
+                    AddWall(list, "Entryway Rail", wx, curY - 1, wallBacking);
+                    AddWall(list, "Entryway Rail", wx, curY - 2, WallID.WroughtIronFence);
+                }
+
+                // Twin welcoming Floor Lamps flanking the gate porch
+                if (step == 2 || step == 9)
+                    AddObj(list, "Entryway Lamps", wx, curY - 3, TileID.Lamps, 0, dir);
+            }
         }
 
         // =========================================================================
@@ -515,6 +710,7 @@ namespace CalamityGuildAI19
                 (pOwner, who) =>
                 {
                     ImperialCastleBuilt = true;
+                    CastleEntryBlended = true;
                     SaveMegaJsonMirror();
                     int moved = RelocateHomelessIntoMegaRooms(roomCenters);
                     if (ShowChat())
@@ -525,7 +721,59 @@ namespace CalamityGuildAI19
                             (moved > 0 ? (" (" + moved + " NPCs moved in)!") : "!"),
                             MegaChatColor);
                     }
-                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + CastleWidth / 2, oy - 24, "MegaCastle", "Grand Aincrad Imperial Castle", manual: false, widthTiles: 148, heightTiles: 74);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + CastleWidth / 2, oy - 24, "MegaCastle", "Grand Aincrad Imperial Castle", manual: true, widthTiles: 148, heightTiles: 74);
+                });
+        }
+
+        /// <summary>
+        /// Repairs BOTH West & East doors + floor foundation skirt of an already-built Imperial Castle so hills/sand dunes
+        /// step smoothly into grand stone staircases with lamps & balustrades instead of blocking the gate!
+        /// </summary>
+        public bool QueueRepairCastleTerrainBlend(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("mega_castle_blend") || CastleBounds.Width <= 0)
+                return false;
+
+            int ox = CastleBounds.X + 2;
+            int oy = CastleBounds.Y + CastleHeight + 2;
+            var actions = new List<GuildArchitectSystem.BuildAction>(1600);
+
+            // Seal 2-tile-thick masonry foundation skirt under the castle (skipping the vaulted undercroft dx=41..97!)
+            AddSolidFoundationSkirt(actions, ox, oy, CastleWidth, TileID.GrayBrick, TileID.StoneSlab, skipInnerMin: 40, skipInnerMax: 98);
+            // Carve & grade majestic sloped stone entry staircases on BOTH West & East Castle gates!
+            AddTerrainBlendedEntryway(actions, ox, oy, CastleWidth, isEastSide: false, TileID.GrayBrick, TileID.StoneSlab, WallID.StoneSlab);
+            AddTerrainBlendedEntryway(actions, ox, oy, CastleWidth, isEastSide: true, TileID.GrayBrick, TileID.StoneSlab, WallID.StoneSlab);
+            // Re-ensure TallGates at West (dx=0) and East (dx=142..143) have clear 5-tile walk-through portals!
+            for (int dy = -5; dy <= -1; dy++)
+            {
+                AddClearTile(actions, "Clearing Gateways", ox - 1, oy + dy);
+                AddClearTile(actions, "Clearing Gateways", ox + 143, oy + dy);
+                AddClearTile(actions, "Clearing Gateways", ox + 144, oy + dy);
+            }
+            AddObj(actions, "Castle Gates", ox + 0, oy - 5, TileID.TallGateClosed, 0, 1);
+            AddObj(actions, "Castle Gates", ox + 142, oy - 5, TileID.TallGateClosed, 0, 1);
+
+            string builderPref = !string.IsNullOrWhiteSpace(assigneeName) ? assigneeName : "Asuna";
+            return arch.QueueExternalProject(
+                owner,
+                "mega_castle_blend",
+                "megabuild",
+                "Imperial Castle Terrain-Blended Grand Entryways",
+                builderPref,
+                ox + CastleWidth - 4,
+                oy - 4,
+                actions,
+                null,
+                (pOwner, who) =>
+                {
+                    CastleEntryBlended = true;
+                    SaveMegaJsonMirror();
+                    if (ShowChat())
+                        Main.NewText("[MEGA ARCHITECT] " + who + " blended both Imperial Castle gates into sloped stone staircases & sealed the bedrock footing!", MegaChatColor);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + CastleWidth / 2, oy - 22, "MegaCastleBlended", "Grand Aincrad Imperial Castle (Blended)", manual: true, widthTiles: 155, heightTiles: 74);
                 });
         }
 
@@ -963,12 +1211,18 @@ namespace CalamityGuildAI19
             for (int dx = 41; dx <= 96; dx += 4)
                 AddPaintWall(list, "Khaios Weathering", ox + dx, oy - 2, PaintID.GrayPaint);
 
+            // Universal Khaios 2-Tile Solid Footing + Sloped Terrain-Blended Grand Entryways on BOTH flanks!
+            AddSolidFoundationSkirt(list, ox, oy, CastleWidth, brick, slab, skipInnerMin: 40, skipInnerMax: 98);
+            AddTerrainBlendedEntryway(list, ox, oy, CastleWidth, isEastSide: false, brick, slab, WallID.StoneSlab);
+            AddTerrainBlendedEntryway(list, ox, oy, CastleWidth, isEastSide: true, brick, slab, WallID.StoneSlab);
+
             return list;
         }
 
         // =========================================================================
         // MEGABUILD #2: THE IMPERIAL ROMAN COLOSSEUM BOSS ARENA (184x54!)
-        // Replaces plain boring Spawn arena platforms right above Spawn while keeping Magic Storage 100% untouched!
+        // Relocates any accidental Space-layer copy, sweeps ALL uneven Spawn platforms,
+        // and builds majestically right above Spawn (strictly shielding Magic Storage & Imperial Castle!)
         // =========================================================================
 
         public bool QueueRomanColosseumArena(Player owner, string assigneeName = "")
@@ -981,7 +1235,10 @@ namespace CalamityGuildAI19
 
             WorldBiomeLocator.EnsureScanned();
             int spawnX = Main.spawnTileX;
-            int ox = Math.Clamp(spawnX - ColosseumWidth / 2, 70, Main.maxTilesX - ColosseumWidth - 70);
+            // Anchor cleanly right West of Imperial Castle (covering Kirito's Spawn with ZERO Castle overlap!)
+            int ox = (CastleBounds.Width > 0 && CastleBounds.X > spawnX - 30)
+                ? Math.Clamp(CastleBounds.X - ColosseumWidth - 6, 70, Main.maxTilesX - ColosseumWidth - 70)
+                : Math.Clamp(spawnX - ColosseumWidth / 2, 70, Main.maxTilesX - ColosseumWidth - 70);
 
             int minSurfY = WorldBiomeLocator.FindSurfaceY(spawnX);
             int highestProtectedY = minSurfY;
@@ -991,7 +1248,7 @@ namespace CalamityGuildAI19
                 if (sy < minSurfY) minSurfY = sy;
 
                 // Keep Colosseum Tier 1 cleanly ABOVE Kirito's Magic Storage & Chests!
-                for (int y = Math.Max(70, sy - 38); y <= sy; y++)
+                for (int y = Math.Max(120, sy - 38); y <= sy; y++)
                 {
                     if (IsMagicStorageOrContainerProtected(x, y, 4))
                     {
@@ -1001,9 +1258,9 @@ namespace CalamityGuildAI19
                 }
             }
 
-            int oy = Math.Clamp(Math.Min(minSurfY - 12, highestProtectedY - 7), 130, Main.maxTilesY - 90);
-            if (oy - ColosseumHeight < 58)
-                return false;
+            int oy = Math.Clamp(Math.Min(minSurfY - 12, highestProtectedY - 7), 360, Main.maxTilesY - 90);
+            if (oy - ColosseumHeight < 220)
+                oy = Math.Max(oy, 360);
 
             // Withdraw real arena buffs from Magic Storage (Campfires, Heart Lanterns, Stars, Bast Statues, Honey Buckets)
             var reservedBuffs = new Dictionary<int, int>();
@@ -1022,7 +1279,53 @@ namespace CalamityGuildAI19
             }
             catch { }
 
-            List<GuildArchitectSystem.BuildAction> actions = GenerateRomanColosseumBlueprint(ox, oy, reservedBuffs);
+            var actions = new List<GuildArchitectSystem.BuildAction>(9600);
+
+            // If an old Space-layer Colosseum exists at Y < 350, completely demolish it & its long hanging stilts FIRST!
+            if (ColosseumBounds.Width > 0 && ColosseumBounds.Y < 350)
+            {
+                int oldX0 = Math.Max(50, ColosseumBounds.X - 6);
+                int oldX1 = Math.Min(Main.maxTilesX - 50, ColosseumBounds.Right + 6);
+                int oldY0 = Math.Max(50, ColosseumBounds.Y - 8);
+                int oldY1 = Math.Min(355, ColosseumBounds.Bottom + 42);
+                for (int y = oldY0; y <= oldY1; y++)
+                {
+                    for (int x = oldX0; x <= oldX1; x++)
+                    {
+                        if (!CanSafelyEditTile(x, y)) continue;
+                        Tile t = Framing.GetTileSafely(x, y);
+                        if (t.HasTile && (t.TileType == TileID.Cloud || t.TileType == TileID.RainCloud))
+                            continue;
+                        if (t.HasTile) AddClearTile(actions, "Removing Space Colosseum", x, y);
+                        if (t.WallType > 0) AddClearWall(actions, "Removing Space Colosseum", x, y);
+                    }
+                }
+            }
+
+            // Sweep ALL ugly old uneven wooden Spawn platforms & stray torches across Spawn (strictly sparing Castle, Observatory & Magic Storage!)
+            int sweepX0 = Math.Max(60, Math.Min(ox - 50, spawnX - 180));
+            int sweepX1 = Math.Min(Main.maxTilesX - 60, Math.Max(ox + ColosseumWidth + 20, (CastleBounds.Width > 0 ? CastleBounds.X - 2 : spawnX + 180)));
+            int sweepY0 = Math.Max(ObservatoryBounds.Width > 0 ? ObservatoryBounds.Bottom + 4 : 360, oy - ColosseumHeight - 14);
+            int sweepY1 = Math.Min(Main.maxTilesY - 70, oy + 14);
+            for (int y = sweepY0; y <= sweepY1; y++)
+            {
+                for (int x = sweepX0; x <= sweepX1; x++)
+                {
+                    if (!CanSafelyEditTile(x, y)) continue;
+                    if (ContainsPad(CastleBounds, x, y, 2) || ContainsPad(ObservatoryBounds, x, y, 3)) continue;
+                    Tile t = Framing.GetTileSafely(x, y);
+                    if (!t.HasTile) continue;
+                    if (t.WallType > 0 && Main.wallHouse[t.WallType]) continue;
+                    int tt = t.TileType;
+                    if (tt == TileID.Platforms || tt == TileID.Torches || tt == TileID.Campfire ||
+                        tt == TileID.HangingLanterns || tt == TileID.Rope || tt == TileID.VineRope || tt == TileID.SilkRope)
+                    {
+                        AddClearTile(actions, "Sweeping Old Platforms", x, y);
+                    }
+                }
+            }
+
+            actions.AddRange(GenerateRomanColosseumBlueprint(ox, oy, reservedBuffs));
             if (actions.Count == 0)
                 return false;
 
@@ -1052,25 +1355,36 @@ namespace CalamityGuildAI19
                     if (ShowChat())
                     {
                         Main.NewText(
-                            "[MEGA ARCHITECT] " + who + " & the SAO Guild replaced the plain platforms with THE IMPERIAL ROMAN COLOSSEUM BOSS ARENA (184x54)!",
+                            "[MEGA ARCHITECT] " + who + " & the SAO Guild rebuilt THE IMPERIAL ROMAN COLOSSEUM BOSS ARENA (184x54) cleanly above Spawn!",
                             MegaChatColor);
                     }
-                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ColosseumWidth / 2, oy - 22, "RomanColosseum", "Imperial Roman Colosseum Arena", manual: false, widthTiles: 165, heightTiles: 70);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ColosseumWidth / 2, oy - 22, "RomanColosseum", "Imperial Roman Colosseum Arena", manual: true, widthTiles: 165, heightTiles: 70);
                 });
         }
 
         private static List<GuildArchitectSystem.BuildAction> GenerateRomanColosseumBlueprint(int ox, int oy, Dictionary<int, int> buffs)
         {
-            var list = new List<GuildArchitectSystem.BuildAction>(7200);
-            int sand = TileID.SmoothSandstone;
-            int sBrick = TileID.SandstoneBrick;
+            var list = new List<GuildArchitectSystem.BuildAction>(8400);
+            int slab = TileID.StoneSlab;
+            int brick = TileID.GrayBrick;
             int marble = TileID.MarbleBlock;
-            int sCol = TileID.SandstoneColumn;
-            int mCol = TileID.MarbleColumn;
-            int gold = TileID.GoldBrick;
+            int leaf = TileID.LeafBlock;
+            int sand = TileID.SmoothSandstone;
+            int cx = ColosseumWidth / 2; // 92
+
+            // =========================================================================
+            // HANGING GARDENS OF AINCRAD — 4-TIER AQUEDUCT WATERFALL RUINS BOSS ARENA (184x54!)
+            // Inspired by the Hanging Gardens Aqueduct Ruins design:
+            //   - Soaring Central Sky-Aqueduct Waterfall Chalice Spire pouring TWIN shimmering waterfalls
+            //     cleanly down through ALL 4 combat decks into a Tiered Marble Oasis Altar!
+            //   - Twin Outer Flank Waterfall Fountain Towers pouring curtain waterfalls down both edges!
+            //   - Actuated vine-wrapped stone ruin pillars, weathered broken arches & lush leaf overgrowth
+            //     (100% actuated = ZERO boss-fight collision snagging!)
+            //   - 4 wide unobstructed combat decks with intermittent wrought-iron fences, torches & real Arena Buffs!
+            // =========================================================================
 
             // --- PHASE 1: CLEAR OLD PLAIN BORING WOOD ARENA PLATFORMS & SCRAPS (NEVER TOUCHES MAGIC STORAGE!) ---
-            for (int dy = -ColosseumHeight; dy <= 3; dy++)
+            for (int dy = -ColosseumHeight - 4; dy <= 3; dy++)
             {
                 for (int dx = -16; dx <= ColosseumWidth + 16; dx++)
                 {
@@ -1089,161 +1403,220 @@ namespace CalamityGuildAI19
                 }
             }
 
-            // --- PHASE 2: GRAND ROMAN COLONNADE FLANKS (LEFT dx=0..22 & RIGHT dx=161..183, 38 TILES TALL!) ---
-            // Curved stepped Amphitheater outer profile + 3 stories of Roman Arches (Actuated columns = zero fight snag!)
-            for (int side = 0; side < 2; side++)
+            int[] tierYs = new int[] { oy, oy - 13, oy - 26, oy - 39 };
+
+            // --- PHASE 2: SOARING CENTRAL SKY-AQUEDUCT WATERFALL CHALICE SPIRE (dx = cx, rising to dy = -52!) ---
+            // Central 4-tile-wide vine-wrapped stone ruin pillar (100% actuated so players fly straight through!)
+            for (int dy = 14; dy >= -49; dy--)
             {
-                bool isLeft = side == 0;
-                int xStart = isLeft ? 0 : (ColosseumWidth - 23);
-                int xEnd = isLeft ? 22 : (ColosseumWidth - 1);
-
-                // Heavy Marble/Sandstone Colosseum Plinth & Supporting Foundation Columns down to ground
-                for (int dx = xStart; dx <= xEnd; dx++)
-                    AddTile(list, "Colosseum Flanks", ox + dx, oy, (dx % 3 == 0) ? marble : sBrick);
-
-                int[] supportXs = isLeft ? new int[] { 1, 10, 21 } : new int[] { ColosseumWidth - 22, ColosseumWidth - 11, ColosseumWidth - 2 };
-                for (int si = 0; si < supportXs.Length; si++)
+                int ty = oy + dy;
+                if (dy > 0)
                 {
-                    int sx = ox + supportXs[si];
-                    for (int d = 1; d <= 36; d++)
+                    Tile ft = Framing.GetTileSafely(ox + cx, ty);
+                    if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType]) continue;
+                }
+                for (int w = -2; w <= 1; w++)
+                {
+                    int pt = ((Math.Abs(dy) + Math.Abs(w)) % 3 == 0) ? slab : brick;
+                    AddTile(list, "Central Aqueduct Spire", ox + cx + w, ty, pt);
+                    AddActuate(list, "Central Aqueduct Spire", ox + cx + w, ty);
+                }
+                // Lush organic leaf vines spiraling gently up the central spire!
+                int vineSide = ((Math.Abs(dy) / 5) % 2 == 0) ? -3 : 2;
+                if (dy <= -1 && dy >= -46 && (Math.Abs(dy) % 3 != 0))
+                {
+                    AddTile(list, "Hanging Vines", ox + cx + vineSide, ty, leaf);
+                    AddActuate(list, "Hanging Vines", ox + cx + vineSide, ty);
+                }
+            }
+            // Grand Flared Sky-Aqueduct Chalice Basin atop the Central Spire (dy = -50..-53, filled with glowing water!)
+            for (int dx = -8; dx <= 7; dx++)
+            {
+                int rimY = (Math.Abs(dx) >= 6) ? -52 : ((Math.Abs(dx) >= 4) ? -51 : -50);
+                AddTile(list, "Aqueduct Chalice", ox + cx + dx, oy + rimY, (Math.Abs(dx) % 2 == 0) ? sand : marble);
+                AddActuate(list, "Aqueduct Chalice", ox + cx + dx, oy + rimY);
+                if (Math.Abs(dx) <= 5)
+                    AddTile(list, "Aqueduct Chalice", ox + cx + dx, oy - 52, TileID.Waterfall);
+            }
+            AddTile(list, "Aqueduct Chalice", ox + cx - 1, oy - 53, TileID.DiamondGemspark);
+            AddTile(list, "Aqueduct Chalice", ox + cx, oy - 53, TileID.DiamondGemspark);
+
+            // Twin Shimmering Curtain Waterfalls pouring all the way down from the Central Chalice (dx = cx-8 & cx+7, dy = -52..+4)!
+            int[] centralFalls = new int[] { cx - 8, cx + 7 };
+            for (int fi = 0; fi < centralFalls.Length; fi++)
+            {
+                int fx = ox + centralFalls[fi];
+                for (int dy = -51; dy <= 4; dy++)
+                {
+                    AddTile(list, "Aqueduct Waterfalls", fx, oy + dy, TileID.Waterfall);
+                    AddActuate(list, "Aqueduct Waterfalls", fx, oy + dy);
+                }
+            }
+
+            // --- PHASE 3: TWIN OUTER FLANK WATERFALL FOUNTAIN TOWERS (dx = 1..5 & dx = W-6..W-2, rising to dy = -48!) ---
+            int[] outerTowerXs = new int[] { 2, ColosseumWidth - 5 };
+            for (int ti = 0; ti < 2; ti++)
+            {
+                bool isLeft = ti == 0;
+                int tx0 = outerTowerXs[ti];
+                for (int dy = 24; dy >= -46; dy--)
+                {
+                    int ty = oy + dy;
+                    if (dy > 0)
                     {
-                        int fy = oy + d;
-                        if (fy >= Main.maxTilesY - 50) break;
-                        if (!CanSafelyEditTile(sx, fy)) break;
-                        Tile ft = Framing.GetTileSafely(sx, fy);
-                        if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType])
-                            break;
-                        AddTile(list, "Colosseum Piers", sx, fy, sCol);
-                        AddActuate(list, "Colosseum Piers", sx, fy);
+                        Tile ft = Framing.GetTileSafely(ox + tx0 + 1, ty);
+                        if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType]) continue;
+                    }
+                    for (int w = 0; w <= 2; w++)
+                    {
+                        AddTile(list, "Outer Aqueduct Towers", ox + tx0 + w, ty, (dy % 2 == 0) ? slab : brick);
+                        AddActuate(list, "Outer Aqueduct Towers", ox + tx0 + w, ty);
+                    }
+                    if (dy <= -2 && dy >= -42 && Math.Abs(dy) % 4 < 2)
+                    {
+                        int vx = isLeft ? (tx0 - 1) : (tx0 + 3);
+                        AddTile(list, "Hanging Vines", ox + vx, ty, leaf);
+                        AddActuate(list, "Hanging Vines", ox + vx, ty);
                     }
                 }
-
-                // 3-Story Arched Sandstone Colosseum Wall (dy = -1..-38) with Stepped Spectator Seating facing inward!
-                for (int story = 0; story < 3; story++)
+                // Flared rooftop fountain spout & outer curtain waterfall pouring down!
+                int spoutDir = isLeft ? 1 : -1;
+                for (int s = -2; s <= 3; s++)
                 {
-                    int yBase = -story * 12;
-                    int yTop = yBase - 12;
+                    AddTile(list, "Outer Aqueduct Towers", ox + tx0 + 1 + s * spoutDir, oy - 47, (s % 2 == 0) ? sand : marble);
+                    AddActuate(list, "Outer Aqueduct Towers", ox + tx0 + 1 + s * spoutDir, oy - 47);
+                }
+                int fallX = ox + (isLeft ? (tx0 + 3) : (tx0 - 1));
+                for (int dy = -46; dy <= 6; dy++)
+                {
+                    AddTile(list, "Aqueduct Waterfalls", fallX, oy + dy, TileID.Waterfall);
+                    AddActuate(list, "Aqueduct Waterfalls", fallX, oy + dy);
+                }
+            }
 
-                    // Horizontal cornice ledge between stories (platforms on inner half so you can jump/fly right through!)
-                    for (int dx = xStart; dx <= xEnd; dx++)
+            // --- PHASE 4: ACTUATED OVERGROWN RUIN COLONNADE PILLARS & BROKEN STONE ARCHES BETWEEN DECKS! ---
+            // Creates the iconic weathered Hanging Gardens silhouette behind the combat decks (100% walk/fly-through!)
+            int[] ruinCols = new int[] { 22, 42, 62, 121, 141, 161 };
+            for (int ci = 0; ci < ruinCols.Length; ci++)
+            {
+                int rx = ox + ruinCols[ci];
+                int topDeck = (ci == 1 || ci == 4) ? 2 : ((ci == 0 || ci == 5) ? 3 : 1);
+                int maxUp = (topDeck == 3) ? -38 : ((topDeck == 2) ? -25 : -12);
+                for (int dy = 20; dy >= maxUp; dy--)
+                {
+                    if (dy > 0)
                     {
-                        int distFromOuter = isLeft ? dx : (ColosseumWidth - 1 - dx);
-                        if (story == 2 && distFromOuter > 14) continue; // Iconic stepped Roman tier silhouette!
-                        if (story == 1 && distFromOuter > 18) continue;
-                        AddTile(list, "Colosseum Arches", ox + dx, oy + yTop, (distFromOuter <= 5) ? sand : TileID.Platforms);
+                        Tile ft = Framing.GetTileSafely(rx, oy + dy);
+                        if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType]) continue;
                     }
-
-                    // Arched background walls + actuated Sandstone pillars (completely walkable/flyable!)
-                    for (int dy = yBase - 1; dy >= yTop + 1; dy--)
+                    // Organic weathered gaps near pillar tops so it feels like ancient ruins!
+                    if (dy <= maxUp + 3 && ci % 2 == 1) continue;
+                    int pWidth = (ci % 2 == 0) ? 2 : 1;
+                    for (int pw = 0; pw < pWidth; pw++)
                     {
-                        for (int dx = xStart + 1; dx <= xEnd - 1; dx++)
+                        AddTile(list, "Ruin Pillars", rx + pw, oy + dy, ((dy + pw) % 3 == 0) ? slab : brick);
+                        AddActuate(list, "Ruin Pillars", rx + pw, oy + dy);
+                    }
+                }
+                // Crumbled hanging corbel ledges under each deck along the ruin pillars!
+                for (int ti = 1; ti < tierYs.Length; ti++)
+                {
+                    int ty = tierYs[ti];
+                    if (ty < oy + maxUp - 1) continue;
+                    for (int s = -3; s <= 4; s++)
+                    {
+                        int drop = (Math.Abs(s) <= 1) ? 2 : 1;
+                        for (int dd = 1; dd <= drop; dd++)
                         {
-                            int distFromOuter = isLeft ? dx : (ColosseumWidth - 1 - dx);
-                            if (story == 2 && distFromOuter > 13) continue;
-                            if (story == 1 && distFromOuter > 17) continue;
-
-                            int localMod = distFromOuter % 6;
-                            bool isArchOpening = localMod >= 2 && localMod <= 4 && dy > yTop + 2 && dy < yBase;
-                            int wt = isArchOpening ? WallID.IronFence : ((dy == yBase - 1) ? WallID.MarbleBlock : WallID.SmoothSandstone);
-                            AddWall(list, "Colosseum Facade", ox + dx, oy + dy, wt);
-
-                            // Actuated foreground Roman pilasters every 6 tiles!
-                            if (localMod == 0)
-                            {
-                                AddTile(list, "Colosseum Arches", ox + dx, oy + dy, (story == 2) ? mCol : sCol);
-                                AddActuate(list, "Colosseum Arches", ox + dx, oy + dy);
-                            }
+                            AddTile(list, "Ruin Corbels", rx + s, ty + dd, (s % 2 == 0) ? slab : brick);
+                            AddActuate(list, "Ruin Corbels", rx + s, ty + dd);
                         }
                     }
+                    AddTile(list, "Hanging Vines", rx - 1, ty + 1, leaf);
+                    AddActuate(list, "Hanging Vines", rx - 1, ty + 1);
                 }
-
-                // Rooftop Imperial Gold Trim + Blazing Flame Braziers!
-                int brazierX = isLeft ? 6 : (ColosseumWidth - 7);
-                for (int dx = brazierX - 2; dx <= brazierX + 2; dx++)
-                    AddTile(list, "Flame Braziers", ox + dx, oy - 37, gold);
-                AddObj(list, "Flame Braziers", ox + brazierX - 1, oy - 39, TileID.Campfire, 0, 1);
-
-                // Fluttering Crimson & Gold Roman Banners along the inner spectator decks
-                int banX = isLeft ? 15 : (ColosseumWidth - 16);
-                AddObj(list, "Roman Banners", ox + banX, oy - 11, TileID.Banners, 0, 1);
-                AddObj(list, "Roman Banners", ox + banX, oy - 23, TileID.Banners, 1, 1);
-                AddObj(list, "Roman Banners", ox + (isLeft ? 9 : ColosseumWidth - 10), oy - 35, TileID.Banners, 2, 1);
             }
 
-            // --- PHASE 3: GRAND ACTUATED TRIUMPHAL ARCH BACKGROUND COLONNADE ACROSS THE ARENA FLOOR ---
-            // Creates jaw-dropping Roman aqueduct/colosseum arches behind the fight while 100% actuated (ZERO collision!)
-            for (int dx = 24; dx <= ColosseumWidth - 25; dx++)
+            // Central Stepped Marble Oasis Altar Pavilion & Cozy Buff Station Gazebo on Deck 1 (actuated!)
+            for (int dx = -14; dx <= 13; dx++)
             {
-                int m = (dx - 24) % 16;
-                if (m == 0 || m == 1)
-                {
-                    for (int dy = -1; dy >= -13; dy--)
-                    {
-                        AddTile(list, "Triumphal Pillars", ox + dx, oy + dy, (m == 0) ? mCol : sCol);
-                        AddActuate(list, "Triumphal Pillars", ox + dx, oy + dy);
-                    }
-                }
-                // Curved triumphal arch crown spanning between pillars at dy = -12..-14 (actuated!)
-                if (m >= 2 && m <= 14)
-                {
-                    int distMid = Math.Abs(m - 8);
-                    int archY = distMid <= 2 ? -14 : (distMid <= 4 ? -13 : -12);
-                    AddTile(list, "Triumphal Pillars", ox + dx, oy + archY, marble);
-                    AddActuate(list, "Triumphal Pillars", ox + dx, oy + archY);
-                }
-                // Decorative low marble wall trim along bottom parapet (dy = -1..-2)
-                AddWall(list, "Arena Parapet", ox + dx, oy - 1, WallID.MarbleBlock);
-                AddWall(list, "Arena Parapet", ox + dx, oy - 2, WallID.IronFence);
+                int archY = (Math.Abs(dx) <= 6) ? -4 : -2;
+                AddTile(list, "Oasis Altar", ox + cx + dx, oy + archY, (Math.Abs(dx) % 2 == 0) ? sand : marble);
+                AddActuate(list, "Oasis Altar", ox + cx + dx, oy + archY);
             }
+            // Cozy Teal-Roof Arena Buff Gazebo on Deck 1 East-of-Center (just like the Buff Arena inspo!)
+            int gzX = ox + cx + 22;
+            for (int dx = -6; dx <= 6; dx++) AddTile(list, "Buff Gazebo", gzX + dx, oy, marble);
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                AddTile(list, "Buff Gazebo", gzX - 5, oy + dy, TileID.MarbleColumn);
+                AddActuate(list, "Buff Gazebo", gzX - 5, oy + dy);
+                AddTile(list, "Buff Gazebo", gzX + 5, oy + dy, TileID.MarbleColumn);
+                AddActuate(list, "Buff Gazebo", gzX + 5, oy + dy);
+            }
+            for (int dx = -7; dx <= 7; dx++) AddTile(list, "Buff Gazebo", gzX + dx, oy - 7, TileID.BlueDynastyShingles);
+            for (int dx = -5; dx <= 5; dx++) AddTile(list, "Buff Gazebo", gzX + dx, oy - 8, TileID.BlueDynastyShingles);
+            AddSlope(list, "Buff Gazebo", gzX - 7, oy - 7, 2);
+            AddSlope(list, "Buff Gazebo", gzX + 7, oy - 7, 1);
+            AddObj(list, "Buff Gazebo", gzX, oy - 6, TileID.HangingLanterns, 0, 1);
+            AddObj(list, "Buff Gazebo", gzX - 3, oy - 2, TileID.Tables, 0, 1);
+            AddObj(list, "Buff Gazebo", gzX + 2, oy - 2, TileID.Banners, 0, 1);
+            // Decorative hanging combat Banners beneath central & outer deck corbels!
+            int[] banXs = new int[] { 22, 42, 90, 93, 141, 161 };
+            for (int bi = 0; bi < banXs.Length; bi++)
+                AddObj(list, "Arena Banners", ox + banXs[bi], oy - 12, TileID.Banners, bi % 4, 1);
 
-            // --- PHASE 4: 4 WIDE UNOBSTRUCTED BOSS FIGHTING PLATFORM TIERS (dx = 19..164, 146 TILES WIDE!) ---
-            int[] tierYs = new int[] { oy, oy - 14, oy - 28, oy - 42 };
+            // --- PHASE 5: 4 WIDE UNOBSTRUCTED COMBAT PLATFORM TIERS + WROUGHT-IRON BALUSTRADES & TORCHES! ---
             for (int ti = 0; ti < tierYs.Length; ti++)
             {
                 int ty = tierYs[ti];
-                int padIn = (ti == 0) ? 23 : ((ti == 3) ? 14 : 18);
                 string phase = "Combat Deck " + (ti + 1);
-                for (int dx = padIn; dx <= ColosseumWidth - 1 - padIn; dx++)
+                for (int dx = 5; dx <= ColosseumWidth - 6; dx++)
                 {
                     AddTile(list, phase, ox + dx, ty, TileID.Platforms, 0);
-                    if (ti < 3 && dx % 20 == 10)
+                    // Intermittent weathered wrought-iron fence balustrades & lush moss tufts along the platform edges!
+                    int mod = dx % 18;
+                    if (mod >= 2 && mod <= 9)
+                        AddWall(list, "Arena Railings", ox + dx, ty - 1, WallID.WroughtIronFence);
+                    if (mod == 13)
                     {
-                        AddWall(list, "Arena Lighting", ox + dx, ty - 1, WallID.MarbleBlock);
+                        AddWall(list, "Arena Lighting", ox + dx, ty - 1, WallID.StoneSlab);
                         AddObj(list, "Arena Lighting", ox + dx, ty - 1, TileID.Torches, 0, 0);
                     }
                 }
             }
 
-            // --- PHASE 5: REAL ARENA BUFFS (CAMPFIRES, HEART LANTERNS, STARS, BAST STATUES & HONEY DIP POOLS!) ---
-            int[] bOffs = new int[] { 92, 56, 128, 36, 148 };
+            // --- PHASE 6: REAL ARENA BUFFS (CAMPFIRES, HEART LANTERNS, STARS, BAST STATUES & HONEY DIP POOLS!) ---
+            int[] bOffs = new int[] { 92, 54, 130, 30, 154 };
             int camps = buffs.TryGetValue(ItemID.Campfire, out int cc) ? cc : 0;
             for (int i = 0; i < camps && i < bOffs.Length; i++)
             {
                 int sx = ox + bOffs[i] - 1;
-                for (int b = 0; b < 3; b++) AddTile(list, "Arena Buffs", sx + b, oy, marble);
-                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 2, TileID.Campfire, 0, ItemID.Campfire));
+                int cTier = (i % 2 == 0) ? oy : (oy - 26);
+                for (int b = 0; b < 3; b++) AddTile(list, "Arena Buffs", sx + b, cTier, marble);
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, cTier - 2, TileID.Campfire, 0, ItemID.Campfire));
             }
             int hearts = buffs.TryGetValue(ItemID.HeartLantern, out int hc) ? hc : 0;
             for (int i = 0; i < hearts && i < 4; i++)
             {
                 int sx = ox + bOffs[i] - 5;
-                AddTile(list, "Arena Buffs", sx, oy - 14, marble);
-                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 13, TileID.HangingLanterns, 9, ItemID.HeartLantern));
+                AddTile(list, "Arena Buffs", sx, oy - 13, marble);
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 12, TileID.HangingLanterns, 9, ItemID.HeartLantern));
             }
             int stars = buffs.TryGetValue(ItemID.StarinaBottle, out int sc) ? sc : 0;
             for (int i = 0; i < stars && i < 4; i++)
             {
                 int sx = ox + bOffs[i] + 5;
-                AddTile(list, "Arena Buffs", sx, oy - 14, marble);
-                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 13, TileID.HangingLanterns, 7, ItemID.StarinaBottle));
+                AddTile(list, "Arena Buffs", sx, oy - 13, marble);
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 12, TileID.HangingLanterns, 7, ItemID.StarinaBottle));
             }
             int basts = buffs.TryGetValue(ItemID.CatBast, out int bc) ? bc : 0;
             for (int i = 0; i < basts && i < 3; i++)
             {
                 int sx = ox + bOffs[i];
-                AddTile(list, "Arena Buffs", sx, oy - 14, marble);
-                AddTile(list, "Arena Buffs", sx + 1, oy - 14, marble);
-                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 17, TileID.CatBast, 0, ItemID.CatBast));
+                AddTile(list, "Arena Buffs", sx, oy - 13, marble);
+                AddTile(list, "Arena Buffs", sx + 1, oy - 13, marble);
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceBuffItem, "Arena Buffs", sx, oy - 16, TileID.CatBast, 0, ItemID.CatBast));
             }
 
             // 2 Marble-Rimmed Shallow Honey Dip Pools on Combat Deck 1
@@ -1309,17 +1682,191 @@ namespace CalamityGuildAI19
                 (pOwner, who) =>
                 {
                     CelestialObservatoryBuilt = true;
+                    ObservatoryLitAndRail = true;
                     SaveMegaJsonMirror();
                     int moved = RelocateHomelessIntoMegaRooms(roomCenters);
                     if (ShowChat())
                     {
                         Main.NewText(
-                            "[MEGA ARCHITECT] " + who + " completed THE CELESTIAL ASTRONOMY OBSERVATORY & WIZARD SPIRE (92x66) in the sky above Base!" +
+                            "[MEGA ARCHITECT] " + who + " completed THE CELESTIAL ASTRONOMY OBSERVATORY & SKY-RAIL EXPRESS (92x66)!" +
                             (moved > 0 ? (" (" + moved + " scholars moved in!)") : ""),
                             MegaChatColor);
                     }
-                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ObservatoryWidth / 2, skyY - 22, "CelestialObservatory", "Celestial Astronomy Observatory", manual: false, widthTiles: 110, heightTiles: 74);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ObservatoryWidth / 2, skyY - 22, "CelestialObservatory", "Celestial Astronomy Observatory", manual: true, widthTiles: 110, heightTiles: 74);
                 });
+        }
+
+        /// <summary>
+        /// Brightens EVERY floor & glass dome of the existing Celestial Observatory with Chandeliers, Candelabras,
+        /// Floor Lamps, Starlight Gemspark & Royal Scholar Furniture AND constructs a 45-degree Minecart Sky-Rail Express
+        /// + Glowing Cloud Stepping Terraces from Home Base straight up onto the floating sky island (ZERO ugly ropes)!
+        /// </summary>
+        public bool QueueObservatoryPolishAndSkyRail(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("mega_observatory_rail") || ObservatoryBounds.Width <= 0)
+                return false;
+
+            int ox = ObservatoryBounds.X + 2;
+            int oy = ObservatoryBounds.Y + 56;
+            var actions = new List<GuildArchitectSystem.BuildAction>(1800);
+
+            AddObservatoryWarmLightingAndDecor(actions, ox, oy);
+            AddObservatorySkyRailAndCloudTerraces(actions, ox, oy);
+
+            string builderPref = !string.IsNullOrWhiteSpace(assigneeName) ? assigneeName : "Alice";
+            return arch.QueueExternalProject(
+                owner,
+                "mega_observatory_rail",
+                "megabuild",
+                "Observatory Bright Lighting & 45-Deg Sky-Rail Express",
+                builderPref,
+                ox + 16,
+                oy + 12,
+                actions,
+                null,
+                (pOwner, who) =>
+                {
+                    ObservatoryLitAndRail = true;
+                    SaveMegaJsonMirror();
+                    if (ShowChat())
+                        Main.NewText("[MEGA ARCHITECT] " + who + " illuminated the Celestial Observatory & built the 45-Deg Minecart Sky-Rail Express + Cloud Terraces up to the sky island!", MegaChatColor);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ObservatoryWidth / 2, oy - 18, "ObservatoryLit", "Celestial Observatory & Sky-Rail", manual: true, widthTiles: 120, heightTiles: 78);
+                });
+        }
+
+        private static void AddObservatoryWarmLightingAndDecor(List<GuildArchitectSystem.BuildAction> list, int ox, int oy)
+        {
+            // Brighten Central Tower Ground Hall (dx=29..63, dy=-1..-11) & Mezzanine (dy=-13..-23) & Glass Dome (dy=-25..-40)!
+            int[] centralChands = new int[] { 34, 46, 58 };
+            for (int i = 0; i < centralChands.Length; i++)
+            {
+                AddObj(list, "Observatory Lighting", ox + centralChands[i], oy - 11, TileID.Chandeliers, 0, 1);
+                AddObj(list, "Observatory Lighting", ox + centralChands[i], oy - 23, TileID.Chandeliers, 0, 1);
+            }
+            int[] centralLamps = new int[] { 31, 39, 53, 61 };
+            for (int i = 0; i < centralLamps.Length; i++)
+            {
+                AddObj(list, "Observatory Lighting", ox + centralLamps[i], oy - 3, TileID.Lamps, 0, 1);
+                AddObj(list, "Observatory Lighting", ox + centralLamps[i], oy - 15, TileID.Lamps, 0, 1);
+                AddObj(list, "Observatory Lighting", ox + centralLamps[i], oy - 27, TileID.Lamps, 0, 1);
+            }
+            // Royal Scholar Furniture & Candelabras in Central Observatory Hall
+            AddObj(list, "Observatory Decor", ox + 44, oy - 2, TileID.Pianos, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 35, oy - 5, TileID.GrandfatherClocks, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 55, oy - 4, TileID.Bookcases, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 37, oy - 14, TileID.Tables, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 38, oy - 15, TileID.Candelabras, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 54, oy - 14, TileID.Tables, 0, 1);
+            AddObj(list, "Observatory Decor", ox + 55, oy - 15, TileID.Candelabras, 0, 1);
+
+            // Radiant Starlight Gemspark Trim & Wall Torches inside the Glass Dome + Wings!
+            for (int dx = 32; dx <= 60; dx += 4)
+            {
+                AddTile(list, "Starlight Trim", ox + dx, oy - 24, TileID.DiamondGemspark);
+                AddObj(list, "Observatory Lighting", ox + dx, oy - 27, TileID.Torches, 5, 0); // Blue celestial torches
+            }
+            int[] wingXs = new int[] { 10, 16, 22, 27, 62, 68, 74, 80 };
+            for (int i = 0; i < wingXs.Length; i++)
+            {
+                AddObj(list, "Wing Lighting", ox + wingXs[i], oy - 5, TileID.Torches, 5, 0);
+                AddObj(list, "Wing Lighting", ox + wingXs[i], oy - 14, TileID.Torches, 5, 0);
+                AddObj(list, "Wing Lighting", ox + wingXs[i], oy - 3, TileID.Lamps, 0, 1);
+            }
+            // Outer sky deck glowing beacon lampposts
+            AddObj(list, "Deck Lamps", ox + 3, oy - 3, TileID.Lamps, 0, 1);
+            AddObj(list, "Deck Lamps", ox + ObservatoryWidth - 4, oy - 3, TileID.Lamps, 0, 1);
+        }
+
+        private static void AddObservatorySkyRailAndCloudTerraces(List<GuildArchitectSystem.BuildAction> list, int ox, int oy)
+        {
+            // Sweep a crisp 45-degree Minecart Sky-Rail Express diagonally down-and-West from Observatory West deck (ox, oy-1)
+            // straight down to a grand Marble Sky-Rail Boarding Station on natural Forest ground (cleanly avoiding Colosseum to the East!)
+            int curX = ox;
+            int curY = oy - 1;
+            int steps = 0;
+            int groundX = ox - 100;
+            int groundY = oy + 100;
+
+            // Level boarding deck connecting Observatory West porch onto the Sky-Rail
+            for (int dx = 0; dx <= 6; dx++)
+                AddTile(list, "Sky-Rail Express", ox + dx, oy - 1, TileID.MinecartTrack);
+
+            while (steps < 165 && curX > 85 && curY < Main.maxTilesY - 120)
+            {
+                int natY = WorldBiomeLocator.FindSurfaceY(curX) + 3;
+                if (curY >= natY - 2)
+                {
+                    groundX = curX;
+                    groundY = natY;
+                    break;
+                }
+
+                // Clear 4-tile sky corridor above the rail so nothing blocks the minecart ride!
+                for (int cy = curY - 4; cy <= curY - 1; cy++)
+                {
+                    Tile ct = Framing.GetTileSafely(curX, cy);
+                    if (ct.HasTile && (ct.WallType == 0 || !Main.wallHouse[ct.WallType]))
+                        AddClearTile(list, "Sky-Rail Express", curX, cy);
+                }
+
+                AddTile(list, "Sky-Rail Express", curX, curY, TileID.MinecartTrack);
+
+                // Every 14 tiles, sculpt a Glowing Floating Cloud Stepping Terrace + Marble Arch + Warm Floor Lamp!
+                if (steps > 6 && steps % 14 == 0)
+                {
+                    int platY = curY + 3;
+                    for (int px = curX - 5; px <= curX + 5; px++)
+                    {
+                        AddTile(list, "Cloud Terraces", px, platY, (Math.Abs(px - curX) <= 2) ? TileID.Sunplate : TileID.MarbleBlock);
+                        AddTile(list, "Cloud Terraces", px, platY + 1, TileID.Cloud);
+                        if (Math.Abs(px - curX) <= 3)
+                            AddTile(list, "Cloud Terraces", px, platY + 2, TileID.RainCloud);
+                    }
+                    AddTile(list, "Cloud Terraces", curX, platY + 1, TileID.DiamondGemspark);
+                    AddObj(list, "Cloud Terraces", curX - 4, platY - 3, TileID.Lamps, 0, 1);
+                    AddObj(list, "Cloud Terraces", curX + 4, platY - 3, TileID.Lamps, 0, 1);
+                }
+
+                curX--;
+                curY++;
+                steps++;
+            }
+
+            // Build the Grand Marble & Gold Sky-Rail Boarding Station Pavilion on natural Forest ground at (groundX, groundY)!
+            for (int dx = -10; dx <= 8; dx++)
+            {
+                int sx = groundX + dx;
+                AddTile(list, "Sky-Rail Station", sx, groundY, (dx % 3 == 0) ? TileID.GoldBrick : TileID.MarbleBlock);
+                AddTile(list, "Sky-Rail Station", sx, groundY + 1, TileID.StoneSlab);
+                for (int cy = groundY - 8; cy <= groundY - 1; cy++)
+                {
+                    Tile ct = Framing.GetTileSafely(sx, cy);
+                    if (ct.HasTile && (ct.WallType == 0 || !Main.wallHouse[ct.WallType]))
+                        AddClearTile(list, "Sky-Rail Station", sx, cy);
+                }
+                if (dx >= -6 && dx <= 4)
+                    AddTile(list, "Sky-Rail Station", sx, groundY - 1, TileID.MinecartTrack);
+            }
+            // Actuated Station Pillars + Imperial Curved Canopy Roof
+            int[] stCols = new int[] { -8, 6 };
+            for (int c = 0; c < stCols.Length; c++)
+            {
+                for (int dy = -1; dy >= -7; dy--)
+                {
+                    AddTile(list, "Sky-Rail Station", groundX + stCols[c], groundY + dy, TileID.MarbleColumn);
+                    AddActuate(list, "Sky-Rail Station", groundX + stCols[c], groundY + dy);
+                }
+            }
+            for (int dx = -9; dx <= 7; dx++)
+                AddTile(list, "Sky-Rail Station", groundX + dx, groundY - 8, TileID.BlueDynastyShingles);
+            for (int dx = -6; dx <= 4; dx++)
+                AddTile(list, "Sky-Rail Station", groundX + dx, groundY - 9, TileID.GoldBrick);
+            AddObj(list, "Sky-Rail Station", groundX - 1, groundY - 7, TileID.Chandeliers, 0, 1);
+            AddObj(list, "Sky-Rail Station", groundX - 7, groundY - 3, TileID.Lamps, 0, 1);
+            AddObj(list, "Sky-Rail Station", groundX + 5, groundY - 3, TileID.Lamps, 0, 1);
         }
 
         private static List<GuildArchitectSystem.BuildAction> GenerateObservatoryBlueprint(int ox, int oy, List<Point> roomCenters)
@@ -1487,12 +2034,16 @@ namespace CalamityGuildAI19
             for (int dy = 1; dy <= 8; dy++)
                 AddTile(list, "Spire Beacon", ox + cx, domeCenterY - domeRadius - dy, (dy == 8) ? TileID.DiamondGemspark : gold);
 
+            AddObservatoryWarmLightingAndDecor(list, ox, oy);
+            AddObservatorySkyRailAndCloudTerraces(list, ox, oy);
+
             return list;
         }
 
         // =========================================================================
         // MEGABUILD #4: GRAND CRYSTAL BOTANICAL CONSERVATORY (104x36!)
-        // Triple-Arch Victorian Glass Dome Palace + 160+ Herb Planter Boxes + Courtyard Fountain + 4 NPC Suites!
+        // Relocates any accidental Space-layer copy & old tiny SkyHouse, then builds on natural Forest ground
+        // with full Khaios terrain-blended entryways, 160+ Herb Planters, Marble Fountain & 4 Bright Garden Suites!
         // =========================================================================
 
         public bool QueueCrystalConservatory(Player owner, string assigneeName = "")
@@ -1504,11 +2055,43 @@ namespace CalamityGuildAI19
                 return false;
 
             WorldBiomeLocator.EnsureScanned();
+            Rectangle oldSkyCn = (ConservatoryBounds.Width > 0 && ConservatoryBounds.Y < 350) ? ConservatoryBounds : Rectangle.Empty;
+            if (oldSkyCn.Width > 0)
+                ConservatoryBounds = Rectangle.Empty; // Clear stale space bounds before site scan!
+
             if (!TryFindConservatorySite(out int ox, out int oy))
+            {
+                if (oldSkyCn.Width > 0) ConservatoryBounds = oldSkyCn;
                 return false;
+            }
+
+            var actions = new List<GuildArchitectSystem.BuildAction>(6200);
+
+            // Clean up old Space-layer Conservatory + tiny old yellow-roof SkyHouse beside it (relocating NPCs safely first!)
+            if (oldSkyCn.Width > 0)
+            {
+                int cleanX0 = Math.Max(50, oldSkyCn.X - 88);
+                int cleanX1 = Math.Min(Main.maxTilesX - 50, oldSkyCn.Right + 8);
+                int cleanY0 = Math.Max(50, oldSkyCn.Y - 10);
+                int cleanY1 = Math.Min(340, oldSkyCn.Bottom + 30);
+                RelocateNpcsOutOfBox(cleanX0, cleanY0, cleanX1, cleanY1);
+                for (int y = cleanY0; y <= cleanY1; y++)
+                {
+                    for (int x = cleanX0; x <= cleanX1; x++)
+                    {
+                        if (!CanSafelyEditTile(x, y)) continue;
+                        if (ContainsPad(ObservatoryBounds, x, y, 4)) continue;
+                        Tile t = Framing.GetTileSafely(x, y);
+                        if (t.HasTile && (t.TileType == TileID.Cloud || t.TileType == TileID.RainCloud))
+                            continue;
+                        if (t.HasTile) AddClearTile(actions, "Removing Space Conservatory", x, y);
+                        if (t.WallType > 0) AddClearWall(actions, "Removing Space Conservatory", x, y);
+                    }
+                }
+            }
 
             var roomCenters = new List<Point>();
-            List<GuildArchitectSystem.BuildAction> actions = GenerateConservatoryBlueprint(ox, oy, roomCenters);
+            actions.AddRange(GenerateConservatoryBlueprint(ox, oy, roomCenters));
             if (actions.Count == 0)
                 return false;
 
@@ -1533,11 +2116,11 @@ namespace CalamityGuildAI19
                     if (ShowChat())
                     {
                         Main.NewText(
-                            "[MEGA ARCHITECT] " + who + " completed THE GRAND CRYSTAL BOTANICAL CONSERVATORY (104x36) with 160+ Herb Planters, Marble Fountain & 4 Garden Suites!" +
+                            "[MEGA ARCHITECT] " + who + " completed THE GRAND CRYSTAL BOTANICAL CONSERVATORY (104x36) on natural ground with sloped entryways, 160+ Herb Planters & 4 Garden Suites!" +
                             (moved > 0 ? (" (" + moved + " villagers moved in!)") : ""),
                             MegaChatColor);
                     }
-                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ConservatoryWidth / 2, oy - 14, "CrystalConservatory", "Grand Crystal Botanical Conservatory", manual: false, widthTiles: 118, heightTiles: 56);
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + ConservatoryWidth / 2, oy - 14, "CrystalConservatory", "Grand Crystal Botanical Conservatory", manual: true, widthTiles: 118, heightTiles: 56);
                 });
         }
 
@@ -1728,12 +2311,594 @@ namespace CalamityGuildAI19
                 AddActuate(list, "Atrium Fountain", ox + 52, oy + dy);
             }
 
-            // Hanging Crystal Chandeliers under the Dome
+            // Hanging Crystal Chandeliers under the Dome + Universal Terrain Blending!
             int[] chXs = new int[] { 38, 52, 66 };
             for (int i = 0; i < chXs.Length; i++)
                 AddObj(list, "Atrium Lighting", ox + chXs[i], oy - 22, TileID.Chandeliers, 0, 1);
 
+            AddSolidFoundationSkirt(list, ox, oy, ConservatoryWidth, marble, slab);
+            AddTerrainBlendedEntryway(list, ox, oy, ConservatoryWidth, isEastSide: false, marble, slab, WallID.MarbleBlock);
+            AddTerrainBlendedEntryway(list, ox, oy, ConservatoryWidth, isEastSide: true, marble, slab, WallID.MarbleBlock);
+
             return list;
+        }
+
+        // =========================================================================
+        // MEGABUILD #5: GRAND YGGDRASIL WORLD-TREE HOUSE HOTEL (112x86 — 14 COZY SUITES!)
+        // Sweeping Living-Wood World-Tree integrated with Grand Aincrad Imperial framing:
+        // Flared Roots gripping hills, Arched Root Lobby, Carved Trunk Spiral Core, 5 Sculpted Leaf Canopy Clusters,
+        // Hanging Branch Sky-Bridges, Warm Chandeliers/Lanterns, and 14 Spacious NPC & Touhou Suites!
+        // =========================================================================
+
+        public bool QueueYggdrasilTreeHotel(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("mega_tree_hotel"))
+                return false;
+
+            WorldBiomeLocator.EnsureScanned();
+            if (!TryFindTreeHotelSite(out int ox, out int oy))
+                return false;
+
+            var roomCenters = new List<Point>();
+            List<GuildArchitectSystem.BuildAction> actions = GenerateYggdrasilTreeHotelBlueprint(ox, oy, roomCenters);
+            if (actions.Count == 0)
+                return false;
+
+            TreeHotelBounds = new Rectangle(ox - 2, oy - TreeHotelHeight - 2, TreeHotelWidth + 4, TreeHotelHeight + 6);
+            string builderPref = !string.IsNullOrWhiteSpace(assigneeName) ? assigneeName : "Leafa";
+
+            return arch.QueueExternalProject(
+                owner,
+                "mega_tree_hotel",
+                "megabuild",
+                "Grand Yggdrasil World-Tree House Hotel (112x86, 14 Suites)",
+                builderPref,
+                ox + TreeHotelWidth / 2,
+                oy - 14,
+                actions,
+                null,
+                (pOwner, who) =>
+                {
+                    YggdrasilTreeHotelBuilt = true;
+                    SaveMegaJsonMirror();
+                    int moved = RelocateHomelessIntoMegaRooms(roomCenters);
+                    if (ShowChat())
+                    {
+                        Main.NewText(
+                            "[MEGA ARCHITECT] " + who + " & the SAO Guild completed THE GRAND YGGDRASIL WORLD-TREE HOUSE HOTEL (112x86, 14 Suites)!" +
+                            (moved > 0 ? (" (" + moved + " villagers moved in!)") : " Plenty of cozy treehouse rooms ready for Town & Touhou NPCs!"),
+                            MegaChatColor);
+                    }
+                    GuildPhotographerSystem.Instance?.RequestPhotoAt(ox + TreeHotelWidth / 2, oy - 36, "YggdrasilTreeHotel", "Grand Yggdrasil World-Tree Hotel", manual: true, widthTiles: 130, heightTiles: 96);
+                });
+        }
+
+        private bool TryFindTreeHotelSite(out int originX, out int originY)
+        {
+            originX = 0;
+            originY = 0;
+            int spawnX = Main.spawnTileX;
+
+            // Search West & East of Home Base on lush natural ground (clear of Castle, Conservatory, Forest Pylon & Magic Storage!)
+            for (int dist = 140; dist <= 620; dist += 12)
+            {
+                for (int dir = -1; dir <= 1; dir += 2)
+                {
+                    int ox = spawnX + dir * dist - TreeHotelWidth / 2;
+                    if (ox < 140 || ox + TreeHotelWidth >= Main.maxTilesX - 140)
+                        continue;
+                    int oy = ComputeNaturalFloorY(ox, TreeHotelWidth);
+                    if (oy < 360 || oy - TreeHotelHeight < 75)
+                        continue;
+                    if (!IsSiteClearForMegaSurface(ox, oy - TreeHotelHeight, TreeHotelWidth, TreeHotelHeight + 4))
+                        continue;
+                    originX = ox;
+                    originY = oy;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static List<GuildArchitectSystem.BuildAction> GenerateYggdrasilTreeHotelBlueprint(int ox, int oy, List<Point> roomCenters)
+        {
+            var list = new List<GuildArchitectSystem.BuildAction>(8600);
+            int wood = TileID.LivingWood;
+            int leaf = TileID.LeafBlock;
+            int stone = TileID.StoneSlab;
+            int marble = TileID.MarbleBlock;
+            int beam = TileID.WoodenBeam;
+            int roof = TileID.RedDynastyShingles;
+            int cx = TreeHotelWidth / 2; // 56
+
+            // --- PHASE 1: CLEAR FOOTPRINT ---
+            for (int dy = -TreeHotelHeight; dy <= 0; dy++)
+            {
+                for (int dx = 0; dx < TreeHotelWidth; dx++)
+                {
+                    AddClearTile(list, "Clearing Glade", ox + dx, oy + dy);
+                    AddClearWall(list, "Clearing Glade", ox + dx, oy + dy);
+                }
+            }
+
+            // --- PHASE 2: SOLID ROOT FOUNDATION SKIRT + FLARED LIVING-WOOD BUTTRESS ROOTS ---
+            AddSolidFoundationSkirt(list, ox + 12, oy, TreeHotelWidth - 24, wood, stone);
+            for (int dx = 12; dx <= TreeHotelWidth - 13; dx++)
+                AddTile(list, "Root Deck", ox + dx, oy, (dx >= 44 && dx <= 68 && dx % 4 == 0) ? marble : wood);
+
+            // Sweeping flared tree roots gripping ground from dx=4..28 (West) & dx=84..107 (East)!
+            for (int i = 0; i < 20; i++)
+            {
+                int rh = Math.Max(1, (20 - i) / 3);
+                for (int dy = -rh; dy <= 2; dy++)
+                {
+                    AddTile(list, "Flared Roots", ox + 26 - i, oy + dy, wood);
+                    AddTile(list, "Flared Roots", ox + 85 + i, oy + dy, wood);
+                }
+                AddSlope(list, "Flared Roots", ox + 26 - i, oy - rh, 2);
+                AddSlope(list, "Flared Roots", ox + 85 + i, oy - rh, 1);
+            }
+
+            // --- PHASE 3: 5 SCULPTED LUSH LEAF CANOPY CLUSTERS (BACKDROP WALLS + CURVED LEAF SILHOUETTE!) ---
+            // (cx, cy, rx, ry)
+            int[,] lobes = new int[,]
+            {
+                { cx, -64, 34, 21 },      // Towering Central Crown
+                { cx - 28, -50, 24, 16 }, // West Upper Bough Canopy
+                { cx + 28, -50, 24, 16 }, // East Upper Bough Canopy
+                { cx - 36, -34, 19, 13 }, // West Lower Bough Canopy
+                { cx + 36, -34, 19, 13 }  // East Lower Bough Canopy
+            };
+            for (int li = 0; li < lobes.GetLength(0); li++)
+            {
+                int lx = lobes[li, 0];
+                int ly = lobes[li, 1];
+                int rx = lobes[li, 2];
+                int ry = lobes[li, 3];
+                for (int dy = -ry; dy <= ry; dy++)
+                {
+                    for (int dx = -rx; dx <= rx; dx++)
+                    {
+                        float nx = dx / (float)rx;
+                        float ny = dy / (float)ry;
+                        float d2 = nx * nx + ny * ny;
+                        int tx = ox + lx + dx;
+                        int ty = oy + ly + dy;
+                        if (d2 <= 0.96f)
+                            AddWall(list, "World-Tree Canopy", tx, ty, WallID.LivingLeaf);
+                        if (d2 <= 1.04f && d2 >= 0.72f)
+                            AddTile(list, "World-Tree Canopy", tx, ty, leaf);
+                    }
+                }
+            }
+
+            // --- PHASE 4: MASSIVE CARVED LIVING-WOOD TRUNK (dx = 34..78, dy = 0..-54) + 5 STORY HOTEL FLOORS! ---
+            // 2-tile-thick Living Wood outer trunk walls with gentle organic taper + open TallGate root entrances!
+            for (int dy = -52; dy <= -1; dy++)
+            {
+                int pinch = (dy <= -12 && dy >= -36) ? 2 : 0;
+                int xL = 34 + pinch;
+                int xR = 78 - pinch;
+                bool isGate = dy >= -5;
+                if (!isGate)
+                {
+                    AddTile(list, "Carved Trunk", ox + xL, oy + dy, wood);
+                    AddTile(list, "Carved Trunk", ox + xL + 1, oy + dy, wood);
+                    AddTile(list, "Carved Trunk", ox + xR - 1, oy + dy, wood);
+                    AddTile(list, "Carved Trunk", ox + xR, oy + dy, wood);
+                }
+                for (int dx = xL + 2; dx <= xR - 2; dx++)
+                {
+                    bool isWin = (dx >= cx - 2 && dx <= cx + 2 && (dy == -5 || dy == -4 || dy == -15 || dy == -14 || dy == -25 || dy == -24 || dy == -35 || dy == -34 || dy == -45 || dy == -44))
+                                 || ((dx >= 41 && dx <= 43 || dx >= 69 && dx <= 71) && (dy % 10 == -4 || dy % 10 == -5));
+                    int wt = isWin ? WallID.YellowStainedGlass : ((Math.Abs(dy) % 10 == 1) ? WallID.Planked : WallID.LivingWood);
+                    AddWall(list, "Trunk Interior", ox + dx, oy + dy, wt);
+                }
+            }
+
+            // Grand Spiral Staircase Core & 5 Trunk Floor Decks (dy = -10, -20, -30, -40, -50) -> 8 Trunk Suites + Grand Lobby!
+            int[] trunkFloors = new int[] { -10, -20, -30, -40, -50 };
+            for (int f = 0; f < trunkFloors.Length; f++)
+            {
+                int fy = trunkFloors[f];
+                for (int dx = 36; dx <= 76; dx++)
+                {
+                    bool stair = f < 4 && (dx >= cx - 3 && dx <= cx + 3);
+                    AddTile(list, "Hotel Decks", ox + dx, oy + fy, stair ? TileID.Platforms : wood);
+                }
+            }
+            // Actuated central spiral wooden-beam core column + vertical dividers on floors 1..4 (2 wide suites per floor = 8 suites!)
+            for (int dy = -1; dy >= -49; dy--)
+            {
+                AddTile(list, "Spiral Core", ox + cx - 4, oy + dy, beam);
+                AddActuate(list, "Spiral Core", ox + cx - 4, oy + dy);
+                AddTile(list, "Spiral Core", ox + cx + 4, oy + dy, beam);
+                AddActuate(list, "Spiral Core", ox + cx + 4, oy + dy);
+            }
+            // Ground Floor Grand Root Lobby (Fireplace, Piano, Clock, Chandeliers, TallGates!)
+            AddObj(list, "Root Lobby", ox + 34, oy - 5, TileID.TallGateClosed, 0, 1);
+            AddObj(list, "Root Lobby", ox + 77, oy - 5, TileID.TallGateClosed, 0, 1);
+            AddObj(list, "Root Lobby", ox + cx - 1, oy - 2, TileID.Fireplace, 0, 1);
+            AddObj(list, "Root Lobby", ox + 42, oy - 2, TileID.Pianos, 0, 1);
+            AddObj(list, "Root Lobby", ox + 68, oy - 5, TileID.GrandfatherClocks, 0, 1);
+            AddObj(list, "Lobby Lighting", ox + 43, oy - 9, TileID.Chandeliers, 0, 1);
+            AddObj(list, "Lobby Lighting", ox + cx, oy - 9, TileID.Chandeliers, 0, 1);
+            AddObj(list, "Lobby Lighting", ox + 69, oy - 9, TileID.Chandeliers, 0, 1);
+
+            // 8 Spacious Trunk Hotel Suites (Floors dy=-10, -20, -30, -40; Left wing dx=37..51 & Right wing dx=61..75!)
+            for (int f = 0; f < 4; f++)
+            {
+                int fy = oy + trunkFloors[f];
+                // Divider walls framing central spiral atrium (with open walk-through doors!)
+                for (int d = -9; d <= -4; d++)
+                {
+                    AddTile(list, "Trunk Suites", ox + 51, fy + d, wood);
+                    AddTile(list, "Trunk Suites", ox + 61, fy + d, wood);
+                }
+                AddObj(list, "Trunk Suites", ox + 51, fy - 3, TileID.ClosedDoor, 0, 1);
+                AddObj(list, "Trunk Suites", ox + 61, fy - 3, TileID.ClosedDoor, 0, 1);
+
+                // Left Suite (dx = 38..50)
+                AddObj(list, "Suite Furniture", ox + 42, fy - 2, TileID.Tables, 0, 1);
+                AddObj(list, "Suite Furniture", ox + 41, fy - 2, TileID.Chairs, 0, 1);
+                AddObj(list, "Suite Furniture", ox + 46, fy - 4, TileID.Bookcases, 0, 1);
+                AddObj(list, "Suite Lighting", ox + 44, fy - 9, TileID.Chandeliers, 0, 1);
+                AddObj(list, "Suite Lighting", ox + 39, fy - 6, TileID.Torches, 0, 0);
+                roomCenters.Add(new Point(ox + 44, fy - 4));
+
+                // Right Suite (dx = 62..74)
+                AddObj(list, "Suite Furniture", ox + 67, fy - 2, TileID.Tables, 0, 1);
+                AddObj(list, "Suite Furniture", ox + 70, fy - 2, TileID.Chairs, 0, -1);
+                AddObj(list, "Suite Furniture", ox + 63, fy - 4, TileID.Bookcases, 0, 1);
+                AddObj(list, "Suite Lighting", ox + 68, fy - 9, TileID.Chandeliers, 0, 1);
+                AddObj(list, "Suite Lighting", ox + 73, fy - 6, TileID.Torches, 0, 0);
+                roomCenters.Add(new Point(ox + 68, fy - 4));
+            }
+
+            // --- PHASE 5: 6 CANTILEVERED CANOPY BOUGH TREEHOUSE SUITES (3 WEST BOUGHS + 3 EAST BOUGHS = 14 TOTAL SUITES!) ---
+            // Each bough has an arched Imperial Red Dynasty Shingles gable cap + glowing windows + sky-bridge to trunk!
+            int[,] boughs = new int[,]
+            {
+                { 10, -20, 18 }, // West Lower Bough Suite
+                { 84, -20, 18 }, // East Lower Bough Suite
+                { 12, -34, 18 }, // West Mid Bough Suite
+                { 82, -34, 18 }, // East Mid Bough Suite
+                { 20, -48, 18 }, // West Crown Bough Suite
+                { 74, -48, 18 }  // East Crown Bough Suite
+            };
+            for (int b = 0; b < boughs.GetLength(0); b++)
+            {
+                int bx0 = boughs[b, 0];
+                int by = oy + boughs[b, 1];
+                int bw = boughs[b, 2];
+                int bx1 = bx0 + bw - 1;
+                bool isWest = bx0 < cx;
+
+                // Heavy living-wood bough branch connecting suite cleanly back into the main trunk!
+                int bridgeStart = isWest ? bx1 : 76;
+                int bridgeEnd = isWest ? 36 : bx0;
+                for (int dx = bridgeStart; dx <= bridgeEnd; dx++)
+                {
+                    AddTile(list, "Treehouse Boughs", ox + dx, by, TileID.Platforms);
+                    AddTile(list, "Treehouse Boughs", ox + dx, by + 1, wood);
+                    AddWall(list, "Treehouse Boughs", ox + dx, by - 1, WallID.WroughtIronFence);
+                }
+                // Clear door opening into trunk on bough bridge level
+                int trunkEdge = isWest ? 36 : 76;
+                for (int dy = -3; dy <= -1; dy++)
+                {
+                    AddClearTile(list, "Bough Doors", ox + trunkEdge, by + dy);
+                    AddClearTile(list, "Bough Doors", ox + trunkEdge + (isWest ? 1 : -1), by + dy);
+                }
+
+                // Clear interior of this treehouse suite so leaf canopy never blocks room validity!
+                for (int dy = -8; dy <= -1; dy++)
+                    for (int dx = bx0 + 1; dx <= bx1 - 1; dx++)
+                        AddClearTile(list, "Canopy Suites", ox + dx, by + dy);
+
+                // Floor, walls, curved Aincrad Imperial roof eaves, stained glass & cozy furnishings!
+                for (int dx = bx0; dx <= bx1; dx++)
+                {
+                    AddTile(list, "Canopy Suites", ox + dx, by, wood);
+                    AddTile(list, "Canopy Suites", ox + dx, by + 1, wood);
+                    AddTile(list, "Canopy Suites", ox + dx, by - 9, wood);
+                }
+                for (int dy = -8; dy <= -4; dy++)
+                {
+                    AddTile(list, "Canopy Suites", ox + bx0, by + dy, wood);
+                    AddTile(list, "Canopy Suites", ox + bx1, by + dy, wood);
+                }
+                // Matching Aincrad Red Dynasty Shingles sloped gable roof crowning every treehouse bough!
+                for (int step = 0; step < 4; step++)
+                {
+                    int ry = by - 10 - step;
+                    for (int dx = bx0 - 1 + step * 2; dx <= bx1 + 1 - step * 2; dx++)
+                        AddTile(list, "Bough Roofs", ox + dx, ry, roof);
+                    AddSlope(list, "Bough Roofs", ox + bx0 - 1 + step * 2, ry, 2);
+                    AddSlope(list, "Bough Roofs", ox + bx1 + 1 - step * 2, ry, 1);
+                }
+                for (int dy = -8; dy <= -1; dy++)
+                {
+                    for (int dx = bx0 + 1; dx <= bx1 - 1; dx++)
+                    {
+                        bool win = dy >= -6 && dy <= -3 && dx >= bx0 + 6 && dx <= bx1 - 6;
+                        AddWall(list, "Canopy Suites", ox + dx, by + dy, win ? WallID.YellowStainedGlass : WallID.LivingWood);
+                    }
+                }
+                AddObj(list, "Canopy Suites", ox + bx0, by - 3, TileID.ClosedDoor, 0, 1);
+                AddObj(list, "Canopy Suites", ox + bx1, by - 3, TileID.ClosedDoor, 0, 1);
+                AddObj(list, "Canopy Suites", ox + bx0 + 5, by - 2, TileID.Tables, 0, 1);
+                AddObj(list, "Canopy Suites", ox + bx0 + 4, by - 2, TileID.Chairs, 0, 1);
+                AddObj(list, "Canopy Suites", ox + bx0 + 11, by - 2, TileID.Chairs, 0, -1);
+                AddObj(list, "Canopy Suites", ox + bx0 + 9, by - 8, TileID.Chandeliers, 0, 1);
+                AddObj(list, "Canopy Suites", ox + bx0 + 2, by - 6, TileID.Torches, 0, 0);
+                AddObj(list, "Canopy Suites", ox + bx1 - 2, by - 6, TileID.Torches, 0, 0);
+                roomCenters.Add(new Point(ox + bx0 + bw / 2, by - 4));
+            }
+
+            // Hanging Golden Lanterns under canopy boughs + Grand Terrain-Blended Entryways on BOTH root flanks!
+            int[] glowXs = new int[] { 22, 32, 80, 90 };
+            for (int i = 0; i < glowXs.Length; i++)
+                AddObj(list, "Canopy Glow", ox + glowXs[i], oy - 18, TileID.HangingLanterns, 0, 1);
+
+            AddTerrainBlendedEntryway(list, ox + 12, oy, TreeHotelWidth - 24, isEastSide: false, stone, wood, WallID.LivingWood);
+            AddTerrainBlendedEntryway(list, ox + 12, oy, TreeHotelWidth - 24, isEastSide: true, stone, wood, WallID.LivingWood);
+
+            return list;
+        }
+
+        // =========================================================================
+        // RETIRED LEGACY BOX & MISMATCHED SMALL STILT-HOUSE CLEANUP CREW
+        // Safely relocates NPCs into our grand new Imperial suites first, NEVER touches Pylons,
+        // Magic Storage, Chests, Crafting Stations, Boss Relics, or Megabuilds!
+        // =========================================================================
+
+        public bool QueueCleanOutOfPlaceBoxes(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("mega_retired_boxes"))
+                return false;
+
+            var actions = new List<GuildArchitectSystem.BuildAction>(2200);
+            int boxesFound = 0;
+
+            // 1. Scan Home Base West/East corridor (spawnX - 420 .. spawnX + 320) for mismatched legacy blue-roof stilt inns & tiny wood shoeboxes
+            //    (strictly skipping a 26-tile shield around EVERY active Pylon, 14-tile shield around Magic Storage, and ALL Megabuilds!)
+            var pylonCoords = new List<Point>();
+            if (Main.PylonSystem != null && Main.PylonSystem.Pylons != null)
+            {
+                foreach (TeleportPylonInfo pi in Main.PylonSystem.Pylons)
+                    pylonCoords.Add(new Point(pi.PositionInTiles.X, pi.PositionInTiles.Y));
+            }
+
+            // Collect candidate search windows: Home Base corridor + 24..95t flanks around each surface Pylon (catches hilltop wood boxes like Jungle!)
+            var scanBands = new List<Point>();
+            scanBands.Add(new Point(Math.Max(80, Main.spawnTileX - 420), Math.Min(Main.maxTilesX - 80, Main.spawnTileX + 180)));
+            for (int p = 0; p < pylonCoords.Count; p++)
+            {
+                Point pp = pylonCoords[p];
+                if (pp.Y > (int)Main.worldSurface + 40) continue; // Surface pylons only
+                scanBands.Add(new Point(Math.Max(80, pp.X - 96), Math.Min(Main.maxTilesX - 80, pp.X + 96)));
+            }
+
+            var visitedSeeds = new HashSet<long>();
+            for (int bi = 0; bi < scanBands.Count; bi++)
+            {
+                int sx0 = scanBands[bi].X;
+                int sx1 = scanBands[bi].Y;
+                for (int x = sx0; x <= sx1; x += 6)
+                {
+                    int sy = WorldBiomeLocator.FindSurfaceY(x);
+                    for (int y = Math.Max(80, sy - 26); y <= Math.Min((int)Main.worldSurface + 10, sy + 4); y += 4)
+                    {
+                        if (IsInsideAnyMegaStructure(x, y, 6)) continue;
+                        if (IsNearAnyPylon(pylonCoords, x, y, 22)) continue;
+                        if (IsMagicStorageOrContainerProtected(x, y, 14)) continue;
+
+                        Tile t = Framing.GetTileSafely(x, y);
+                        bool isLegacyBoxWall = t.WallType == WallID.Wood || t.WallType == WallID.Planked || t.WallType == WallID.GrayBrick;
+                        if (!isLegacyBoxWall) continue;
+
+                        // Flood-find the bounding box of this small isolated legacy house!
+                        if (!TryMeasureSmallLegacyBox(x, y, pylonCoords, visitedSeeds, out Rectangle box))
+                            continue;
+
+                        // Must be a retired small box / stilt inn (width 8..42, height 5..24) with ZERO chests/stations/pylons!
+                        if (box.Width < 7 || box.Width > 44 || box.Height < 5 || box.Height > 26)
+                            continue;
+
+                        boxesFound++;
+                        RelocateNpcsOutOfBox(box.X - 2, box.Y - 2, box.Right + 2, box.Bottom + 2);
+
+                        // Clear the house + any skinny support stilts hanging directly beneath it!
+                        int clearBot = Math.Min((int)Main.worldSurface + 24, box.Bottom + 14);
+                        for (int cy = box.Y - 5; cy <= clearBot; cy++)
+                        {
+                            for (int cx = box.X - 2; cx <= box.Right + 2; cx++)
+                            {
+                                if (!CanSafelyEditTile(cx, cy) || IsNearAnyPylon(pylonCoords, cx, cy, 18) || IsInsideAnyMegaStructure(cx, cy, 4))
+                                    continue;
+                                Tile ct = Framing.GetTileSafely(cx, cy);
+                                if (cy <= box.Bottom + 1)
+                                {
+                                    // Preserve natural earth below the floor!
+                                    if (ct.HasTile && (ct.TileType == TileID.Dirt || ct.TileType == TileID.Grass || ct.TileType == TileID.Stone ||
+                                                       ct.TileType == TileID.Mud || ct.TileType == TileID.JungleGrass || ct.TileType == TileID.Sand || ct.TileType == TileID.SnowBlock))
+                                        continue;
+                                    if (ct.HasTile) AddClearTile(actions, "Retiring Old Box", cx, cy);
+                                    if (ct.WallType > 0) AddClearWall(actions, "Retiring Old Box", cx, cy);
+                                }
+                                else if (ct.HasTile && (ct.TileType == TileID.WoodenBeam || ct.TileType == TileID.GrayBrick || ct.TileType == TileID.WoodBlock))
+                                {
+                                    AddClearTile(actions, "Clearing Old Stilts", cx, cy);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (actions.Count < 8)
+            {
+                OutOfPlaceBoxesCleaned = true;
+                SaveMegaJsonMirror();
+                return false;
+            }
+
+            string builderPref = !string.IsNullOrWhiteSpace(assigneeName) ? assigneeName : "Yuuki";
+            return arch.QueueExternalProject(
+                owner,
+                "mega_retired_boxes",
+                "base_demolish",
+                "Retiring Out-of-Place Legacy Boxes (" + boxesFound + " cleared)",
+                builderPref,
+                Main.spawnTileX - 120,
+                WorldBiomeLocator.FindSurfaceY(Main.spawnTileX - 120),
+                actions,
+                null,
+                (pOwner, who) =>
+                {
+                    OutOfPlaceBoxesCleaned = true;
+                    SaveMegaJsonMirror();
+                    if (ShowChat())
+                        Main.NewText("[Architect Cleanup] " + who + " safely retired " + boxesFound + " mismatched legacy wooden box/stilt house(s) (all NPCs & Pylons safe)!", MegaChatColor);
+                });
+        }
+
+        private static bool IsNearAnyPylon(List<Point> pylons, int x, int y, int radius)
+        {
+            for (int i = 0; i < pylons.Count; i++)
+                if (Math.Abs(pylons[i].X - x) <= radius && Math.Abs(pylons[i].Y - y) <= radius)
+                    return true;
+            return false;
+        }
+
+        private bool TryMeasureSmallLegacyBox(int seedX, int seedY, List<Point> pylons, HashSet<long> globalVisited, out Rectangle bounds)
+        {
+            bounds = Rectangle.Empty;
+            long seedKey = ((long)seedX << 16) | (uint)seedY;
+            if (globalVisited.Contains(seedKey))
+                return false;
+
+            var q = new Queue<Point>();
+            q.Enqueue(new Point(seedX, seedY));
+            globalVisited.Add(seedKey);
+
+            int minX = seedX, maxX = seedX, minY = seedY, maxY = seedY;
+            int count = 0;
+            bool unsafeFound = false;
+
+            while (q.Count > 0 && count < 950)
+            {
+                Point p = q.Dequeue();
+                count++;
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+
+                if (maxX - minX > 46 || maxY - minY > 28)
+                {
+                    unsafeFound = true;
+                    break;
+                }
+                if (IsInsideAnyMegaStructure(p.X, p.Y, 4) || IsNearAnyPylon(pylons, p.X, p.Y, 18) || IsMagicStorageOrContainerProtected(p.X, p.Y, 12))
+                {
+                    unsafeFound = true;
+                    break;
+                }
+
+                Tile t = Framing.GetTileSafely(p.X, p.Y);
+                if (t.HasTile)
+                {
+                    int tt = t.TileType;
+                    if (TileID.Sets.BasicChest[tt] || Main.tileContainer[tt] || WorldGen.IsAContainer(t) ||
+                        tt == TileID.TeleportationPylon || tt == TileID.Furnaces || tt == TileID.Anvils ||
+                        tt == TileID.MythrilAnvil || tt == TileID.TinkerersWorkbench || tt == TileID.AlchemyTable ||
+                        tt == TileID.Hellforge || tt == TileID.MasterTrophyBase || tt == TileID.Beds)
+                    {
+                        unsafeFound = true;
+                        break;
+                    }
+                }
+
+                int[] dxs = new int[] { -1, 1, 0, 0 };
+                int[] dys = new int[] { 0, 0, -1, 1 };
+                for (int k = 0; k < 4; k++)
+                {
+                    int nx = p.X + dxs[k];
+                    int ny = p.Y + dys[k];
+                    if (!WorldGen.InWorld(nx, ny, 45)) continue;
+                    long nk = ((long)nx << 16) | (uint)ny;
+                    if (globalVisited.Contains(nk)) continue;
+                    Tile nt = Framing.GetTileSafely(nx, ny);
+                    bool partOfHouse = (nt.WallType > 0 && Main.wallHouse[nt.WallType]) ||
+                                       (nt.HasTile && (nt.TileType == TileID.WoodBlock || nt.TileType == TileID.GrayBrick ||
+                                                       nt.TileType == TileID.BlueDynastyShingles || nt.TileType == TileID.RedDynastyShingles ||
+                                                       nt.TileType == TileID.ClosedDoor || nt.TileType == TileID.OpenDoor ||
+                                                       nt.TileType == TileID.Platforms || nt.TileType == TileID.Tables || nt.TileType == TileID.Chairs));
+                    if (partOfHouse)
+                    {
+                        globalVisited.Add(nk);
+                        q.Enqueue(new Point(nx, ny));
+                    }
+                }
+            }
+
+            if (unsafeFound || count < 24 || count >= 950)
+                return false;
+
+            // Extra check around bounding box border for any chest/pylon/station/trophy!
+            for (int x = minX - 3; x <= maxX + 3; x++)
+            {
+                for (int y = minY - 3; y <= maxY + 3; y++)
+                {
+                    if (!CanSafelyEditTile(x, y) || IsNearAnyPylon(pylons, x, y, 16) || IsInsideAnyMegaStructure(x, y, 3))
+                        return false;
+                    Tile bt = Framing.GetTileSafely(x, y);
+                    if (bt.HasTile && (bt.TileType == TileID.Furnaces || bt.TileType == TileID.Anvils ||
+                                       bt.TileType == TileID.TinkerersWorkbench || bt.TileType == TileID.AlchemyTable ||
+                                       bt.TileType == TileID.Hellforge || bt.TileType == TileID.Beds ||
+                                       bt.TileType == TileID.TeleportationPylon || TileID.Sets.BasicChest[bt.TileType]))
+                        return false;
+                }
+            }
+
+            bounds = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+            return true;
+        }
+
+        internal static void RelocateNpcsOutOfBox(int x0, int y0, int x1, int y1)
+        {
+            try
+            {
+                for (int i = 0; i < Main.maxNPCs; i++)
+                {
+                    NPC npc = Main.npc[i];
+                    if (npc == null || !npc.active || !npc.isLikeATownNPC)
+                        continue;
+                    bool homeInBox = !npc.homeless && npc.homeTileX >= x0 && npc.homeTileX <= x1 && npc.homeTileY >= y0 && npc.homeTileY <= y1;
+                    int tx = (int)(npc.Center.X / 16f);
+                    int ty = (int)(npc.Center.Y / 16f);
+                    bool bodyInBox = tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1;
+                    if (!homeInBox && !bodyInBox) continue;
+
+                    npc.homeless = true;
+                    npc.homeTileX = -1;
+                    npc.homeTileY = -1;
+                    // Move them safely to Spawn surface so they instantly claim a luxury suite in Castle / Treehouse Hotel!
+                    int safeX = Main.spawnTileX;
+                    int safeY = WorldBiomeLocator.FindSurfaceY(safeX);
+                    npc.position = new Vector2(safeX * 16f, (safeY - 2) * 16f);
+                    npc.velocity = Vector2.Zero;
+                }
+            }
+            catch { }
         }
 
         // =========================================================================
@@ -1750,7 +2915,7 @@ namespace CalamityGuildAI19
             }
         }
 
-        private static int RelocateHomelessIntoMegaRooms(List<Point> roomCenters)
+        internal static int RelocateHomelessIntoMegaRooms(List<Point> roomCenters)
         {
             if (roomCenters == null || roomCenters.Count == 0)
                 return 0;
@@ -1788,7 +2953,7 @@ namespace CalamityGuildAI19
             return moved;
         }
 
-        private static bool ShowChat()
+        internal static bool ShowChat()
         {
             var cfg = GuildAIConfig.Instance;
             return cfg == null || cfg.ShowGuildChatUpdates;

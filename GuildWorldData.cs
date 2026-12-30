@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public enum GuildClass
     {
@@ -260,6 +260,16 @@ namespace CalamityGuildAI19
                 if (string.Equals(BuiltTowns[i].BiomeKey, biomeKey, StringComparison.OrdinalIgnoreCase))
                     return BuiltTowns[i];
             return null;
+        }
+
+        public BuiltTownRecord GetOrCreateTown(string biomeKey)
+        {
+            BuiltTownRecord existing = FindTown(biomeKey);
+            if (existing != null)
+                return existing;
+            var created = new BuiltTownRecord { BiomeKey = biomeKey ?? "" };
+            BuiltTowns.Add(created);
+            return created;
         }
 
         public bool HasCompletedTown(string biomeKey)

@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public static class WorldBiomeLocator
     {
@@ -346,17 +346,19 @@ namespace CalamityGuildAI19
             // Cavern & Underground Mushroom town candidates
             int cavMinY = Math.Max(rockY + 25, surfY + 120);
             int cavMaxY = Math.Min(hellTop - 90, rockY + 550);
-            for (int x = 500; x < maxX - 500; x += 48)
+            for (int x = 350; x < maxX - 350; x += 24)
             {
-                for (int y = cavMinY; y < cavMaxY; y += 36)
+                for (int y = cavMinY; y < cavMaxY; y += 24)
                 {
                     Tile t = Framing.GetTileSafely(x, y);
                     if (t.HasTile && t.TileType == TileID.MushroomGrass)
                     {
-                        if (TryFindNearbyAir(x, y - 4, 10, out Point mAir))
+                        if (TryFindNearbyAir(x, y - 4, 14, out Point mAir) && tMushroom.Count < 80)
                             tMushroom.Add(mAir);
                         continue;
                     }
+                    if (x % 48 != 0 || y % 36 != 0)
+                        continue;
                     if (!t.HasTile && t.LiquidAmount == 0 && (t.WallType == 0 || !Main.wallDungeon[t.WallType]))
                     {
                         // Confirm pure stone/dirt cavern (no snow/jungle/evil/sunken/desert nearby)
@@ -617,23 +619,45 @@ namespace CalamityGuildAI19
             return PickSurfaceExplorePoint(currentPos, seedSlot);
         }
 
+        private static bool IsNaturalGroundTile(int tt)
+        {
+            return tt == TileID.Dirt ||
+                   tt == TileID.Grass ||
+                   tt == TileID.Stone ||
+                   tt == TileID.Sand ||
+                   tt == TileID.HardenedSand ||
+                   tt == TileID.Sandstone ||
+                   tt == TileID.SnowBlock ||
+                   tt == TileID.IceBlock ||
+                   tt == TileID.Mud ||
+                   tt == TileID.JungleGrass ||
+                   tt == TileID.MushroomGrass ||
+                   tt == TileID.ClayBlock ||
+                   tt == TileID.Silt ||
+                   tt == TileID.Slush ||
+                   tt == TileID.CorruptGrass ||
+                   tt == TileID.CrimsonGrass ||
+                   tt == TileID.HallowedGrass ||
+                   tt == TileID.Ebonstone ||
+                   tt == TileID.Crimstone ||
+                   tt == TileID.Pearlstone ||
+                   tt == TileID.Pearlsand ||
+                   tt == TileID.Ebonsand ||
+                   tt == TileID.Crimsand ||
+                   tt == TileID.Ash ||
+                   IsSulphurousTile(tt);
+        }
+
         public static int FindSurfaceY(int tx)
         {
             tx = Math.Clamp(tx, 60, Main.maxTilesX - 60);
             int startY = Math.Max(50, (int)(Main.worldSurface * 0.35f));
-            int endY = Math.Min(Main.maxTilesY - 200, (int)(Main.worldSurface + 120));
+            int endY = Math.Min(Main.maxTilesY - 200, (int)(Main.worldSurface + 140));
             for (int y = startY; y < endY; y++)
             {
                 Tile t = Framing.GetTileSafely(tx, y);
-                if (t.HasTile && Main.tileSolid[t.TileType] && !Main.tileSolidTop[t.TileType])
+                if (t.HasTile && IsNaturalGroundTile(t.TileType))
                 {
-                    int tt = t.TileType;
-                    // Ignore sky islands, boss arena platforms/campfire pads, and elevated building roofs/walls so we find REAL natural ground!
-                    if (tt == TileID.Cloud || tt == TileID.RainCloud || tt == TileID.Sunplate ||
-                        tt == TileID.Platforms || tt == TileID.PlanterBox || tt == TileID.Bubble ||
-                        tt == TileID.WoodBlock || tt == TileID.GrayBrick || tt == TileID.StoneSlab ||
-                        tt == TileID.MarbleBlock || tt == TileID.RedDynastyShingles || tt == TileID.BlueDynastyShingles)
-                        continue;
                     if (t.WallType > 0 && Main.wallHouse[t.WallType])
                         continue;
                     return Math.Max(55, y - 3);

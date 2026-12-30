@@ -8,7 +8,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class GuildTileSafety : ModSystem
     {

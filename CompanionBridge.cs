@@ -8,7 +8,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class GuildMember
     {
@@ -1896,7 +1896,7 @@ namespace CalamityGuildAI19
                     if (isRes != null)
                     {
                         MonoModHooks.Add(isRes, (Func<OrigIsReservedSlot, int, bool>)DetourIsReservedSlot);
-                        Mod.Logger.Info("CalamityGuildAI19: Hooked MoreAIPlayer.CompanionApi.IsReservedSlot (zero Terramate/Palico slot collision!).");
+                        Mod.Logger.Info("CalamityGuildAI20: Hooked MoreAIPlayer.CompanionApi.IsReservedSlot (zero Terramate/Palico slot collision!).");
                     }
 
                     MethodInfo apiSummon = apiType.GetMethod("Summon", any, null, new Type[] { typeof(Player), typeof(int), typeof(Vector2) }, null);
@@ -1912,7 +1912,7 @@ namespace CalamityGuildAI19
                     if (resetFx != null)
                     {
                         MonoModHooks.Add(resetFx, (Action<OrigResetEffects, object>)DetourResetEffects);
-                        Mod.Logger.Info("CalamityGuildAI19: Hooked MoreAIPlayer.CompanionPlayer.ResetEffects (FreePhantomRaidSlots active!).");
+                        Mod.Logger.Info("CalamityGuildAI20: Hooked MoreAIPlayer.CompanionPlayer.ResetEffects (FreePhantomRaidSlots active!).");
                     }
                 }
 
@@ -1942,7 +1942,7 @@ namespace CalamityGuildAI19
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI19: CompanionSlotGuardSystem hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI20: CompanionSlotGuardSystem hook skipped: " + ex.Message);
             }
         }
 

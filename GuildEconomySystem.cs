@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class GuildEconomySystem : ModSystem
     {
@@ -513,7 +513,7 @@ namespace CalamityGuildAI19
             var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             CraftingContext stations = MagicStorageBridge.GetAvailableStations(heart);
 
-            // v5.1.0 Safe Farm Boss Table — Queen Bee REMOVED (no more Jungle surface enrages!); fast safe farm pool!
+            // v5.2.0 Safe Farm Boss Table — Queen Bee REMOVED (no more Jungle surface enrages!); fast safe farm pool!
             var candidates = BuildSafeFarmBossCandidates();
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -611,7 +611,7 @@ namespace CalamityGuildAI19
 
             if (string.Equals(targetBiome, "jungle", StringComparison.OrdinalIgnoreCase))
             {
-                // v5.1.0 FIX: ALWAYS summon Queen Bee in the UNDERGROUND Jungle (never Surface Jungle!) so Infernum Queen Bee NEVER enrages!
+                // v5.2.0 FIX: ALWAYS summon Queen Bee in the UNDERGROUND Jungle (never Surface Jungle!) so Infernum Queen Bee NEVER enrages!
                 if (WorldBiomeLocator.TryGetBiomeAnchors("jungle_hunt", out List<Point> ugPts) && ugPts != null)
                 {
                     int minUgY = (int)Main.rockLayer + 25;

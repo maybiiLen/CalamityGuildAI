@@ -7,7 +7,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI19
+namespace CalamityGuildAI20
 {
     public class GuildBaseRenovator : ModSystem
     {
@@ -40,6 +40,7 @@ namespace CalamityGuildAI19
 
         public bool AincradCitadelBuilt { get; private set; }
         public bool SurfaceCleanedUp { get; private set; }
+        public bool SurfaceCleanedUpV2 { get; private set; }
         public bool SpawnArenaUpgraded { get; private set; }
         public bool GuildHallBuilt { get; private set; }
         public bool TrophyHallBuilt { get; private set; }
@@ -72,6 +73,7 @@ namespace CalamityGuildAI19
         private int trophyCurateTick;
 
         private int hellevatorShaftX;
+        public int HellevatorShaftX => hellevatorShaftX;
         private int skyHouseOriginX;
         private int skyHouseOriginY;
         private int jungleArenaOriginX;
@@ -107,6 +109,7 @@ namespace CalamityGuildAI19
         {
             AincradCitadelBuilt = false;
             SurfaceCleanedUp = false;
+            SurfaceCleanedUpV2 = false;
             SpawnArenaUpgraded = false;
             GuildHallBuilt = false;
             TrophyHallBuilt = false;
@@ -153,6 +156,7 @@ namespace CalamityGuildAI19
         {
             tag["aincradCitadelBuilt"] = AincradCitadelBuilt;
             tag["surfaceCleanedUp"] = SurfaceCleanedUp;
+            tag["surfaceCleanedUpV2"] = SurfaceCleanedUpV2;
             tag["citX"] = citadelBounds.X;
             tag["citY"] = citadelBounds.Y;
             tag["citW"] = citadelBounds.Width;
@@ -201,6 +205,7 @@ namespace CalamityGuildAI19
             {
                 if (tag.ContainsKey("aincradCitadelBuilt")) AincradCitadelBuilt = tag.GetBool("aincradCitadelBuilt");
                 if (tag.ContainsKey("surfaceCleanedUp")) SurfaceCleanedUp = tag.GetBool("surfaceCleanedUp");
+                if (tag.ContainsKey("surfaceCleanedUpV2")) SurfaceCleanedUpV2 = tag.GetBool("surfaceCleanedUpV2");
                 if (tag.ContainsKey("citW") && tag.GetInt("citW") > 0)
                     citadelBounds = new Rectangle(tag.GetInt("citX"), tag.GetInt("citY"), tag.GetInt("citW"), tag.GetInt("citH"));
                 if (tag.ContainsKey("spawnArenaUpgraded")) SpawnArenaUpgraded = tag.GetBool("spawnArenaUpgraded");
@@ -246,6 +251,7 @@ namespace CalamityGuildAI19
         {
             public bool AincradCitadelBuilt { get; set; }
             public bool SurfaceCleanedUp { get; set; }
+            public bool SurfaceCleanedUpV2 { get; set; }
             public bool SpawnArenaUpgraded { get; set; }
             public bool GuildHallBuilt { get; set; }
             public bool TrophyHallBuilt { get; set; }
@@ -292,6 +298,7 @@ namespace CalamityGuildAI19
                 {
                     AincradCitadelBuilt = AincradCitadelBuilt,
                     SurfaceCleanedUp = SurfaceCleanedUp,
+                    SurfaceCleanedUpV2 = SurfaceCleanedUpV2,
                     SpawnArenaUpgraded = SpawnArenaUpgraded,
                     GuildHallBuilt = GuildHallBuilt,
                     TrophyHallBuilt = TrophyHallBuilt,
@@ -332,6 +339,7 @@ namespace CalamityGuildAI19
                     return;
                 AincradCitadelBuilt = dto.AincradCitadelBuilt;
                 SurfaceCleanedUp = dto.SurfaceCleanedUp;
+                SurfaceCleanedUpV2 = dto.SurfaceCleanedUpV2;
                 SpawnArenaUpgraded = dto.SpawnArenaUpgraded;
                 GuildHallBuilt = dto.GuildHallBuilt;
                 TrophyHallBuilt = dto.TrophyHallBuilt;
@@ -2482,19 +2490,8 @@ namespace CalamityGuildAI19
                 return true;
             }
 
-            // Priority 0A (HOME BASE CENTERPIECE!): Grand Aincrad Citadel with Dedicated 28x9 Marble Magic Storage & Crafting Vault!
-            if (!AincradCitadelBuilt && !arch.HasActiveProjectWithId("aincrad_citadel") && !IsProjectOnCooldown("aincrad_citadel"))
-            {
-                if (QueueBuildAincradCitadel(owner, ""))
-                {
-                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
-                    return true;
-                }
-                SetProjectCooldown("aincrad_citadel");
-            }
-
-            // Priority 0B (PRISTINE WORLD!): Surface Landscaping & Cleanup (removes random old ropes/platforms & fills shallow surface holes!)
-            if (!SurfaceCleanedUp && !arch.HasActiveProjectWithId("surface_landscaping") && !IsProjectOnCooldown("surface_landscaping"))
+            // Priority 0B (PRISTINE WORLD v2!): Deep Surface Landscaping & Cleanup (clears ALL stray ropes/platforms & fills wide 22-tile craters across +/-380t!)
+            if (!SurfaceCleanedUpV2 && !arch.HasActiveProjectWithId("surface_landscaping") && !IsProjectOnCooldown("surface_landscaping"))
             {
                 if (QueueSurfaceCleanupAndLandscaping(owner, ""))
                 {
@@ -2502,6 +2499,28 @@ namespace CalamityGuildAI19
                     return true;
                 }
                 SetProjectCooldown("surface_landscaping");
+            }
+
+            // Priority 0C (UNIFIED AINCRAD BUILDING NIGHT!): 6 Cohesive Biome Capitals (Shimmer Crystal Sanctuary,
+            // Ocean Harbor & Lighthouse, Jungle Canopy Palace, Snow Frostspire Citadel, Desert Oasis Palace,
+            // Underground Mushroom Sanctuary) + The Imperial Paved Royal Highway connecting EVERY surface base!
+            if (GuildBiomeCapitals.Instance != null && GuildBiomeCapitals.Instance.TryQueueNextBiomeCapital(owner))
+            {
+                nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                return true;
+            }
+
+            // Unified Architecture Guard: When MegaBuilder + BiomeCapitals are active, skip mismatched small legacy Home Base boxes
+            // (AincradCitadel, SaoGuildHall, GuestInns, small Greenhouse, tiny SkyHouse) so Home Base stays 100% cohesive!
+            bool megaHandlesBase = GuildMegaBuilder.Instance != null;
+            if (!megaHandlesBase && !AincradCitadelBuilt && !arch.HasActiveProjectWithId("aincrad_citadel") && !IsProjectOnCooldown("aincrad_citadel"))
+            {
+                if (QueueBuildAincradCitadel(owner, ""))
+                {
+                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                    return true;
+                }
+                SetProjectCooldown("aincrad_citadel");
             }
 
             // Priority 1 (IMMEDIATE!): Safely demolish the laggy starter wooden NPC hotel right away (Magic Storage & chests 100% shielded!)
@@ -2515,8 +2534,8 @@ namespace CalamityGuildAI19
                 SetProjectCooldown("demolish_boxes");
             }
 
-            // Priority 2: Any missing Pylon Biome Town (Cavern/Shimmer on dry bank, Mushroom, HM Hallow — skips existing Pylon biomes!)
-            if (arch.TryQueueNextAutoBuild(owner))
+            // Priority 2: Any remaining missing Pylon Biome Town (e.g. Hardmode Hallow — skips existing Pylon biomes & Mushroom/Shimmer handled by Capitals!)
+            if (Main.hardMode && arch.TryQueueNextAutoBuild(owner))
             {
                 nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
                 return true;
@@ -2535,8 +2554,8 @@ namespace CalamityGuildAI19
                 SetProjectCooldown("spawn_arena");
             }
 
-            // Priority 4: Grand 4-Room Two-Story SAO Guild Hall
-            if (!GuildHallBuilt && !arch.HasActiveProjectWithId("sao_guild_hall") && !IsProjectOnCooldown("guild_hall"))
+            // Priority 4: Legacy Small SAO Guild Hall (skipped when Grand Imperial Castle & Treehouse Hotel handle Home Base!)
+            if (!megaHandlesBase && !GuildHallBuilt && !arch.HasActiveProjectWithId("sao_guild_hall") && !IsProjectOnCooldown("guild_hall"))
             {
                 if (QueueBuildSaoGuildHall(owner, ""))
                 {
@@ -2557,21 +2576,24 @@ namespace CalamityGuildAI19
                 SetProjectCooldown("trophy_hall");
             }
 
-            // Priority 6: Grand 6-Room Aincrad Guest Inn Wings (spacious low-rise housing for displaced, rescued, Slime & Touhou NPCs!)
-            for (int w = 1; w <= MaxGuestInnWings; w++)
+            // Priority 6: Legacy Small Guest Inn Wings (skipped when Mega Castle + 14-Suite Treehouse Hotel + 6 Biome Capitals house everyone!)
+            if (!megaHandlesBase)
             {
-                if (GuestInnsBuilt >= w)
-                    continue;
-                string innId = "aincrad_guest_inn_" + w;
-                if (arch.HasActiveProjectWithId(innId) || IsProjectOnCooldown(innId))
-                    continue;
-                if (QueueBuildNpcGuestInn(owner, w, ""))
+                for (int w = 1; w <= MaxGuestInnWings; w++)
                 {
-                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
-                    return true;
+                    if (GuestInnsBuilt >= w)
+                        continue;
+                    string innId = "aincrad_guest_inn_" + w;
+                    if (arch.HasActiveProjectWithId(innId) || IsProjectOnCooldown(innId))
+                        continue;
+                    if (QueueBuildNpcGuestInn(owner, w, ""))
+                    {
+                        nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                        return true;
+                    }
+                    SetProjectCooldown(innId);
+                    break;
                 }
-                SetProjectCooldown(innId);
-                break;
             }
 
             // Priority 7: Full 1400-Tile Expert WoF Hellbridge
@@ -2596,8 +2618,8 @@ namespace CalamityGuildAI19
                 SetProjectCooldown("hellevator");
             }
 
-            // Priority 9: Glass-Domed Herb & Potion Greenhouse
-            if (!GreenhouseBuilt && !arch.HasActiveProjectWithId("herb_greenhouse") && !IsProjectOnCooldown("greenhouse"))
+            // Priority 9: Legacy Small Glass Greenhouse (replaced by 104x36 Crystal Botanical Conservatory!)
+            if (!megaHandlesBase && !GreenhouseBuilt && !arch.HasActiveProjectWithId("herb_greenhouse") && !IsProjectOnCooldown("greenhouse"))
             {
                 if (QueueBuildHerbGreenhouse(owner, ""))
                 {
@@ -2607,8 +2629,8 @@ namespace CalamityGuildAI19
                 SetProjectCooldown("greenhouse");
             }
 
-            // Priority 10: Floating Cloud & Sunplate Sky Sanctuary
-            if (!SkyHouseBuilt && !arch.HasActiveProjectWithId("sky_sanctuary") && !IsProjectOnCooldown("sky_house"))
+            // Priority 10: Legacy Tiny SkyHouse (replaced by 92x66 Celestial Observatory & 45-Deg Sky-Rail Express!)
+            if (!megaHandlesBase && !SkyHouseBuilt && !arch.HasActiveProjectWithId("sky_sanctuary") && !IsProjectOnCooldown("sky_house"))
             {
                 if (QueueBuildSkyHouse(owner, ""))
                 {
@@ -3120,23 +3142,23 @@ namespace CalamityGuildAI19
                 return false;
 
             int spawnX = Main.spawnTileX;
-            int minX = Math.Max(80, spawnX - 280);
-            int maxX = Math.Min(Main.maxTilesX - 80, spawnX + 280);
+            int minX = Math.Max(80, spawnX - 380);
+            int maxX = Math.Min(Main.maxTilesX - 80, spawnX + 380);
 
-            var actions = new List<GuildArchitectSystem.BuildAction>(600);
+            var actions = new List<GuildArchitectSystem.BuildAction>(1400);
 
-            // 1. Remove stray random surface ropes & orphaned 1-5 tile floating surface platforms (NEVER touches Spawn Arena, Hellevator, Magic Storage, Chests, or Guild Houses!)
+            // 1. Remove ALL stray surface ropes, orphaned short platforms (<=12t), and stray floating wood/dirt scraps!
             for (int x = minX; x <= maxX; x++)
             {
-                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 4)
+                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 5)
                     continue;
                 int sy = WorldBiomeLocator.FindSurfaceY(x);
-                int yTop = Math.Max(60, sy - 26);
-                int yBot = Math.Min((int)Main.worldSurface + 10, sy + 14);
+                int yTop = Math.Max(60, sy - 34);
+                int yBot = Math.Min((int)Main.worldSurface + 18, sy + 16);
 
                 for (int y = yTop; y <= yBot; y++)
                 {
-                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 5, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 4))
+                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 4, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 3))
                         continue;
 
                     Tile t = Framing.GetTileSafely(x, y);
@@ -3148,50 +3170,54 @@ namespace CalamityGuildAI19
                     int tt = t.TileType;
                     if (tt == TileID.Rope || tt == TileID.SilkRope || tt == TileID.VineRope || tt == TileID.WebRope)
                     {
-                        // Skip real Hellevator ropes (15+ continuous vertical rope tiles descending underground)
+                        // Skip ONLY the true Hellevator rope (20+ continuous vertical rope tiles descending underground)
                         int vertRun = 0;
-                        for (int dy = 1; dy <= 16; dy++)
+                        for (int dy = 1; dy <= 22; dy++)
                         {
                             Tile b = Framing.GetTileSafely(x, y + dy);
                             if (b.HasTile && b.TileType == tt) vertRun++;
                         }
-                        if (vertRun < 12)
+                        if (vertRun < 18)
                             actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing Stray Ropes", x, y, 0, 0, 0));
                     }
-                    else if (tt == TileID.Platforms && y >= sy - 9)
+                    else if (tt == TileID.Platforms && y >= sy - 11)
                     {
-                        // Only clear short orphaned 1..6 tile surface platform scraps (Spawn Boss Arena spans 150..220 tiles wide & floats >= 10t above surface!)
+                        // Clear orphaned 1..12 tile surface platform scraps (leaves wide Spawn Colosseum / Arena decks intact!)
                         int runLen = 1;
-                        for (int dx = 1; dx <= 8 && Framing.GetTileSafely(x - dx, y).HasTile && Framing.GetTileSafely(x - dx, y).TileType == TileID.Platforms; dx++) runLen++;
-                        for (int dx = 1; dx <= 8 && Framing.GetTileSafely(x + dx, y).HasTile && Framing.GetTileSafely(x + dx, y).TileType == TileID.Platforms; dx++) runLen++;
-                        if (runLen <= 6)
+                        for (int dx = 1; dx <= 14 && Framing.GetTileSafely(x - dx, y).HasTile && Framing.GetTileSafely(x - dx, y).TileType == TileID.Platforms; dx++) runLen++;
+                        for (int dx = 1; dx <= 14 && Framing.GetTileSafely(x + dx, y).HasTile && Framing.GetTileSafely(x + dx, y).TileType == TileID.Platforms; dx++) runLen++;
+                        if (runLen <= 12)
                             actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing Stray Platforms", x, y, 0, 0, 0));
                     }
                 }
             }
 
-            // 2. Smoothly fill shallow random surface dirt holes/craters (2..7 tiles wide & 1..6 tiles deep below neighboring grass!)
+            // 2. Smoothly fill WIDE random surface craters/holes (up to 22 tiles wide & 14 tiles deep!) using a 28-tile rolling rim!
             int[] surfProfile = new int[maxX - minX + 1];
             for (int x = minX; x <= maxX; x++)
                 surfProfile[x - minX] = WorldBiomeLocator.FindSurfaceY(x) + 3;
 
-            for (int x = minX + 6; x <= maxX - 6; x++)
+            for (int x = minX + 14; x <= maxX - 14; x++)
             {
-                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 5)
+                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 6)
                     continue;
                 int curGround = surfProfile[x - minX];
-                // Compare against ground height 5 tiles left & 5 tiles right
-                int leftGround = Math.Min(surfProfile[x - 5 - minX], surfProfile[x - 4 - minX]);
-                int rightGround = Math.Min(surfProfile[x + 4 - minX], surfProfile[x + 5 - minX]);
-                int targetGround = Math.Max(leftGround, rightGround);
+                // Find highest solid natural rim within 4..14 tiles to the LEFT and 4..14 tiles to the RIGHT
+                int leftRim = curGround;
+                for (int d = 4; d <= 14; d++)
+                    if (surfProfile[x - d - minX] < leftRim) leftRim = surfProfile[x - d - minX];
+                int rightRim = curGround;
+                for (int d = 4; d <= 14; d++)
+                    if (surfProfile[x + d - minX] < rightRim) rightRim = surfProfile[x + d - minX];
 
+                int targetGround = Math.Max(leftRim, rightRim);
                 int depth = curGround - targetGround;
-                if (depth < 2 || depth > 7)
+                if (depth < 2 || depth > 14)
                     continue;
 
-                // Ensure this column isn't a real hellevator shaft or deep cave mouth (must hit solid ground within 8 tiles)
+                // Ensure this column has a solid bottom within 16 tiles (so we NEVER plug a real Hellevator or deep natural cave shaft!)
                 bool hasBottom = false;
-                for (int y = targetGround + 1; y <= targetGround + 9; y++)
+                for (int y = targetGround + 1; y <= targetGround + 16; y++)
                 {
                     Tile bt = Framing.GetTileSafely(x, y);
                     if (bt.HasTile && Main.tileSolid[bt.TileType] && !Main.tileSolidTop[bt.TileType])
@@ -3205,19 +3231,24 @@ namespace CalamityGuildAI19
 
                 for (int y = curGround - 1; y >= targetGround; y--)
                 {
-                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 5, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 4))
+                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 4, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 3))
                         continue;
                     Tile t = Framing.GetTileSafely(x, y);
-                    if (t.HasTile || (t.WallType > 0 && Main.wallHouse[t.WallType]) || t.LiquidAmount > 80)
+                    if (t.HasTile || (t.WallType > 0 && Main.wallHouse[t.WallType]))
+                        continue;
+                    // Leave genuine wide lakes alone (>140 water across wide basin), but fill tiny 2..12 tile crater puddles!
+                    if (t.LiquidAmount > 100 && t.LiquidType == LiquidID.Water && WorldBiomeLocator.CountLiquidPondTiles(x, y, LiquidID.Water, 150) >= 140)
                         continue;
                     int fillTile = (y == targetGround) ? TileID.Grass : TileID.Dirt;
-                    actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Filling Craters", x, y, fillTile, 0, 0));
+                    actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Filling Craters & Flattening", x, y, fillTile, 0, 0));
                 }
             }
 
             if (actions.Count < 4)
             {
                 SurfaceCleanedUp = true;
+                SurfaceCleanedUpV2 = true;
+                SaveBaseJsonMirror();
                 return false;
             }
 
@@ -3225,7 +3256,7 @@ namespace CalamityGuildAI19
                 owner,
                 "surface_landscaping",
                 "surface_landscaping",
-                "Base Surface Landscaping & Cleanup",
+                "Deep Surface Landscaping & Crater Cleanup",
                 assigneeName,
                 spawnX,
                 WorldBiomeLocator.FindSurfaceY(spawnX),
@@ -3234,8 +3265,10 @@ namespace CalamityGuildAI19
                 (pOwner, builderName) =>
                 {
                     SurfaceCleanedUp = true;
+                    SurfaceCleanedUpV2 = true;
+                    SaveBaseJsonMirror();
                     if (ShowChatUpdates())
-                        Main.NewText("[Landscaper] " + builderName + " cleaned up stray surface ropes/platforms and filled craters around the Home Base!", RenovatorChatColor);
+                        Main.NewText("[Landscaper] " + builderName + " cleared stray ropes/platforms and smoothly filled surface craters around Home Base!", RenovatorChatColor);
                 });
         }
 
