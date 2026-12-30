@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -2063,7 +2063,7 @@ namespace CalamityGuildAI10
                 if (AntigravityBridge.Instance == null || !AntigravityBridge.Instance.IsAntigravityOverrideActive)
                     SlowBrainDirector.Instance?.TriggerSlowBrainCycle(me, "Kirito activated Living World Auto Mode!", false);
             }
-            else if (sub == "spectate" || sub == "cam")
+            else if (sub == "spectate" || sub == "cam" || sub == "watch")
             {
                 BossSpectateSystem.ToggleSpectate();
             }

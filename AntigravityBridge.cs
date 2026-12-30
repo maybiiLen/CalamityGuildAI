@@ -11,7 +11,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class AntigravityBridge : ModSystem
     {
@@ -448,6 +448,19 @@ namespace CalamityGuildAI10
             {
                 string summary = SaoPresetManager.ApplyFullSaoPreset(owner, false);
                 Main.NewText("[Antigravity] 10-Player SAO Preset applied: " + summary, BridgeChatColor);
+            }
+            else if (act == "autofarm_off" || act == "autofarm_pause")
+            {
+                if (GuildWorldData.Instance != null)
+                    GuildWorldData.Instance.AutoFarmEnabled = false;
+                GuildEconomySystem.Instance?.CancelPendingFarm();
+                Main.NewText("[Antigravity] AutoFarm Boss summons PAUSED.", BridgeChatColor);
+            }
+            else if (act == "autofarm_on")
+            {
+                if (GuildWorldData.Instance != null)
+                    GuildWorldData.Instance.AutoFarmEnabled = true;
+                Main.NewText("[Antigravity] AutoFarm Boss summons ENABLED.", BridgeChatColor);
             }
         }
 

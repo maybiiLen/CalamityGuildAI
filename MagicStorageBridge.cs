@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public sealed class CraftingContext
     {
@@ -272,7 +272,16 @@ namespace CalamityGuildAI10
 
                 Type suTileType = asm.GetType("MagicStorage.Components.StorageUnit");
                 if (suTileType != null)
-                    storageUnitSetTypeAndStyleMethod = suTileType.GetMethod("SetTypeAndStyle", any);
+                {
+                    foreach (MethodInfo mi in suTileType.GetMethods(any))
+                    {
+                        if (mi.Name == "SetTypeAndStyle" && mi.GetParameters().Length == 5)
+                        {
+                            storageUnitSetTypeAndStyleMethod = mi;
+                            break;
+                        }
+                    }
+                }
 
                 Type tierLoaderType = asm.GetType("MagicStorage.CrossMod.Storage.StorageUnitTierLoader");
                 if (tierLoaderType != null)

@@ -9,7 +9,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class GuildLifeSkillController : ModSystem
     {
@@ -116,11 +116,11 @@ namespace CalamityGuildAI10
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI10: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI11: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: MoreAIPlayer anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: MoreAIPlayer anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -170,11 +170,11 @@ namespace CalamityGuildAI10
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI10: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI11: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: Terramate anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: Terramate anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -299,6 +299,10 @@ namespace CalamityGuildAI10
             if (slotIndex < 0 || FastBrainRoamAndRally.IsBossCombatActive())
                 return false;
 
+            GuildEconomySystem econ = GuildEconomySystem.Instance;
+            if (econ != null && econ.TryGetFarmTransitTarget(slotIndex, out worldTarget, out anchored))
+                return true;
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.TryGetBuildTarget(slotIndex, out worldTarget, out anchored))
                 return true;
@@ -316,6 +320,14 @@ namespace CalamityGuildAI10
 
         public string GetActivityDisplayName(string stableId, string memberName)
         {
+            GuildEconomySystem econ = GuildEconomySystem.Instance;
+            if (econ != null && econ.IsMemberSummoningFarmBoss(stableId, memberName))
+            {
+                return econ.IsFarmTransitActive
+                    ? ("Heading to " + econ.PendingFarmBiomeLabel + " (" + econ.PendingFarmBossName + ")")
+                    : ("Summoning " + econ.PendingFarmBossName + " (" + econ.PendingFarmSecondsLeft + "s)");
+            }
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject &&
                 !string.IsNullOrEmpty(memberName) &&
@@ -349,6 +361,10 @@ namespace CalamityGuildAI10
 
         public string GetActivityShortTag(string stableId, string memberName)
         {
+            GuildEconomySystem econ = GuildEconomySystem.Instance;
+            if (econ != null && econ.IsMemberSummoningFarmBoss(stableId, memberName))
+                return "[FARM]";
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject &&
                 !string.IsNullOrEmpty(memberName) &&
@@ -458,13 +474,16 @@ namespace CalamityGuildAI10
             GuildEconomySystem econ = GuildEconomySystem.Instance;
             if (econ != null && econ.IsFarmBossPending)
             {
+                string farmSum = econ.IsFarmTransitActive
+                    ? ("Traveling to " + econ.PendingFarmBiomeLabel + " for " + econ.PendingFarmBossName)
+                    : ("Summoning " + econ.PendingFarmBossName + " in " + econ.PendingFarmBiomeLabel + " (" + econ.PendingFarmSecondsLeft + "s)");
                 list.Add(new
                 {
                     id = "autofarm_boss",
                     kind = "economy",
-                    summary = "Summoning " + econ.PendingFarmBossName + " in " + econ.PendingFarmSecondsLeft + "s",
-                    assignee = "Yuuki",
-                    progressPercent = Math.Clamp(100 - econ.PendingFarmSecondsLeft * 100 / 15, 0, 99)
+                    summary = farmSum,
+                    assignee = !string.IsNullOrEmpty(econ.PendingFarmRequester) ? econ.PendingFarmRequester : "Yuuki",
+                    progressPercent = econ.IsFarmTransitActive ? 15 : Math.Clamp(100 - econ.PendingFarmSecondsLeft * 100 / 15, 0, 99)
                 });
             }
 

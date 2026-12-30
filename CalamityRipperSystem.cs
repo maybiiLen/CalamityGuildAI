@@ -7,7 +7,7 @@ using Terraria.Audio;
 using Terraria.DataStructures;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class CalamityRipperSystem : ModSystem
     {
@@ -109,6 +109,7 @@ namespace CalamityGuildAI10
         private static MemberAccessor adrenMaxAcc;
         private static MemberAccessor adrenActiveAcc;
         private static MemberAccessor adrenDurAcc;
+        private static MemberAccessor adrenPauseAcc;
         private static MemberAccessor rageSoundAcc;
         private static MemberAccessor adrenSoundAcc;
         private static MemberAccessor rageEnabledAcc;
@@ -121,6 +122,7 @@ namespace CalamityGuildAI10
 
         private static readonly Dictionary<int, RipperSnapshot> CachedStates = new Dictionary<int, RipperSnapshot>();
         private static readonly Dictionary<int, uint> SlotCooldownUntil = new Dictionary<int, uint>();
+        private static readonly Dictionary<int, int> LastObservedHp = new Dictionary<int, int>();
         private static uint globalCooldownUntil;
         private static int cacheTick;
 
@@ -134,6 +136,7 @@ namespace CalamityGuildAI10
             adrenDustType = 0;
             CachedStates.Clear();
             SlotCooldownUntil.Clear();
+            LastObservedHp.Clear();
             globalCooldownUntil = 0u;
             cacheTick = 0;
         }
@@ -142,6 +145,7 @@ namespace CalamityGuildAI10
         {
             CachedStates.Clear();
             SlotCooldownUntil.Clear();
+            LastObservedHp.Clear();
             globalCooldownUntil = 0u;
             cacheTick = 0;
         }
@@ -169,6 +173,7 @@ namespace CalamityGuildAI10
                 adrenMaxAcc = FindMember(calPlayerType, "adrenalineMax");
                 adrenActiveAcc = FindMember(calPlayerType, "adrenalineModeActive");
                 adrenDurAcc = FindMember(calPlayerType, "AdrenalineDuration");
+                adrenPauseAcc = FindMember(calPlayerType, "adrenalinePauseTimer");
                 rageSoundAcc = FindMember(calPlayerType, "RageActivationSound");
                 adrenSoundAcc = FindMember(calPlayerType, "AdrenalineActivationSound");
                 rageEnabledAcc = FindMember(calPlayerType, "RageEnabled");
@@ -290,7 +295,19 @@ namespace CalamityGuildAI10
                     GuildMember m = members[i];
                     Player body = m.Body;
                     if (body == null || !body.active || body.dead)
+                    {
+                        LastObservedHp.Remove(m.SlotIndex);
+                        if (body != null)
+                        {
+                            ModPlayer deadCal = FindCalamityPlayer(body);
+                            if (deadCal != null)
+                            {
+                                if (adrenAcc.IsValid) adrenAcc.SetValue(deadCal, 0f);
+                                if (rageAcc.IsValid) rageAcc.SetValue(deadCal, 0f);
+                            }
+                        }
                         continue;
+                    }
 
                     ModPlayer calPlayer = FindCalamityPlayer(body);
                     if (calPlayer == null)
@@ -312,6 +329,29 @@ namespace CalamityGuildAI10
                     float adrenMax = adrenMaxAcc.GetFloat(calPlayer, 0f);
                     bool adrenActive = adrenActiveAcc.GetBool(calPlayer, false);
 
+                    // v4.0.1 Authentic Calamity Adrenaline Hurt-Reset Fix:
+                    // MoreAIPlayer.ApplyFallbackCompanionHurt directly mutates statLife bypassing Player.Hurt/OnHurt,
+                    // so CalamityPlayer.LoseAdrenalineOnHurt never ran on Phantoms! Detect ANY real HP drop and wipe Adrenaline + pause charge!
+                    bool tookHit = LastObservedHp.TryGetValue(m.SlotIndex, out int prevHp) && body.statLife < prevHp - 1;
+                    LastObservedHp[m.SlotIndex] = body.statLife;
+                    bool stateChanged = false;
+
+                    if (tookHit && adrenEnabled)
+                    {
+                        if (!adrenActive && adren > 0f && adrenAcc.IsValid)
+                        {
+                            adrenAcc.SetValue(calPlayer, 0f);
+                            adren = 0f;
+                            stateChanged = true;
+                        }
+                        if (adrenPauseAcc.IsValid)
+                        {
+                            int curPause = adrenPauseAcc.GetInt(calPlayer, 0);
+                            if (curPause < 120)
+                                adrenPauseAcc.SetValue(calPlayer, 120); // Authentic 2s post-hit Adrenaline pause
+                        }
+                    }
+
                     bool triggeredNow = false;
                     if (bossActive)
                     {
@@ -332,7 +372,7 @@ namespace CalamityGuildAI10
                             triggeredNow = true;
                         }
 
-                        if (canTrigger && adrenModeBuffType > 0 && adrenEnabled && adrenMax > 0.001f &&
+                        if (canTrigger && !tookHit && adrenModeBuffType > 0 && adrenEnabled && adrenMax > 0.001f &&
                             adren >= adrenMax && !adrenActive && !body.HasBuff(adrenModeBuffType))
                         {
                             int adrenDur = adrenDurAcc.GetInt(calPlayer, 300);
@@ -347,7 +387,7 @@ namespace CalamityGuildAI10
                         }
                     }
 
-                    if (refreshCache || triggeredNow)
+                    if (refreshCache || triggeredNow || stateChanged)
                     {
                         float rPct = (rageEnabled && rageMax > 0.001f) ? MathHelper.Clamp(rage / rageMax, 0f, 1f) : 0f;
                         float aPct = (adrenEnabled && adrenMax > 0.001f) ? MathHelper.Clamp(adren / adrenMax, 0f, 1f) : 0f;

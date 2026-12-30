@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class BossSpectateSystem : ModSystem
     {
@@ -21,6 +21,7 @@ namespace CalamityGuildAI10
         public static int WatchedSlot { get; private set; } = -1;
 
         private static bool userToggledOff;
+        private static bool liveWatchMode;
         private static int koHoldTicks;
         private static Vector2 camPos;
         private static bool hasCamPos;
@@ -81,7 +82,7 @@ namespace CalamityGuildAI10
                 jumpRenderRequested = false;
 
                 Player me = Main.LocalPlayer;
-                if (me != null && me.active && me.dead)
+                if (me != null && me.active && (me.dead || liveWatchMode))
                 {
                     if (!IsSpectating)
                     {
@@ -92,6 +93,54 @@ namespace CalamityGuildAI10
                     IsSpectating = true;
                     userToggledOff = false;
                     PlaySwitchTick();
+                }
+            }
+            catch { }
+        }
+
+        public static void ToggleLiveWatch()
+        {
+            try
+            {
+                if (Main.dedServ || Main.gameMenu || Main.netMode != 0)
+                    return;
+
+                Player me = Main.LocalPlayer;
+                if (me == null || !me.active)
+                    return;
+
+                if (me.dead)
+                {
+                    ToggleSpectate();
+                    return;
+                }
+
+                if (IsSpectating && liveWatchMode)
+                {
+                    ResetState();
+                    PlaySwitchTick();
+                    Main.NewText("[Spectate] Returned camera to " + me.name + ".", AccentTeammate);
+                    return;
+                }
+
+                int target = FastBrainRoamAndRally.IsAiSummonedBossActive && FastBrainRoamAndRally.AiBossSummonerSlot >= 0 &&
+                             IsSpectatable(Main.player[FastBrainRoamAndRally.AiBossSummonerSlot])
+                    ? FastBrainRoamAndRally.AiBossSummonerSlot
+                    : FindBestTargetSlot(me);
+
+                if (target != -1)
+                {
+                    WatchedSlot = target;
+                    liveWatchMode = true;
+                    IsSpectating = true;
+                    userToggledOff = false;
+                    koHoldTicks = 0;
+                    camPos = Main.screenPosition;
+                    hasCamPos = true;
+                    hasLastFrameSec = false;
+                    jumpRenderRequested = false;
+                    PlaySwitchTick();
+                    Main.NewText("[Spectate] Live-watching guild squad! (Left/Right arrows or click portraits to switch, Space or /guild watch to exit)", AccentTeammate);
                 }
             }
             catch { }
@@ -112,8 +161,14 @@ namespace CalamityGuildAI10
                 }
 
                 Player me = Main.LocalPlayer;
-                if (me == null || !me.active || !me.dead)
+                if (me == null || !me.active)
                     return;
+
+                if (!me.dead)
+                {
+                    ToggleLiveWatch();
+                    return;
+                }
 
                 if (IsSpectating)
                 {
@@ -156,6 +211,7 @@ namespace CalamityGuildAI10
         private static void ResetState()
         {
             IsSpectating = false;
+            liveWatchMode = false;
             WatchedSlot = -1;
             userToggledOff = false;
             koHoldTicks = 0;
@@ -183,14 +239,16 @@ namespace CalamityGuildAI10
                 }
 
                 Player me = Main.LocalPlayer;
-                if (!me.dead)
+                if (!me.dead && !liveWatchMode)
                 {
                     ResetState();
                     return;
                 }
 
-                // Auto-engage when Kirito dies during active boss combat
-                if (!IsSpectating && !userToggledOff && (cfg == null || cfg.AutoSpectateOnBossDeath) && FastBrainRoamAndRally.IsBossCombatActive())
+                if (me.dead && liveWatchMode)
+                    liveWatchMode = false;
+
+                if (me.dead && !IsSpectating && !userToggledOff && (cfg == null || cfg.AutoSpectateOnBossDeath) && FastBrainRoamAndRally.IsBossCombatActive())
                 {
                     int best = FindBestTargetSlot(me);
                     if (best != -1)
@@ -205,14 +263,13 @@ namespace CalamityGuildAI10
                     }
                 }
 
-                // Edge-detected keyboard controls while dead
                 KeyboardState curKeys = Keyboard.GetState();
                 if (hasPrevKeys && !Main.drawingPlayerChat && !Main.blockInput && !Main.mapFullscreen)
                 {
                     bool spaceEdge = curKeys.IsKeyDown(Keys.Space) && !prevKeys.IsKeyDown(Keys.Space);
-                    bool prevEdge = (curKeys.IsKeyDown(Keys.A) && !prevKeys.IsKeyDown(Keys.A)) ||
+                    bool prevEdge = (me.dead && curKeys.IsKeyDown(Keys.A) && !prevKeys.IsKeyDown(Keys.A)) ||
                                     (curKeys.IsKeyDown(Keys.Left) && !prevKeys.IsKeyDown(Keys.Left));
-                    bool nextEdge = (curKeys.IsKeyDown(Keys.D) && !prevKeys.IsKeyDown(Keys.D)) ||
+                    bool nextEdge = (me.dead && curKeys.IsKeyDown(Keys.D) && !prevKeys.IsKeyDown(Keys.D)) ||
                                     (curKeys.IsKeyDown(Keys.Right) && !prevKeys.IsKeyDown(Keys.Right));
 
                     if (spaceEdge)
@@ -294,7 +351,7 @@ namespace CalamityGuildAI10
                     return;
 
                 Player me = Main.LocalPlayer;
-                if (me == null || !me.active || !me.dead)
+                if (me == null || !me.active || (!me.dead && !liveWatchMode))
                     return;
 
                 Vector2 targetCenter;
@@ -364,11 +421,11 @@ namespace CalamityGuildAI10
                 return;
 
             Player me = Main.LocalPlayer;
-            if (!IsSpectating || me == null || !me.active || !me.dead)
+            if (!IsSpectating || me == null || !me.active || (!me.dead && !liveWatchMode))
                 return;
 
             GuildAIConfig cfg = GuildAIConfig.Instance;
-            if (cfg == null || cfg.HideDeathTextWhileSpectating)
+            if (me.dead && (cfg == null || cfg.HideDeathTextWhileSpectating))
             {
                 int deathIdx = layers.FindIndex(l => l.Name.Equals("Vanilla: Death Text"));
                 if (deathIdx != -1)
@@ -379,7 +436,7 @@ namespace CalamityGuildAI10
             if (mouseTextIdx != -1)
             {
                 layers.Insert(mouseTextIdx, new LegacyGameInterfaceLayer(
-                    "CalamityGuildAI10: BossSpectateBanner",
+                    "CalamityGuildAI11: BossSpectateBanner",
                     delegate
                     {
                         try { DrawSpectateBanner(); } catch { }
@@ -395,7 +452,7 @@ namespace CalamityGuildAI10
                 return;
 
             Player me = Main.LocalPlayer;
-            if (me == null || !me.active || !me.dead)
+            if (me == null || !me.active || (!me.dead && !liveWatchMode))
                 return;
 
             List<GuildMember> members = CompanionBridge.GetAllActiveMembers(me);

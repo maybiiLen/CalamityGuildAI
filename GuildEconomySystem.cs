@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class GuildEconomySystem : ModSystem
     {
@@ -21,6 +21,7 @@ namespace CalamityGuildAI10
         private const int AutoSellIntervalTicks = 7200;       // 120 seconds
         private const int AutoFarmCheckIntervalTicks = 3600;  // 60 seconds
         private const int FarmCountdownTicks = 900;           // 15 seconds
+        private const int FarmTransitMaxTicks = 4500;         // 75 seconds max travel to farm biome
         private const int FarmCooldownTicks = 36000;          // 10 minutes
 
         private int storageTick;
@@ -28,17 +29,31 @@ namespace CalamityGuildAI10
         private int farmCheckTick;
         private int cooldownTicks;
 
+        // Remote Biome Farm Boss State (Phase 1 = Summoner transit to biome, Phase 2 = 15s countdown -> spawn ON summoner!)
+        private bool farmTransitActive;
+        private int farmTransitTicksLeft;
         private int pendingFarmTicks;
         private int pendingFarmNpcType;
         private int pendingFarmSummonItemType;
         private bool pendingFarmSummonConsumable;
         private bool pendingFarmRequiresNight;
         private string pendingFarmRequester = "";
+        private string pendingFarmStableId = "";
+        private int pendingFarmSlotIndex = -1;
+        private string pendingFarmBiomeLabel = "";
+        private Vector2 pendingFarmTargetWorld;
+
+        // Delayed post-kill remote coin & boss loot scoop into Magic Storage
+        private int remoteScoopTicks;
+        private Vector2 remoteScoopCenter;
 
         public string NeedsStorageMiningGoal { get; private set; } = "";
-        public bool IsFarmBossPending => pendingFarmTicks > 0;
+        public bool IsFarmBossPending => farmTransitActive || pendingFarmTicks > 0;
+        public bool IsFarmTransitActive => farmTransitActive;
         public string PendingFarmBossName { get; private set; } = "";
-        public int PendingFarmSecondsLeft => (pendingFarmTicks + 59) / 60;
+        public string PendingFarmRequester => pendingFarmRequester;
+        public string PendingFarmBiomeLabel => pendingFarmBiomeLabel;
+        public int PendingFarmSecondsLeft => farmTransitActive ? 15 : (pendingFarmTicks + 59) / 60;
 
         public override void Load()
         {
@@ -67,14 +82,53 @@ namespace CalamityGuildAI10
             sellTick = 0;
             farmCheckTick = 0;
             cooldownTicks = 0;
+            farmTransitActive = false;
+            farmTransitTicksLeft = 0;
             pendingFarmTicks = 0;
             pendingFarmNpcType = 0;
             pendingFarmSummonItemType = 0;
             pendingFarmSummonConsumable = false;
             pendingFarmRequiresNight = false;
             pendingFarmRequester = "";
+            pendingFarmStableId = "";
+            pendingFarmSlotIndex = -1;
+            pendingFarmBiomeLabel = "";
+            pendingFarmTargetWorld = Vector2.Zero;
+            remoteScoopTicks = 0;
+            remoteScoopCenter = Vector2.Zero;
             PendingFarmBossName = "";
             NeedsStorageMiningGoal = "";
+        }
+
+        public void ScheduleRemoteLootScoop(Vector2 worldCenter)
+        {
+            remoteScoopCenter = worldCenter;
+            remoteScoopTicks = 20;
+        }
+
+        public bool TryGetFarmTransitTarget(int slotIndex, out Vector2 worldTarget, out bool anchored)
+        {
+            worldTarget = Vector2.Zero;
+            anchored = false;
+            if ((!farmTransitActive && pendingFarmTicks <= 0) || slotIndex < 0 || slotIndex != pendingFarmSlotIndex)
+                return false;
+            if (FastBrainRoamAndRally.IsBossCombatActive())
+                return false;
+
+            worldTarget = pendingFarmTargetWorld;
+            anchored = !farmTransitActive && pendingFarmTicks > 0;
+            return true;
+        }
+
+        public bool IsMemberSummoningFarmBoss(string stableId, string memberName)
+        {
+            if (!farmTransitActive && pendingFarmTicks <= 0)
+                return false;
+            if (!string.IsNullOrEmpty(stableId) && string.Equals(pendingFarmStableId, stableId, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(memberName) && string.Equals(pendingFarmRequester, memberName, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
         }
 
         public override void PostUpdateEverything()
@@ -93,7 +147,16 @@ namespace CalamityGuildAI10
                 if (cooldownTicks > 0)
                     cooldownTicks--;
 
-                // Active 15-second boss gold-farm countdown
+                if (remoteScoopTicks > 0)
+                {
+                    remoteScoopTicks--;
+                    if (remoteScoopTicks == 0)
+                        ScoopRemoteBossDropsIntoStorage(owner, remoteScoopCenter, cfg);
+                }
+
+                if (farmTransitActive)
+                    TickFarmTransit(owner, cfg);
+
                 if (pendingFarmTicks > 0)
                     TickPendingFarmCountdown(owner, cfg);
 
@@ -362,7 +425,7 @@ namespace CalamityGuildAI10
 
         public bool CancelPendingFarm()
         {
-            if (pendingFarmTicks <= 0)
+            if (!farmTransitActive && pendingFarmTicks <= 0)
                 return false;
 
             string skippedName = PendingFarmBossName;
@@ -373,18 +436,24 @@ namespace CalamityGuildAI10
 
         private void ClearPendingFarm()
         {
+            farmTransitActive = false;
+            farmTransitTicksLeft = 0;
             pendingFarmTicks = 0;
             pendingFarmNpcType = 0;
             pendingFarmSummonItemType = 0;
             pendingFarmSummonConsumable = false;
             pendingFarmRequiresNight = false;
             pendingFarmRequester = "";
+            pendingFarmStableId = "";
+            pendingFarmSlotIndex = -1;
+            pendingFarmBiomeLabel = "";
+            pendingFarmTargetWorld = Vector2.Zero;
             PendingFarmBossName = "";
         }
 
         private void CheckAutoFarmTrigger(Player owner, GuildAIConfig cfg)
         {
-            if (pendingFarmTicks > 0 || cooldownTicks > 0)
+            if (farmTransitActive || pendingFarmTicks > 0 || cooldownTicks > 0)
                 return;
             if (FastBrainRoamAndRally.IsBossCombatActive() || owner.dead || Main.invasionType != 0 || Main.bloodMoon || Main.eclipse)
                 return;
@@ -405,21 +474,25 @@ namespace CalamityGuildAI10
 
         public bool ScheduleFarmBoss(Player owner, string requesterName = "", string explicitBoss = "")
         {
-            if (owner == null || !owner.active || owner.dead)
+            if (owner == null || !owner.active)
                 return false;
             if (FastBrainRoamAndRally.IsBossCombatActive() || Main.invasionType != 0 || Main.bloodMoon || Main.eclipse)
                 return false;
-            if (pendingFarmTicks > 0)
+            if (farmTransitActive || pendingFarmTicks > 0)
                 return false;
 
             TileEntity heart = MagicStorageBridge.FindStorageHeart();
             if (heart == null)
                 return false;
 
+            GuildMember summoner = ResolveFarmSummoner(owner, requesterName);
+            if (summoner == null || summoner.Body == null || !summoner.Body.active || summoner.Body.dead)
+                return false;
+
             var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             CraftingContext stations = MagicStorageBridge.GetAvailableStations(heart);
 
-            // Safe Farm Boss Table — EXPLICITLY SKIPS BUGGED INFERNUM KING SLIME!
+            // Safe Farm Boss Table — EXPLICITLY SKIPS BUGGED INFERNUM KING SLIME & ALWAYS SUMMONS IN PROPER BIOME AWAY FROM KIRITO!
             var candidates = BuildSafeFarmBossCandidates();
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -439,21 +512,30 @@ namespace CalamityGuildAI10
                 if (!EnsureSummonItemAvailable(owner, heart, counts, stations, cand.SummonItemId, out bool isConsumable))
                     continue;
 
-                string req = string.IsNullOrWhiteSpace(requesterName) ? "Yuuki" : requesterName.Trim();
+                Vector2 remoteArena = PickRemoteFarmArena(owner, summoner.Body.Center, cand.TargetBiome);
+                if (remoteArena == Vector2.Zero)
+                    continue;
+
                 long bankCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
                 string goldStr = FormatCoins(bankCopper);
 
-                pendingFarmTicks = FarmCountdownTicks;
+                farmTransitActive = true;
+                farmTransitTicksLeft = FarmTransitMaxTicks;
+                pendingFarmTicks = 0;
                 pendingFarmNpcType = cand.NpcType;
                 pendingFarmSummonItemType = cand.SummonItemId;
                 pendingFarmSummonConsumable = isConsumable;
                 pendingFarmRequiresNight = cand.RequiresNight;
-                pendingFarmRequester = req;
+                pendingFarmRequester = summoner.Name;
+                pendingFarmStableId = summoner.StableId;
+                pendingFarmSlotIndex = summoner.SlotIndex;
+                pendingFarmBiomeLabel = cand.BiomeLabel;
+                pendingFarmTargetWorld = remoteArena;
                 PendingFarmBossName = cand.BossName;
 
                 Main.NewText(
-                    "[AutoFarm] Bank is low (" + goldStr + ") — " + req + " will summon " + cand.BossName +
-                    " in 15s to farm gold! (Click [AutoFarm] or type /guild cancel to skip)",
+                    "[AutoFarm] Bank is low (" + goldStr + ") — " + summoner.Name + " is heading to " + cand.BiomeLabel +
+                    " to summon " + cand.BossName + " away from base! (Click [AutoFarm] or /guild cancel to skip)",
                     AutoFarmChatColor);
 
                 AntigravityBridge.Instance?.RequestImmediateExport();
@@ -463,6 +545,106 @@ namespace CalamityGuildAI10
             return false;
         }
 
+        private static GuildMember ResolveFarmSummoner(Player owner, string preferredName)
+        {
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members.Count == 0)
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(preferredName))
+            {
+                for (int i = 0; i < members.Count; i++)
+                {
+                    if (string.Equals(members[i].Name, preferredName.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                        members[i].Body != null && members[i].Body.active && !members[i].Body.dead)
+                        return members[i];
+                }
+            }
+
+            for (int i = 0; i < members.Count; i++)
+            {
+                GuildMember m = members[i];
+                if (m.Body == null || !m.Body.active || m.Body.dead)
+                    continue;
+                if (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(m.SlotIndex))
+                    continue;
+                if (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex))
+                    continue;
+                return m;
+            }
+
+            for (int i = 0; i < members.Count; i++)
+            {
+                if (members[i].Body != null && members[i].Body.active && !members[i].Body.dead)
+                    return members[i];
+            }
+            return null;
+        }
+
+        private static Vector2 PickRemoteFarmArena(Player owner, Vector2 summonerCenter, string targetBiome)
+        {
+            const float minDistFromOwnerPx = 190f * 16f;
+            Vector2 best = Vector2.Zero;
+
+            if (string.Equals(targetBiome, "jungle", StringComparison.OrdinalIgnoreCase))
+            {
+                var cands = WorldBiomeLocator.GetTownCandidates("jungle");
+                if (cands != null)
+                {
+                    for (int i = 0; i < cands.Count; i++)
+                    {
+                        Point pt = cands[i];
+                        Vector2 cand = new Vector2(pt.X * 16f + 8f, Math.Max(75, pt.Y - 6) * 16f);
+                        if (Vector2.Distance(cand, owner.Center) >= minDistFromOwnerPx)
+                        {
+                            best = cand;
+                            break;
+                        }
+                    }
+                }
+                if (best == Vector2.Zero)
+                {
+                    Vector2 wp = WorldBiomeLocator.PickWaypointForGoal("jungle_hunt", summonerCenter, 1);
+                    if (wp != Vector2.Zero && Vector2.Distance(wp, owner.Center) >= minDistFromOwnerPx)
+                        best = wp;
+                }
+            }
+            else if (string.Equals(targetBiome, "desert", StringComparison.OrdinalIgnoreCase))
+            {
+                var cands = WorldBiomeLocator.GetTownCandidates("desert");
+                if (cands != null)
+                {
+                    for (int i = 0; i < cands.Count; i++)
+                    {
+                        Point pt = cands[i];
+                        Vector2 cand = new Vector2(pt.X * 16f + 8f, Math.Max(75, pt.Y - 6) * 16f);
+                        if (Vector2.Distance(cand, owner.Center) >= minDistFromOwnerPx)
+                        {
+                            best = cand;
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (string.Equals(targetBiome, "evil", StringComparison.OrdinalIgnoreCase))
+            {
+                Vector2 wp = WorldBiomeLocator.PickWaypointForGoal("evil_cavern", summonerCenter, 2);
+                if (wp != Vector2.Zero && Vector2.Distance(wp, owner.Center) >= minDistFromOwnerPx)
+                    best = wp;
+            }
+
+            if (best == Vector2.Zero && string.Equals(targetBiome, "surface", StringComparison.OrdinalIgnoreCase))
+            {
+                int ownerTx = (int)(owner.Center.X / 16f);
+                int dir = (ownerTx > Main.maxTilesX / 2) ? -1 : 1;
+                int tx = Math.Clamp(ownerTx + dir * 260, 140, Main.maxTilesX - 140);
+                int sy = WorldBiomeLocator.FindSurfaceY(tx);
+                best = new Vector2(tx * 16f + 8f, Math.Max(75, sy - 6) * 16f);
+            }
+
+            return best;
+        }
+
         private sealed class FarmBossCandidate
         {
             public string BossName;
@@ -470,33 +652,36 @@ namespace CalamityGuildAI10
             public int SummonItemId;
             public bool ConditionMet;
             public bool RequiresNight;
+            public string TargetBiome;
+            public string BiomeLabel;
         }
 
         private static List<FarmBossCandidate> BuildSafeFarmBossCandidates()
         {
             var list = new List<FarmBossCandidate>();
 
-            // 1. Eye of Cthulhu (night + downed)
             list.Add(new FarmBossCandidate
             {
                 BossName = "Eye of Cthulhu",
                 NpcType = NPCID.EyeofCthulhu,
                 SummonItemId = ItemID.SuspiciousLookingEye,
                 ConditionMet = !Main.dayTime && NPC.downedBoss1,
-                RequiresNight = true
+                RequiresNight = true,
+                TargetBiome = "surface",
+                BiomeLabel = "Distant Surface Arena"
             });
 
-            // 2. Queen Bee (anytime + downed)
             list.Add(new FarmBossCandidate
             {
                 BossName = "Queen Bee",
                 NpcType = NPCID.QueenBee,
                 SummonItemId = ItemID.Abeemination,
                 ConditionMet = NPC.downedQueenBee,
-                RequiresNight = false
+                RequiresNight = false,
+                TargetBiome = "jungle",
+                BiomeLabel = "the Jungle"
             });
 
-            // 3. Desert Scourge (CalamityMod, anytime + downed)
             int scourgeNpc = ResolveModNpcType("CalamityMod", "DesertScourgeHead");
             int medallionItem = CalamityProgressionDB.ResolveItemType("CalamityMod:DesertMedallion");
             if (scourgeNpc > 0 && medallionItem > 0)
@@ -507,11 +692,12 @@ namespace CalamityGuildAI10
                     NpcType = scourgeNpc,
                     SummonItemId = medallionItem,
                     ConditionMet = CalamityProgressionDB.GetCalamityDowned("downedDesertScourge"),
-                    RequiresNight = false
+                    RequiresNight = false,
+                    TargetBiome = "desert",
+                    BiomeLabel = "the Desert"
                 });
             }
 
-            // 4. Brain of Cthulhu / Eater of Worlds (downed)
             if (WorldGen.crimson)
             {
                 list.Add(new FarmBossCandidate
@@ -520,7 +706,9 @@ namespace CalamityGuildAI10
                     NpcType = NPCID.BrainofCthulhu,
                     SummonItemId = ItemID.BloodySpine,
                     ConditionMet = NPC.downedBoss2,
-                    RequiresNight = false
+                    RequiresNight = false,
+                    TargetBiome = "evil",
+                    BiomeLabel = "the Crimson"
                 });
             }
             else
@@ -531,7 +719,9 @@ namespace CalamityGuildAI10
                     NpcType = NPCID.EaterofWorldsHead,
                     SummonItemId = ItemID.WormFood,
                     ConditionMet = NPC.downedBoss2,
-                    RequiresNight = false
+                    RequiresNight = false,
+                    TargetBiome = "evil",
+                    BiomeLabel = "the Corruption"
                 });
             }
 
@@ -564,9 +754,9 @@ namespace CalamityGuildAI10
             return false;
         }
 
-        private void TickPendingFarmCountdown(Player owner, GuildAIConfig cfg)
+        private void TickFarmTransit(Player owner, GuildAIConfig cfg)
         {
-            if (FastBrainRoamAndRally.IsBossCombatActive() || owner.dead || Main.invasionType != 0)
+            if (FastBrainRoamAndRally.IsBossCombatActive() || Main.invasionType != 0)
             {
                 ClearPendingFarm();
                 return;
@@ -579,18 +769,64 @@ namespace CalamityGuildAI10
                 return;
             }
 
+            if (!CompanionBridge.IsActiveCompanion(pendingFarmSlotIndex, out Player summoner) || summoner.dead)
+            {
+                ClearPendingFarm();
+                return;
+            }
+
+            if (--farmTransitTicksLeft <= 0)
+            {
+                Main.NewText("[AutoFarm] " + pendingFarmRequester + " could not reach " + pendingFarmBiomeLabel + " in time; skipping.", AutoFarmChatColor);
+                ClearPendingFarm();
+                return;
+            }
+
+            if (Vector2.Distance(summoner.Center, pendingFarmTargetWorld) <= 10f * 16f)
+            {
+                farmTransitActive = false;
+                pendingFarmTicks = FarmCountdownTicks;
+                Main.NewText(
+                    "[AutoFarm] " + pendingFarmRequester + " reached " + pendingFarmBiomeLabel + " — summoning " + PendingFarmBossName +
+                    " in 15s! Guildmates will rally to " + pendingFarmRequester + " (you're safe at base; /guild watch to spectate)!",
+                    AutoFarmChatColor);
+                AntigravityBridge.Instance?.RequestImmediateExport();
+            }
+        }
+
+        private void TickPendingFarmCountdown(Player owner, GuildAIConfig cfg)
+        {
+            if (FastBrainRoamAndRally.IsBossCombatActive() || Main.invasionType != 0)
+            {
+                ClearPendingFarm();
+                return;
+            }
+
+            if (pendingFarmRequiresNight && Main.dayTime)
+            {
+                Main.NewText("[AutoFarm] Dawn arrived — skipping " + PendingFarmBossName + " summon.", AutoFarmChatColor);
+                ClearPendingFarm();
+                return;
+            }
+
+            if (!CompanionBridge.IsActiveCompanion(pendingFarmSlotIndex, out Player summoner) || summoner.dead)
+            {
+                Main.NewText("[AutoFarm] " + pendingFarmRequester + " was knocked out before summoning; skipping.", AutoFarmChatColor);
+                ClearPendingFarm();
+                return;
+            }
+
             pendingFarmTicks--;
 
             if (pendingFarmTicks == 300)
             {
-                Main.NewText("[AutoFarm] Summoning " + PendingFarmBossName + " in 5s! (/guild cancel to skip)", AutoFarmChatColor);
+                Main.NewText("[AutoFarm] " + pendingFarmRequester + " summoning " + PendingFarmBossName + " in " + pendingFarmBiomeLabel + " in 5s! (/guild cancel to skip)", AutoFarmChatColor);
                 return;
             }
 
             if (pendingFarmTicks > 0)
                 return;
 
-            // Time to summon!
             if (pendingFarmSummonConsumable)
             {
                 TileEntity heart = MagicStorageBridge.FindStorageHeart();
@@ -611,15 +847,77 @@ namespace CalamityGuildAI10
             int npcType = pendingFarmNpcType;
             string bossName = PendingFarmBossName;
             string req = pendingFarmRequester;
+            string biomeLabel = pendingFarmBiomeLabel;
+            int sumSlot = pendingFarmSlotIndex;
+            Vector2 arenaPos = summoner.Center;
             ClearPendingFarm();
 
-            if (npcType > 0)
+            if (npcType > 0 && CompanionBridge.IsActiveCompanion(sumSlot, out Player liveSummoner) && !liveSummoner.dead)
             {
-                NPC.SpawnOnPlayer(owner.whoAmI, npcType);
-                try { SoundEngine.PlaySound(SoundID.Roar, owner.Center); } catch { }
+                FastBrainRoamAndRally.Instance?.BeginAiSummonedBoss(sumSlot, req, bossName, arenaPos);
+                NPC.SpawnOnPlayer(sumSlot, npcType);
+                try { SoundEngine.PlaySound(SoundID.Roar, liveSummoner.Center); } catch { }
                 cooldownTicks = FarmCooldownTicks;
-                Main.NewText("[AutoFarm] " + req + " summoned " + bossName + " for guild gold farming!", AutoFarmChatColor);
+                Main.NewText(
+                    "[AutoFarm] " + req + " summoned " + bossName + " in " + biomeLabel + "! Raid squad warped to " + req + " — type /guild watch to spectate!",
+                    AutoFarmChatColor);
             }
+        }
+
+        private static void ScoopRemoteBossDropsIntoStorage(Player owner, Vector2 worldCenter, GuildAIConfig cfg)
+        {
+            try
+            {
+                TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                if (heart == null || owner == null || !owner.active)
+                    return;
+
+                const float scoopRadiusPx = 65f * 16f;
+                float r2 = scoopRadiusPx * scoopRadiusPx;
+                int scoopedStacks = 0;
+                long scoopedCopper = 0L;
+
+                for (int i = 0; i < Main.maxItems; i++)
+                {
+                    Item it = Main.item[i];
+                    if (it == null || !it.active || it.IsAir || it.stack <= 0)
+                        continue;
+                    if (Vector2.DistanceSquared(it.Center, worldCenter) > r2)
+                        continue;
+
+                    bool isBag = it.type > 0 && it.type < ItemID.Sets.BossBag.Length && ItemID.Sets.BossBag[it.type];
+                    if (isBag && Vector2.Distance(owner.Center, worldCenter) < 90f * 16f)
+                        continue;
+
+                    if (it.IsACoin)
+                    {
+                        long mult = it.type == ItemID.PlatinumCoin ? 1000000L
+                            : it.type == ItemID.GoldCoin ? 10000L
+                            : it.type == ItemID.SilverCoin ? 100L : 1L;
+                        scoopedCopper += mult * it.stack;
+                    }
+
+                    Item copy = it.Clone();
+                    if (MagicStorageBridge.DepositItem(heart, copy, out Item rem))
+                    {
+                        it.TurnToAir();
+                        it.active = false;
+                        scoopedStacks++;
+                    }
+                    else if (rem != null && rem.stack < it.stack)
+                    {
+                        it.stack = rem.stack;
+                        scoopedStacks++;
+                    }
+                }
+
+                if (scoopedStacks > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
+                {
+                    string coinNote = scoopedCopper > 0 ? (" (+" + FormatCoins(scoopedCopper) + ")") : "";
+                    Main.NewText("[AutoFarm] Squad collected " + scoopedStacks + " dropped boss loot stacks into Magic Storage" + coinNote + "!", EconomyChatColor);
+                }
+            }
+            catch { }
         }
 
         private static int ResolveModNpcType(string modName, string npcName)

@@ -9,12 +9,30 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class GuildBossTracker : GlobalNPC
     {
         public static bool BossKilledThisEncounter;
         public static string LastKilledBossName = "";
+        public static Vector2 LastKilledBossCenter;
+
+        public override bool PreAI(NPC npc)
+        {
+            if (Main.netMode == 0 && npc != null && npc.active && npc.boss &&
+                FastBrainRoamAndRally.IsAiSummonedBossActive)
+            {
+                Player kirito = Main.LocalPlayer;
+                if (kirito != null && kirito.active && npc.target == kirito.whoAmI &&
+                    Vector2.Distance(kirito.Center, npc.Center) > 95f * 16f)
+                {
+                    int bestSlot = FastBrainRoamAndRally.FindClosestAliveCompanionSlot(npc.Center, 220f * 16f);
+                    if (bestSlot >= 0)
+                        npc.target = bestSlot;
+                }
+            }
+            return true;
+        }
 
         public override void OnKill(NPC npc)
         {
@@ -24,12 +42,14 @@ namespace CalamityGuildAI10
             {
                 BossKilledThisEncounter = true;
                 LastKilledBossName = !string.IsNullOrWhiteSpace(npc.GivenOrTypeName) ? npc.GivenOrTypeName : "the boss";
+                LastKilledBossCenter = npc.Center;
                 BossLootManager.OnBossNpcKilled(npc);
+                if (FastBrainRoamAndRally.IsAiSummonedBossActive)
+                    GuildEconomySystem.Instance?.ScheduleRemoteLootScoop(npc.Center);
             }
         }
     }
 
-    // Applies configurable BossRespawnSeconds (default 30s) to Kirito during active boss fights (normal fast respawn outside bosses!)
     public class GuildRespawnPlayer : ModPlayer
     {
         public override void Kill(double damage, int hitDirection, bool pvp, Terraria.DataStructures.PlayerDeathReason damageSource)
@@ -38,7 +58,7 @@ namespace CalamityGuildAI10
                 return;
             var cfg = GuildAIConfig.Instance;
             int bossSec = cfg != null ? cfg.BossRespawnSeconds : 30;
-            if (bossSec > 0 && FastBrainRoamAndRally.IsAnyBossAlive())
+            if (bossSec > 0 && FastBrainRoamAndRally.IsKiritoNearActiveBoss(Player))
             {
                 int targetTicks = bossSec * 60;
                 if (Player.respawnTimer < targetTicks)
@@ -68,6 +88,15 @@ namespace CalamityGuildAI10
         private int mapRevealTick;
         private bool kiritoWasDead;
         private int kiritoBossRespawnTicks;
+
+        public static bool IsAiSummonedBossActive { get; private set; }
+        public static int AiBossSummonerSlot { get; private set; } = -1;
+        public static string AiBossSummonerName { get; private set; } = "";
+        public static Vector2 AiBossArenaPos { get; private set; }
+        private int aiBossPendingTicks;
+        private readonly Dictionary<int, int> bossStallTicks = new Dictionary<int, int>();
+
+        private FieldInfo profileRogueStealthWaitField;
 
         private struct SavedPhantomMode
         {
@@ -157,6 +186,110 @@ namespace CalamityGuildAI10
             return IsAnyBossAlive() || (Instance != null && Instance.bossGraceTicks > 0);
         }
 
+        public static float GetCombatTargetRangePx()
+        {
+            return IsBossCombatActive() ? 4200f : 800f;
+        }
+
+        public void BeginAiSummonedBoss(int summonerSlot, string summonerName, string bossName, Vector2 arenaPos)
+        {
+            IsAiSummonedBossActive = true;
+            AiBossSummonerSlot = summonerSlot;
+            AiBossSummonerName = summonerName ?? "";
+            AiBossArenaPos = arenaPos;
+            aiBossPendingTicks = 240;
+        }
+
+        public static void ClearAiSummonedBoss()
+        {
+            IsAiSummonedBossActive = false;
+            AiBossSummonerSlot = -1;
+            AiBossSummonerName = "";
+            AiBossArenaPos = Vector2.Zero;
+            if (Instance != null)
+                Instance.aiBossPendingTicks = 0;
+        }
+
+        public static NPC FindPrimaryActiveBoss(Vector2 nearPos)
+        {
+            NPC best = null;
+            float bestD2 = float.MaxValue;
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n == null || !n.active)
+                    continue;
+                bool isBoss = n.boss || n.GetBossHeadTextureIndex() >= 0 ||
+                    (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail);
+                if (!isBoss)
+                    continue;
+                float d2 = Vector2.DistanceSquared(nearPos, n.Center);
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    best = n;
+                }
+            }
+            return best;
+        }
+
+        public static bool IsKiritoNearActiveBoss(Player kirito)
+        {
+            if (kirito == null)
+                return false;
+            NPC boss = FindPrimaryActiveBoss(kirito.Center);
+            if (boss == null)
+                return false;
+            if (!IsAiSummonedBossActive)
+                return true;
+            return Vector2.Distance(kirito.Center, boss.Center) <= 130f * 16f;
+        }
+
+        public static int FindClosestAliveCompanionSlot(Vector2 worldPos, float maxDistPx)
+        {
+            int bestSlot = -1;
+            float bestD2 = maxDistPx * maxDistPx;
+            for (int i = 0; i < Main.maxPlayers; i++)
+            {
+                if (!CompanionBridge.IsActiveCompanion(i, out Player cp) || cp.dead || cp.ghost)
+                    continue;
+                float d2 = Vector2.DistanceSquared(worldPos, cp.Center);
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    bestSlot = i;
+                }
+            }
+            return bestSlot;
+        }
+
+        public static Player GetBossRallyAnchor(Player owner, Player excludeSelf = null)
+        {
+            if (IsAiSummonedBossActive)
+            {
+                if (AiBossSummonerSlot >= 0 && CompanionBridge.IsActiveCompanion(AiBossSummonerSlot, out Player sum) && !sum.dead)
+                    return sum;
+                NPC boss = FindPrimaryActiveBoss(AiBossArenaPos != Vector2.Zero ? AiBossArenaPos : (owner != null ? owner.Center : Vector2.Zero));
+                Vector2 refPos = boss != null ? boss.Center : AiBossArenaPos;
+                int alt = FindClosestAliveCompanionSlot(refPos, 300f * 16f);
+                if (alt >= 0 && Main.player[alt] != excludeSelf)
+                    return Main.player[alt];
+            }
+
+            if (owner != null && IsBossCombatActive())
+            {
+                NPC boss = FindPrimaryActiveBoss(owner.Center);
+                if (boss != null && (owner.dead || Vector2.Distance(owner.Center, boss.Center) > 95f * 16f))
+                {
+                    int nearBoss = FindClosestAliveCompanionSlot(boss.Center, 220f * 16f);
+                    if (nearBoss >= 0 && Main.player[nearBoss] != excludeSelf)
+                        return Main.player[nearBoss];
+                }
+            }
+
+            return owner;
+        }
+
         private static bool IsWholeWorldEnabled()
         {
             var cfg = GuildAIConfig.Instance;
@@ -203,6 +336,8 @@ namespace CalamityGuildAI10
             kiritoWasDead = false;
             kiritoBossRespawnTicks = 0;
             trackedDeadSlots.Clear();
+            ClearAiSummonedBoss();
+            bossStallTicks.Clear();
             GuildBossTracker.BossKilledThisEncounter = false;
             GuildBossTracker.LastKilledBossName = "";
             RaidDpsTracker.ResetAll();
@@ -249,11 +384,11 @@ namespace CalamityGuildAI10
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI10: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI11: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -290,6 +425,7 @@ namespace CalamityGuildAI10
                     profileWheelActiveField = profileType.GetField("WheelCommandsActive", any);
                     profileWorkModeField = profileType.GetField("WorkMode", any);
                     profileExploreCmdField = profileType.GetField("ExplorationCommand", any);
+                    profileRogueStealthWaitField = profileType.GetField("RogueStealthWait", any);
                     modeAttackValue = Enum.ToObject(companionModeEnumType, 0);
                     modeFreeRoamValue = Enum.ToObject(companionModeEnumType, 6);
                 }
@@ -436,11 +572,26 @@ namespace CalamityGuildAI10
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI10: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
+                MethodInfo selectTarget = brainType.GetMethod("SelectTarget", any);
+                if (selectTarget != null)
+                {
+                    MonoModHooks.Modify(selectTarget, il =>
+                    {
+                        var c = new ILCursor(il);
+                        while (c.TryGotoNext(MoveType.After, i => i.MatchLdcR4(800f)))
+                        {
+                            c.Emit(OpCodes.Pop);
+                            c.EmitDelegate<Func<float>>(GetCombatTargetRangePx);
+                        }
+                    });
+                    patched++;
+                }
+
+                Mod.Logger.Info("CalamityGuildAI11: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -642,11 +793,11 @@ namespace CalamityGuildAI10
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI10: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI11: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -709,26 +860,22 @@ namespace CalamityGuildAI10
 
         private bool DetourUpdateStuckDetection(OrigUpdateStuck orig, object brain, Player me, Player owner)
         {
+            if (IsBossCombatActive())
+                return false;
             var cfg = GuildAIConfig.Instance;
-            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
+            if ((cfg == null || cfg.EnableFreeRoam) && me != null && !me.dead && IsPhantomRoaming(me))
                 return false;
             return orig(brain, me, owner);
         }
 
         private void DetourTeleportBeside(OrigTeleportBeside orig, object brain, Player me, Player owner)
         {
-            var cfg = GuildAIConfig.Instance;
-            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
-                return;
-            orig(brain, me, owner);
+            return;
         }
 
         private bool DetourTeleportNearOwner(OrigTeleportNearOwner orig, object brain, Player me, Player owner)
         {
-            var cfg = GuildAIConfig.Instance;
-            if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && me != null && !me.dead && IsPhantomRoaming(me))
-                return false;
-            return orig(brain, me, owner);
+            return false;
         }
 
         private bool DetourUseWormhole(OrigUseWormhole orig, object brain, string reason, bool manual)
@@ -736,39 +883,46 @@ namespace CalamityGuildAI10
             try
             {
                 Player body = (brain != null && tmateBrainBodyField != null) ? tmateBrainBodyField.GetValue(brain) as Player : null;
-
-                // P0 FIX #3: Manual "Bring to me (G)" clears tracked expedition pos so they don't snap back!
                 if (manual && body != null && expeditions.TryGetValue(body.whoAmI, out ExpeditionState mSt))
                     mSt.HasTrackedPos = false;
-
-                var cfg = GuildAIConfig.Instance;
-                if (!manual && (cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && brain != null)
-                {
-                    bool drowning = !string.IsNullOrEmpty(reason) &&
-                        (reason.IndexOf("air", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         reason.IndexOf("sem ar", StringComparison.OrdinalIgnoreCase) >= 0);
-                    if (!drowning)
-                    {
-                        object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
-                        if (body != null && !body.dead && IsTerramateExploring(cp))
-                            return false;
-                    }
-                }
+                if (!manual)
+                    return false;
             }
             catch { }
             return orig(brain, reason, manual);
+        }
+
+        private static bool ShouldSuppressTerramateOwnerPull(Player body)
+        {
+            if (body == null || body.dead)
+                return false;
+            if (IsBossCombatActive())
+            {
+                if (IsAiSummonedBossActive)
+                    return true;
+                Player kirito = Main.LocalPlayer;
+                NPC boss = FindPrimaryActiveBoss(body.Center);
+                if (boss != null && (kirito == null || kirito.dead || Vector2.Distance(kirito.Center, boss.Center) > 85f * 16f))
+                    return true;
+            }
+            return false;
         }
 
         private void DetourTerramateReturnBlock(OrigBrainNoArg orig, object brain)
         {
             try
             {
-                if (IsWholeWorldEnabled() && !IsAnyBossAlive() && brain != null)
+                if (brain != null)
                 {
-                    object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
                     Player body = tmateBrainBodyField != null ? tmateBrainBodyField.GetValue(brain) as Player : null;
-                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                    if (ShouldSuppressTerramateOwnerPull(body))
                         return;
+                    if (IsWholeWorldEnabled() && !IsAnyBossAlive())
+                    {
+                        object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
+                        if (body != null && !body.dead && IsTerramateExploring(cp))
+                            return;
+                    }
                 }
             }
             catch { }
@@ -779,13 +933,17 @@ namespace CalamityGuildAI10
         {
             try
             {
-                if (IsWholeWorldEnabled() && !IsAnyBossAlive() && brain != null)
+                if (brain != null)
                 {
-                    object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
                     Player body = tmateBrainBodyField != null ? tmateBrainBodyField.GetValue(brain) as Player : null;
-                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                    bool suppress = ShouldSuppressTerramateOwnerPull(body);
+                    if (!suppress && IsWholeWorldEnabled() && !IsAnyBossAlive())
                     {
-                        // Clear ReturnToPlayer commit so Mode flips cleanly back to Explore instead of "Coming back to you"!
+                        object cp = tmateBrainCpField != null ? tmateBrainCpField.GetValue(brain) : null;
+                        suppress = body != null && !body.dead && IsTerramateExploring(cp);
+                    }
+                    if (suppress)
+                    {
                         object task = tmateBrainTaskField?.GetValue(brain);
                         if (task != null)
                         {
@@ -809,20 +967,23 @@ namespace CalamityGuildAI10
 
                 int action = Convert.ToInt32(tmateGambitActionField.GetValue(gambit));
 
-                // 1. Boss Fight Survive/Flee Idle Stall Fix: chug potion immediately & fall through to AttackBoss!
-                if (action == 7 && IsAnyBossAlive()) // GambitAction.Flee = 7
+                if (action == 7 && IsAnyBossAlive())
                 {
                     try { tmateBrainHealSelfMethod?.Invoke(brain, null); } catch { }
                     return true;
                 }
 
-                // 2. Whole-World Explore "Coming back to you" Fix: suppress ReturnToPlayer(16)/Approach(5)/StayNear(26) while exploring!
-                if ((action == 16 || action == 5 || action == 26) && IsWholeWorldEnabled() && !IsAnyBossAlive())
+                if (action == 16 || action == 5 || action == 26)
                 {
-                    object cp = tmateBrainCpField?.GetValue(brain);
                     Player body = tmateBrainBodyField?.GetValue(brain) as Player;
-                    if (body != null && !body.dead && IsTerramateExploring(cp))
+                    if (ShouldSuppressTerramateOwnerPull(body))
                         return true;
+                    if (IsWholeWorldEnabled() && !IsAnyBossAlive())
+                    {
+                        object cp = tmateBrainCpField?.GetValue(brain);
+                        if (body != null && !body.dead && IsTerramateExploring(cp))
+                            return true;
+                    }
                 }
             }
             catch { }
@@ -882,7 +1043,7 @@ namespace CalamityGuildAI10
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI10: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI11: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -989,6 +1150,18 @@ namespace CalamityGuildAI10
         {
             try
             {
+                if (IsBossCombatActive())
+                {
+                    Player anchor = GetBossRallyAnchor(owner, me);
+                    if (anchor != null && anchor != owner && anchor != me)
+                    {
+                        orig(brain, me, anchor, sideOffset, idleReachX, squadOrdinal, squadCount, spreadSpacing);
+                        return;
+                    }
+                    if (IsAiSummonedBossActive || (owner != null && owner.dead))
+                        return;
+                }
+
                 var cfg = GuildAIConfig.Instance;
                 if ((cfg == null || cfg.EnableFreeRoam) && me != null && owner != null && !owner.dead && !IsAnyBossAlive())
                 {
@@ -1033,7 +1206,18 @@ namespace CalamityGuildAI10
                 if (me == null || !me.active)
                     return;
 
-                if (!IsWholeWorldEnabled() || IsBossCombatActive())
+                if (IsBossCombatActive())
+                {
+                    foreach (var kv in expeditions)
+                        kv.Value.HasTrackedPos = false;
+                    UpdateBossFightAntiStall(me);
+                    return;
+                }
+
+                if (bossStallTicks.Count > 0)
+                    bossStallTicks.Clear();
+
+                if (!IsWholeWorldEnabled())
                 {
                     foreach (var kv in expeditions)
                         kv.Value.HasTrackedPos = false;
@@ -1041,6 +1225,76 @@ namespace CalamityGuildAI10
                 }
 
                 UpdateWholeWorldExpeditions(me);
+            }
+            catch { }
+        }
+
+        private void UpdateBossFightAntiStall(Player owner)
+        {
+            try
+            {
+                var members = CompanionBridge.GetAllActiveMembers(owner);
+                for (int i = 0; i < members.Count; i++)
+                {
+                    GuildMember m = members[i];
+                    Player p = m.Body;
+                    if (p == null || !p.active || p.dead)
+                    {
+                        bossStallTicks.Remove(m.SlotIndex);
+                        continue;
+                    }
+
+                    NPC boss = FindPrimaryActiveBoss(p.Center);
+                    if (boss == null)
+                    {
+                        bossStallTicks.Remove(m.SlotIndex);
+                        continue;
+                    }
+
+                    float dist = Vector2.Distance(p.Center, boss.Center);
+                    bool canHit = Collision.CanHitLine(p.Center, 1, 1, boss.Center, 1, 1);
+                    bool stuckOrFar = dist > 720f || (!canHit && dist > 260f && p.velocity.LengthSquared() < 2.25f) ||
+                                      (owner.dead && dist > 480f && p.velocity.LengthSquared() < 1.2f);
+
+                    if (!stuckOrFar)
+                    {
+                        bossStallTicks[m.SlotIndex] = 0;
+                        continue;
+                    }
+
+                    int ticks = bossStallTicks.TryGetValue(m.SlotIndex, out int cur) ? (cur + 1) : 1;
+                    bossStallTicks[m.SlotIndex] = ticks;
+
+                    if (ticks < 24)
+                        continue;
+
+                    float side = ((m.SlotIndex % 2 == 0) ? 1f : -1f) * (260f + (m.SlotIndex % 4) * 45f);
+                    float yOff = -48f - (m.SlotIndex % 3) * 32f;
+                    Vector2 vantage = boss.Center + new Vector2(side, yOff);
+                    vantage.X = MathHelper.Clamp(vantage.X, 60f * 16f, (Main.maxTilesX - 60) * 16f);
+                    vantage.Y = MathHelper.Clamp(vantage.Y, 60f * 16f, (Main.maxTilesY - 65) * 16f);
+
+                    Vector2 toVantage = vantage - p.Center;
+                    float vd = toVantage.Length();
+                    if (vd > 24f)
+                    {
+                        float stepSpeed = dist > 1400f ? 15f : 10.5f;
+                        Vector2 step = (toVantage / vd) * Math.Min(stepSpeed, vd);
+                        Vector2 nextPos = p.position + step;
+
+                        int nTx = Math.Clamp((int)((nextPos.X + p.width * 0.5f) / 16f), 50, Main.maxTilesX - 50);
+                        int nTy = Math.Clamp((int)((nextPos.Y + p.height * 0.5f) / 16f), 50, Main.maxTilesY - 50);
+                        Tile ahead = Framing.GetTileSafely(nTx, nTy);
+                        if (ahead.LiquidAmount > 60 && ahead.LiquidType == LiquidID.Lava)
+                            nextPos.Y = p.position.Y - stepSpeed;
+
+                        p.position = nextPos;
+                        p.velocity = step * 0.45f;
+                        p.direction = (boss.Center.X >= p.Center.X) ? 1 : -1;
+                        p.fallStart = (int)(p.position.Y / 16f);
+                        p.breath = p.breathMax;
+                    }
+                }
             }
             catch { }
         }
@@ -1176,10 +1430,10 @@ namespace CalamityGuildAI10
                 else
                 {
                     Vector2 stepVec;
-                    bool isSurfaceGoal = goalId.Equals("forest_forage", StringComparison.OrdinalIgnoreCase);
+                    bool isSurfaceGoal = !onLifeSkill && goalId.Equals("forest_forage", StringComparison.OrdinalIgnoreCase);
 
-                    // P2 Polish: When departing on-screen near Kirito (<38 tiles) for an underground goal, walk along surface first instead of sinking straight through Kirito's base floor!
-                    bool useSurfaceDeparture = isSurfaceGoal || (distToOwner < 38f * 16f && st.TargetPos.Y > curCenter.Y + 80f);
+                    float departDistPx = onLifeSkill ? (18f * 16f) : (38f * 16f);
+                    bool useSurfaceDeparture = isSurfaceGoal || (distToOwner < departDistPx && st.TargetPos.Y > curCenter.Y + 80f && Math.Abs(toTarget.X) > 120f);
 
                     if (useSurfaceDeparture)
                     {
@@ -1368,9 +1622,20 @@ namespace CalamityGuildAI10
                 {
                     bool rawBossAlive = IsAnyBossAlive();
                     if (rawBossAlive)
-                        bossGraceTicks = 180; // 3s phase-transition buffer so multi-phase bosses never flicker into Explore!
+                    {
+                        bossGraceTicks = 180;
+                        aiBossPendingTicks = 0;
+                    }
                     else if (bossGraceTicks > 0)
+                    {
                         bossGraceTicks--;
+                    }
+                    else if (aiBossPendingTicks > 0)
+                    {
+                        aiBossPendingTicks--;
+                        if (aiBossPendingTicks == 0 && IsAiSummonedBossActive)
+                            ClearAiSummonedBoss();
+                    }
 
                     bool bossCombat = rawBossAlive || bossGraceTicks > 0;
                     UpdateCompanionBossRespawnTimers(me, rawBossAlive, cfg);
@@ -1384,16 +1649,15 @@ namespace CalamityGuildAI10
                         BossLootManager.ResetEncounter();
                         RaidDpsTracker.BeginEncounter(me);
                         PlayerKitManager.DismountGroundMountsForBoss(me);
-                        RallySquadToOwner(me, true);
+                        Player rallyAnchor = GetBossRallyAnchor(me);
+                        RallySquadToAnchor(me, rallyAnchor, true);
                         GuildBuffService.TryDrinkAllGuildCombatBuffs(me, true);
                     }
                     else if (!rawBossAlive && bossWasAlive)
                     {
-                        // v4.0 Fix: Count guild victory even if the 9 companions finished the boss while Kirito was spectating dead!
                         bool trueVictory = GuildBossTracker.BossKilledThisEncounter;
                         RaidDpsTracker.FinishEncounter(me, trueVictory, GuildBossTracker.LastKilledBossName);
 
-                        // TRUE Boss Victory celebration vs player wipe!
                         if (trueVictory)
                         {
                             if (GuildWorldData.Instance != null)
@@ -1401,6 +1665,7 @@ namespace CalamityGuildAI10
                             SlowBrainDirector.Instance?.OnTrueBossVictory(me, GuildBossTracker.LastKilledBossName);
                         }
                         GuildBossTracker.BossKilledThisEncounter = false;
+                        ClearAiSummonedBoss();
 
                         if (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0 ||
                             (GuildWorldData.Instance != null && GuildWorldData.Instance.SquadExploreActive))
@@ -1505,13 +1770,12 @@ namespace CalamityGuildAI10
             }
             int targetTicks = bossSec * 60;
 
-            // 0. Kirito ironclad boss respawn timer (enforced in PostUpdateEverything so Calamity/Fargo/ImproveGame UpdateDead cannot shorten it!)
             if (owner.dead)
             {
                 if (!kiritoWasDead)
                 {
                     kiritoWasDead = true;
-                    kiritoBossRespawnTicks = (bossAlive || bossWasAlive) ? targetTicks : 0;
+                    kiritoBossRespawnTicks = ((bossAlive || bossWasAlive) && IsKiritoNearActiveBoss(owner)) ? targetTicks : 0;
                 }
 
                 if (kiritoBossRespawnTicks > 0)
@@ -1614,7 +1878,6 @@ namespace CalamityGuildAI10
             return false;
         }
 
-        // Continuously keeps every companion locked into Combat Follow during an active boss fight so nobody ever runs off to explore!
         private void EnforceBossCombatFollow(Player owner)
         {
             try
@@ -1635,11 +1898,17 @@ namespace CalamityGuildAI10
                                 if (profileWheelActiveField != null)
                                     profileWheelActiveField.SetValue(prof, false);
                             }
+                            if (profileRogueStealthWaitField != null && (bool)profileRogueStealthWaitField.GetValue(prof))
+                                profileRogueStealthWaitField.SetValue(prof, false);
                         }
                     }
                 }
 
-                if (tmateOfMethod != null && tmateIntentField != null && tmateIntentFollowValue != null)
+                bool remoteOrKiritoFar = IsAiSummonedBossActive || owner.dead || !IsKiritoNearActiveBoss(owner);
+                int desiredIntentInt = (remoteOrKiritoFar && tmateIntentBossValue != null) ? 5 : 1;
+                object desiredIntentObj = (remoteOrKiritoFar && tmateIntentBossValue != null) ? tmateIntentBossValue : tmateIntentFollowValue;
+
+                if (tmateOfMethod != null && tmateIntentField != null && desiredIntentObj != null)
                 {
                     for (int who = 0; who < 2; who++)
                     {
@@ -1649,10 +1918,10 @@ namespace CalamityGuildAI10
                         object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
                         if (cp == null) continue;
                         int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
-                        if (curIntent != 1) // Lock Terramate to Follow (1) during boss fights so they stay glued to Kirito & fight every boss/sub-boss!
+                        if (curIntent != desiredIntentInt)
                         {
-                            tmateIntentField.SetValue(cp, tmateIntentFollowValue);
-                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentFollowValue);
+                            tmateIntentField.SetValue(cp, desiredIntentObj);
+                            tmateEffectiveIntentField?.SetValue(cp, desiredIntentObj);
                         }
                     }
                 }
@@ -1662,6 +1931,16 @@ namespace CalamityGuildAI10
 
         public void RallySquadToOwner(Player me, bool isBoss)
         {
+            RallySquadToAnchor(me, me, isBoss);
+        }
+
+        public void RallySquadToAnchor(Player owner, Player anchor, bool isBoss)
+        {
+            if (anchor == null || !anchor.active)
+                anchor = owner;
+            if (anchor == null)
+                return;
+
             int ralliedCount = 0;
             foreach (var kv in expeditions)
                 kv.Value.HasTrackedPos = false;
@@ -1670,11 +1949,13 @@ namespace CalamityGuildAI10
             {
                 if (!CompanionBridge.IsActiveCompanion(i, out Player p) || p.dead)
                     continue;
+                if (p.whoAmI == anchor.whoAmI)
+                    continue;
 
-                if (!isBoss || Vector2.Distance(me.Center, p.Center) > RallyThreshold)
+                if (!isBoss || Vector2.Distance(anchor.Center, p.Center) > RallyThreshold)
                 {
                     Vector2 offset = new Vector2((ralliedCount % 2 == 0 ? 1 : -1) * (24 + (ralliedCount / 2) * 20), -8f);
-                    p.Teleport(me.position + offset, 1);
+                    p.Teleport(anchor.position + offset, 1);
                     p.velocity = Vector2.Zero;
                     p.fallStart = (int)(p.position.Y / 16f);
 
@@ -1688,12 +1969,15 @@ namespace CalamityGuildAI10
                 }
             }
 
-            int modeSwitched = isBoss ? SwitchRoamToAttack(me) : 0;
+            int modeSwitched = isBoss ? SwitchRoamToAttack(owner) : 0;
             if (ralliedCount > 0 || modeSwitched > 0)
             {
+                string targetLabel = !string.IsNullOrWhiteSpace(anchor.name) ? anchor.name : "the summoner";
                 string msg = isBoss
-                    ? "[Guild] Boss detected! Warping the SAO raid squad to " + me.name + " (Boss Combat Mode)!"
-                    : "[Guild] Rallied " + ralliedCount + " teammates to " + me.name + "!";
+                    ? (IsAiSummonedBossActive
+                        ? "[Guild] AI Farm Boss engaged! Warped the SAO squad to " + targetLabel + " (you're safe at base)!"
+                        : "[Guild] Boss detected! Warping the SAO raid squad to " + targetLabel + " (Boss Combat Mode)!")
+                    : "[Guild] Rallied " + ralliedCount + " teammates to " + targetLabel + "!";
                 Main.NewText(msg, RallyColor);
             }
         }

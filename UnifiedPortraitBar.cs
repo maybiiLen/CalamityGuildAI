@@ -10,7 +10,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI10
+namespace CalamityGuildAI11
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -129,7 +129,7 @@ namespace CalamityGuildAI10
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
+                    Mod.Logger.Info("CalamityGuildAI11: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
                 }
 
                 // Wrap MoreAIPlayer's DrawQuickPreviews in full-bright mode so Phantoms NEVER turn pitch-black underground!
@@ -137,12 +137,12 @@ namespace CalamityGuildAI10
                 if (drawPreviews != null && drawPreviews.GetParameters().Length == 1)
                 {
                     MonoModHooks.Add(drawPreviews, (Action<OrigDrawQuickPreviews, object>)DetourDrawQuickPreviews);
-                    Mod.Logger.Info("CalamityGuildAI10: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
+                    Mod.Logger.Info("CalamityGuildAI11: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -187,12 +187,12 @@ namespace CalamityGuildAI10
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI10: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI11: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI10: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI11: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 
@@ -291,7 +291,7 @@ namespace CalamityGuildAI10
                 bool wheelOpen = wheelActiveProp != null && (bool)wheelActiveProp.GetValue(null);
                 bool allowInput = !isDragging && !wheelOpen;
                 bool bossCombat = FastBrainRoamAndRally.IsBossCombatActive();
-                bool canSpectate = me.dead && (cfg == null || cfg.EnableBossDeathSpectate);
+                bool canSpectate = (me.dead || BossSpectateSystem.IsSpectating) && (cfg == null || cfg.EnableBossDeathSpectate);
                 Point mousePt = Main.MouseScreen.ToPoint();
 
                 // 1. Inspect MoreAIPlayer's drawn Phantom tiles (supports multi-row safely!)

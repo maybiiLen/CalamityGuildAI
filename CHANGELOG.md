@@ -1,5 +1,23 @@
 # Changelog
 
+## v4.0.1 — Autonomous Remote Farm Bosses, Zero Auto-TP on Respawn, Anti-Idle Boss Combat & Authentic Adrenaline
+- **Autonomous Remote Biome Boss Farming & Summoner-Anchored Rally (`GuildEconomySystem.cs`, `FastBrainRoamAndRally.cs`, `GuildLifeSkillController.cs`):**
+  - AutoFarm summons now physically send the summoner AI (`Yuuki` or vanguard) to the **boss's proper biome >=190 tiles away from Kirito** (Jungle for Queen Bee — never enraged at base!, Desert for Desert Scourge, Crimson/Corruption for BoC/EoW, distant open surface for Eye of Cthulhu).
+  - Spawns the boss **on the summoner AI (`NPC.SpawnOnPlayer(summonerSlot, npcType)`)** and warps the AI squad to **the summoner**, NEVER onto Kirito!
+  - Added a `GuildBossTracker.PreAI` Kirito-target shield during remote AI farm bosses (boss stays aggroed on the AI squad unless Kirito flies over to join), Kirito nearby-boss respawn guard, automatic post-kill remote gold & loot scoop into Magic Storage, and **`/guild watch`** live remote spectating!
+- **Zero Auto-TP to Kirito on Respawn / WoF Protection (`FastBrainRoamAndRally.cs`):**
+  - Blocked all automatic owner teleports in both `MoreAIPlayer` (`TeleportBeside`, `TeleportNearOwnerSafely`) and `Terramate` (`UseWormhole` when `!manual`). Companions now ONLY warp on **boss summon (to the summoner)** or when you explicitly click **`[Rally]`** (`/guild rally`).
+  - If you die & respawn at base during Wall of Flesh (or any boss fight), all 9 guildmates **stay in the boss arena fighting** instead of warping out to your spawn bed and despawning the boss!
+- **Anti-Idle Boss Combat Fix (`FastBrainRoamAndRally.cs`):**
+  - IL-patched `MoreAIPlayer.CompanionBrain.SelectTarget`'s hardcoded `800px` (`50`-tile) target cutoff → **`4200px` (`262` tiles)** during boss combat so Phantoms never lose boss lock and freeze motionless when Kirito dies or a boss swoops >50 tiles away!
+  - Disabled `RogueStealthWait` freeze during bosses (so Rogues attack nonstop) and added active Boss-Fight Anti-Stall repositioning so nobody ever gets trapped idle in a surface pond or behind terrain!
+- **Authentic Calamity Adrenaline Hurt-Reset (`CalamityRipperSystem.cs`):**
+  - Because `MoreAIPlayer.ApplyFallbackCompanionHurt` directly mutates `statLife` bypassing `Player.Hurt`/`OnHurt`, Calamity's `LoseAdrenalineOnHurt` never fired on Phantoms! Now tracks per-tick real HP drops on every companion and immediately resets `adrenaline = 0` + applies the 2s `adrenalinePauseTimer` whenever they take a hit — Adrenaline strictly charges ONLY while dodging cleanly!
+- **Underground LifeSkill Surface-Pin Fix (`FastBrainRoamAndRally.cs`):**
+  - Fixed `isSurfaceGoal` checking `forest_forage` even when `onLifeSkill == true`, which pinned Asuna on the surface above her Cavern Cottage build site.
+- **Magic Storage `SetTypeAndStyle` Overload Fix (`MagicStorageBridge.cs`):**
+  - Resolved the exact 5-parameter `StorageUnit.SetTypeAndStyle` overload, eliminating the `AmbiguousMatchException` in `client.log` and restoring live `upgradeableUnits` telemetry & in-place storage upgrades!
+
 ## v4.0.0 — Living SAO World (10-Player Raid, Towns & Pylons, Shimmer, Fishing, Rage/Adrenaline, Spectating & Real Player Kits!)
 - **10-Player Balanced Raid Stability & Slot-Collision Fix (`CompanionBridge.cs`, `SaoPresetManager.cs`, `RaidDpsTracker.cs`):**
   - Detoured `MoreAIPlayer.API.CompanionApi.IsReservedSlot` so Terramate slots (`Asuna`, `Eugeo`) and live `PalicoCompanion` slots are always reserved — permanently preventing Phantoms from stealing slot `253` during Eugeo KO!
