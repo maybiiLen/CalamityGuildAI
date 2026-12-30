@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public static class WorldBiomeLocator
     {

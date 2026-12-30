@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -826,7 +826,7 @@ namespace CalamityGuildAI16
                     }
                     proj.TransitStallTicks = 0;
 
-                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena" || proj.Kind == "base_demolish";
+                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena" || proj.Kind == "base_demolish" || proj.Kind == "surface_landscaping";
                     int ticksNeeded = fastUtility ? TicksPerUtilityAction : TicksPerBuildAction;
                     proj.ActionTickCounter += crewInRange; // Co-op crew scales build speed 2x-4x!
                     if (proj.ActionTickCounter < ticksNeeded)
@@ -4448,7 +4448,7 @@ namespace CalamityGuildAI16
         {
             bool isTown = proj.Kind == "biome_town";
             bool isRenovation = proj.Kind == "base_renovation" || proj.Kind == "greenhouse" || proj.Kind == "sky_house";
-            bool isDemolish = proj.Kind == "base_demolish";
+            bool isDemolish = proj.Kind == "base_demolish" || proj.Kind == "surface_landscaping";
             bool isSpawnArena = proj.Kind == "spawn_arena";
             bool isJungleArena = proj.Kind == "jungle_arena";
 

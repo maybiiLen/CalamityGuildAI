@@ -6,7 +6,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class PlayerKitManager : ModSystem
     {
@@ -323,6 +323,10 @@ namespace CalamityGuildAI16
         {
             if (it == null || it.IsAir || it.stack <= 0)
                 return false;
+
+            // v5.0.5 Preserve borrowed Touhou NPC invitation item held by our Dedicated NPC Finder!
+            if (m != null && GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsHoldingTouhouInviteItem(m.SlotIndex, it.type))
+                return true;
 
             GuildAIConfig cfg = GuildAIConfig.Instance;
             if (cfg != null && !cfg.EnableRealPlayerKits)

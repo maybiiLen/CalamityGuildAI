@@ -7,7 +7,7 @@ using Terraria.Audio;
 using Terraria.DataStructures;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class CalamityRipperSystem : ModSystem
     {

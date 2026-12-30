@@ -3,7 +3,7 @@ using System.Diagnostics;
 using Microsoft.Xna.Framework;
 using Terraria;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public sealed class MicroPathfinder
     {
@@ -1329,8 +1329,11 @@ namespace CalamityGuildAI16
 
         private void ExpandPlaceRopeTransitions(ushort u, int lx, int ly, int wx, int wy, float gU)
         {
-            // 3x penalty on open surface (y < Main.worldSurface) to prevent surface rope clutter!
-            float surfMult = (wy < surfaceY) ? 3.0f : 1.0f;
+            // v5.0.5 PRISTINE SURFACE RULE: NEVER litter random ropes across the surface or sky!
+            // Companions use Wings, Boots, Jump & Hooks on the surface; ropes are strictly underground caving gear.
+            if (wy <= surfaceY + 14)
+                return;
+
             ushort dt;
 
             // Place Rope Up (0, -1)
@@ -1344,7 +1347,7 @@ namespace CalamityGuildAI16
                     float haz;
                     if (IsBoxClear(wx, wy - 1, out haz))
                     {
-                        float cost = 4.5f * surfMult + haz;
+                        float cost = 4.5f + haz;
                         Relax(u, lx, ly - 1, MicroStance.Climbing, gU + cost, MicroAction.PlaceRope, PackAux(placeX, placeY), 0, 38, fullWingUnits);
                     }
                 }
@@ -1365,7 +1368,7 @@ namespace CalamityGuildAI16
                     float haz;
                     if (IsBoxClear(wx, wy + 1, out haz))
                     {
-                        float cost = 4.0f * surfMult + haz;
+                        float cost = 4.0f + haz;
                         Relax(u, lx, ly + 1, MicroStance.Climbing, gU + cost, MicroAction.PlaceRope, PackAux(placeX, placeY), 0, 38, fullWingUnits);
                     }
                 }
@@ -1374,6 +1377,10 @@ namespace CalamityGuildAI16
 
         private void ExpandBridgeTransitions(ushort u, int lx, int ly, int wx, int wy, float gU)
         {
+            // v5.0.5 PRISTINE SURFACE RULE: NEVER litter random floating platforms across the surface!
+            if (wy <= surfaceY + 14)
+                return;
+
             ushort dt;
 
             for (int dx = -1; dx <= 1; dx += 2)
@@ -1621,14 +1628,17 @@ namespace CalamityGuildAI16
 
         private void ExpandDigTransitions(ushort u, int lx, int ly, int wx, int wy, MicroStance st, float gU)
         {
+            // v5.0.5 PRISTINE SURFACE RULE: NEVER dig random holes/craters into the surface landscape!
+            // Companions fly/jump over surface terrain cleanly and reserve pickaxe tunneling strictly for caves/caverns!
+            if (wy <= surfaceY + 16)
+                return;
+
             int totalTicks;
             int digX, digY;
             float haz;
             ushort dt;
 
-            // v5.0.2 FIX: Heavy anti-crater penalty on surface dirt/grass (wy <= surfaceY + 25) so companions
-            // walk/jump/fly over surface bumps or take the hellevator/Pylon instead of digging random holes in the lawn!
-            float surfaceDigPenalty = (wy <= surfaceY + 25) ? 26f : 3.5f;
+            float surfaceDigPenalty = 3.5f;
 
             // 11. Dig Horizontal (+/-1, 0) & 12. Dig Diag-Up (+/-1, -1) & 13. Dig Diag-Down (+/-1, +1)
             for (int dx = -1; dx <= 1; dx += 2)

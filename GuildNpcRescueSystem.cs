@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     /// <summary>
     /// Dedicated Full-Time NPC Finder & Rescuer (Sinon by default, fallback Argo/idle scout):
@@ -69,9 +69,50 @@ namespace CalamityGuildAI16
         private int waypointAgeTicks;
         private int petLicenseTick;
         private int squireSlimeTick;
+        private int touhouInviteTick;
         private int rescuedCountSession;
+        private int heldTouhouItemType;
+        private int heldTouhouSlot = -1;
+        private int heldTouhouTicks;
+        private string heldTouhouNpcLabel = "";
+        private readonly HashSet<int> attemptedTouhouItems = new HashSet<int>();
         private readonly Dictionary<int, uint> pingedModNpcUntil = new Dictionary<int, uint>();
         private readonly Dictionary<string, uint> specCooldownUntil = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+
+        // Verified TouhouTownNPC inventory-trigger items (Sinon borrows 1 at a time from Magic Storage into her active Player.inventory!)
+        private static readonly int[] TouhouTriggerItems = new int[]
+        {
+            ItemID.StarinaBottle,
+            ItemID.SilverWatch,
+            ItemID.Muramasa,
+            ItemID.Katana,
+            ItemID.ShimmerTorch,
+            ItemID.SuspiciousLookingEye,
+            ItemID.ObsidianRose,
+            ItemID.Trident,
+            ItemID.Sake,
+            ItemID.Snowball,
+            ItemID.Hellforge,
+            ItemID.GravediggerShovel,
+            ItemID.VanityTreeSakuraSeed,
+            ItemID.VoidVault,
+            ItemID.ChineseLantern,
+            ItemID.PhilosophersStone,
+            ItemID.VampireBanner,
+            ItemID.RagePotion,
+            ItemID.WrathPotion,
+            ItemID.WorldGlobe,
+            ItemID.MoonGlobe,
+            ItemID.LicenseCat,
+            ItemID.ShadowDye,
+            ItemID.CobaltShield,
+            ItemID.ObsidianShield,
+            ItemID.AnkhShield,
+            ItemID.FrogStatue,
+            ItemID.JuliaButterfly,
+            ItemID.Turtle,
+            ItemID.TimeHairDye
+        };
 
         public bool HasActiveMission => hasMission;
         public string ScoutName => scoutName ?? "";
@@ -101,6 +142,7 @@ namespace CalamityGuildAI16
 
         public override void OnWorldUnload()
         {
+            ReturnHeldTouhouItemToStorage(Main.LocalPlayer);
             ResetRuntime();
         }
 
@@ -113,9 +155,20 @@ namespace CalamityGuildAI16
             radarTick = 120;
             petLicenseTick = 600;
             squireSlimeTick = 450;
+            touhouInviteTick = 300;
             rescuedCountSession = 0;
+            heldTouhouItemType = 0;
+            heldTouhouSlot = -1;
+            heldTouhouTicks = 0;
+            heldTouhouNpcLabel = "";
+            attemptedTouhouItems.Clear();
             pingedModNpcUntil.Clear();
             specCooldownUntil.Clear();
+        }
+
+        public bool IsHoldingTouhouInviteItem(int slotIndex, int itemType)
+        {
+            return heldTouhouItemType > 0 && heldTouhouSlot >= 0 && slotIndex == heldTouhouSlot && itemType == heldTouhouItemType;
         }
 
         private void ClearMission()
@@ -360,6 +413,7 @@ namespace CalamityGuildAI16
                 target = hasMission ? (missionDisplayLabel ?? "") : "All Caught Up",
                 biome = hasMission ? (missionBiomeLabel ?? "") : "",
                 rescuedCount = rescuedCountSession,
+                touhouHolding = heldTouhouItemType > 0 ? Lang.GetItemNameValue(heldTouhouItemType) : "",
                 missingRescuable = GetMissingRescuableNames(),
                 vacantHouses = CountVacantTownRooms()
             };
@@ -404,6 +458,15 @@ namespace CalamityGuildAI16
                     squireSlimeTick = 0;
                     TryUnlockSquireSlimeAuthentically(owner, cfg);
                 }
+
+                // 2B. Periodic TouhouTownNPC inventory-trigger item rotation (Sinon borrows 1 trigger item from Magic Storage into her real inventory!)
+                if (++touhouInviteTick >= 600)
+                {
+                    touhouInviteTick = 0;
+                    TickTouhouInviteRotation(owner, cfg);
+                }
+                if (heldTouhouItemType > 0)
+                    heldTouhouTicks++;
 
                 // 3. Active mission proximity / rescue execution every tick when close, radar every 30 ticks
                 GuildMember scout = ResolveOrPickScout(owner, "");
@@ -890,6 +953,133 @@ namespace CalamityGuildAI16
                 }
             }
             catch { }
+        }
+
+        private void TickTouhouInviteRotation(Player owner, GuildAIConfig cfg)
+        {
+            if (owner == null || !owner.active || !ModLoader.TryGetMod("TouhouTownNPC", out _))
+                return;
+
+            try
+            {
+                GuildMember scout = ResolveOrPickScout(owner, "");
+                if (scout == null || scout.Body == null || !scout.Body.active || scout.Body.dead)
+                    return;
+
+                // Return previously borrowed item after 90 seconds (5400 ticks) so we rotate cleanly across all stocked trigger items!
+                if (heldTouhouItemType > 0 && heldTouhouTicks >= 5400)
+                {
+                    ReturnHeldTouhouItemToStorage(owner);
+                }
+
+                if (heldTouhouItemType > 0)
+                    return;
+
+                // Only borrow a Touhou invitation item if at least 1 vacant room exists for a new villager to move into!
+                if (CountVacantTownRooms() <= 0)
+                    return;
+
+                TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                if (heart == null)
+                    return;
+
+                var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
+                if (counts == null || counts.Count == 0)
+                    return;
+
+                // Find an untried Touhou trigger item currently sitting in Magic Storage
+                int chosenType = 0;
+                for (int pass = 0; pass < 2 && chosenType == 0; pass++)
+                {
+                    if (pass == 1)
+                        attemptedTouhouItems.Clear();
+
+                    for (int i = 0; i < TouhouTriggerItems.Length; i++)
+                    {
+                        int id = TouhouTriggerItems[i];
+                        if (attemptedTouhouItems.Contains(id))
+                            continue;
+                        if (counts.TryGetValue(id, out int avail) && avail > 0)
+                        {
+                            chosenType = id;
+                            break;
+                        }
+                    }
+                }
+
+                if (chosenType <= 0)
+                    return;
+
+                // Find a free inventory slot on Sinon's real Player.inventory (slots 30..48 so hotbar stays untouched!)
+                int freeIdx = -1;
+                for (int k = 30; k < Math.Min(49, scout.Body.inventory.Length); k++)
+                {
+                    if (scout.Body.inventory[k] == null || scout.Body.inventory[k].IsAir)
+                    {
+                        freeIdx = k;
+                        break;
+                    }
+                }
+                if (freeIdx < 0)
+                    return;
+
+                Item borrowed = MagicStorageBridge.WithdrawExact(heart, chosenType, 1, preferUnprefixed: true);
+                if (borrowed == null || borrowed.IsAir)
+                    return;
+
+                scout.Body.inventory[freeIdx] = borrowed;
+                heldTouhouItemType = chosenType;
+                heldTouhouSlot = scout.SlotIndex;
+                heldTouhouTicks = 0;
+                heldTouhouNpcLabel = borrowed.Name;
+                attemptedTouhouItems.Add(chosenType);
+
+                if (cfg == null || cfg.ShowGuildChatUpdates)
+                {
+                    Main.NewText(
+                        "[NPC Finder] " + scout.Name + " borrowed 1x " + borrowed.Name + " from Magic Storage to invite a Touhou Town NPC into our Guest Inns!",
+                        RescueChatColor);
+                }
+            }
+            catch { }
+        }
+
+        private void ReturnHeldTouhouItemToStorage(Player owner)
+        {
+            if (heldTouhouItemType <= 0)
+                return;
+
+            try
+            {
+                if (heldTouhouSlot >= 0 && heldTouhouSlot < Main.maxPlayers)
+                {
+                    Player body = Main.player[heldTouhouSlot];
+                    if (body != null && body.inventory != null)
+                    {
+                        TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                        for (int k = 0; k < Math.Min(50, body.inventory.Length); k++)
+                        {
+                            Item it = body.inventory[k];
+                            if (it != null && !it.IsAir && it.type == heldTouhouItemType)
+                            {
+                                Item toDeposit = it.Clone();
+                                toDeposit.stack = 1;
+                                it.stack--;
+                                if (it.stack <= 0)
+                                    body.inventory[k].TurnToAir();
+                                MagicStorageBridge.DepositOrDrop(heart, toDeposit, owner ?? Main.LocalPlayer);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            heldTouhouItemType = 0;
+            heldTouhouSlot = -1;
+            heldTouhouTicks = 0;
+            heldTouhouNpcLabel = "";
         }
 
         private void TryBuyMissingPetLicense(Player owner, GuildAIConfig cfg)

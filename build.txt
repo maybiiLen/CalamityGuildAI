@@ -1,4 +1,4 @@
-displayName = Calamity Guild AI v5.0.4 (Kinematic MPC, TrapEscape & Path Vis)
+displayName = Calamity Guild AI v5.0.5 (Kinematic MPC, TrapEscape & Path Vis)
 author = Kirito
-version = 5.0.4
+version = 5.0.5
 sortAfter = CalamityMod, CalamitySimpleWhipAddon, Clamity, CalamityHunt, AlchemistNPCLite, Fargowiltas, ImproveGame, MagicStorage, MoreAIPlayer, AICompanion, PalicoCompanion, AnimeOverhaul, ArmorReforge

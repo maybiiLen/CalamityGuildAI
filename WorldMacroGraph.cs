@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class GuildMacroDirtyTile : GlobalTile
     {

@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class GuildNavModPlayer : ModPlayer
     {
@@ -396,6 +396,26 @@ namespace CalamityGuildAI16
                 Status = NavStatus.YieldedToCombat;
         }
 
+        private static bool HasNearbyVisibleHostile(Player p, float radiusPx)
+        {
+            if (p == null)
+                return false;
+            float r2 = radiusPx * radiusPx;
+            Vector2 center = p.Center;
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n == null || !n.active || n.friendly || n.townNPC || n.CountsAsACritter || n.dontTakeDamage || n.lifeMax <= 5)
+                    continue;
+                if (Vector2.DistanceSquared(center, n.Center) <= r2 &&
+                    Collision.CanHitLine(p.position, p.width, p.height, n.position, n.width, n.height))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public void InjectControlsInRunSpeeds(Player p)
         {
             if (p == null || !p.active || p.dead)
@@ -491,15 +511,15 @@ namespace CalamityGuildAI16
                 return;
             }
 
-            // Combat / survival yield handoff to Terramate / MoreAIPlayer (with 4s stall watchdog!)
+            // Combat / survival yield handoff to Terramate / MoreAIPlayer (v5.0.5: requires real Line-of-Sight + 3s hard Crimson-cave breakout!)
             if (combatYieldSuppressTicks > 0)
                 combatYieldSuppressTicks--;
 
-            bool nearHostile = HasNearbyHostile(p.Center, 144f);
-            bool allowYield = combatYieldSuppressTicks <= 0 || nearHostile;
+            bool nearHostile = HasNearbyVisibleHostile(p, 112f);
+            bool allowYield = combatYieldSuppressTicks <= 0;
             if (allowYield && (externalCombatYield || nearHostile))
             {
-                CombatYieldHoldTicks = externalCombatYield ? 10 : 6;
+                CombatYieldHoldTicks = nearHostile ? 8 : 5;
             }
             else if (CombatYieldHoldTicks > 0)
             {
@@ -508,7 +528,7 @@ namespace CalamityGuildAI16
 
             if (CombatYieldHoldTicks > 0)
             {
-                if (combatYieldAnchor == Vector2.Zero || Vector2.DistanceSquared(p.Center, combatYieldAnchor) > 28f * 28f)
+                if (combatYieldAnchor == Vector2.Zero || Vector2.DistanceSquared(p.Center, combatYieldAnchor) > 160f * 160f)
                 {
                     combatYieldAnchor = p.Center;
                     combatYieldStallTicks = 0;
@@ -518,12 +538,12 @@ namespace CalamityGuildAI16
                     combatYieldStallTicks++;
                 }
 
-                // If standing frozen in YieldedToCombat for > 3.5s with no hostile right on top of us, break out!
-                if (!nearHostile && combatYieldStallTicks >= 210)
+                // Hard 3-second breakout when stuck fighting infinite cave/Crimson spawns inside a 10-tile zone!
+                if (combatYieldStallTicks >= 180)
                 {
                     CombatYieldHoldTicks = 0;
                     combatYieldStallTicks = 0;
-                    combatYieldSuppressTicks = 210;
+                    combatYieldSuppressTicks = 300; // 5-second unobstructed Dijkstra walk-out window!
                     YieldedToCombat = false;
                 }
                 else
@@ -1779,6 +1799,18 @@ namespace CalamityGuildAI16
             if (oscTicks >= 120 && oscTicks > score) score = oscTicks;
             if (macroProgressTicks >= 180 && macroProgressTicks > score) score = macroProgressTicks;
 
+            // v5.0.5 SKY-ISLAND BOUNCE GUARD: if trying to climb >45 tiles straight up into open sky with finite Pre-HM wings,
+            // stop bouncing in place so FastBrainRoamAndRally immediately retargets a reachable destination!
+            if (TargetTileY < (int)(Main.worldSurface * 0.56f) && !Profile.HasInfiniteFlight &&
+                curFootTy - TargetTileY > 45 &&
+                !(GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(SlotIndex)) &&
+                !(GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(SlotIndex)))
+            {
+                Status = NavStatus.Unreachable;
+                ClearControlFrame();
+                return;
+            }
+
             if (score < 45)
             {
                 if (StuckTier > 0 && stallTicks == 0 && oscTicks < 40)
@@ -1897,11 +1929,9 @@ namespace CalamityGuildAI16
                 }
             }
 
-            // 2. Place 1-3 safe real Platforms / Rope / Stone bridge blocks (NEVER in boss combat, NEVER clutter open surface!)
-            bool onOpenSurface = curFootTy < (int)Main.worldSurface + 12 &&
-                                 !IsSolidBlockingAt(curFootTx, curFootTy - 4) &&
-                                 !IsSolidBlockingAt(curFootTx, curFootTy - 6);
-            if (!onOpenSurface && Profile.AllowTerrainEdit && !FastBrainRoamAndRally.IsBossCombatActive())
+            // 2. Place 1-3 safe real Platforms / Rope / Stone bridge blocks (STRICTLY underground — ZERO surface clutter!)
+            bool inSurfaceZone = curFootTy <= (int)Main.worldSurface + 16;
+            if (!inSurfaceZone && Profile.AllowTerrainEdit && !FastBrainRoamAndRally.IsBossCombatActive())
             {
                 if (needUp)
                 {
@@ -1961,11 +1991,9 @@ namespace CalamityGuildAI16
 
             int goalDir = TargetWorld.X >= p.Center.X ? 1 : -1;
 
-            // Validate & real-pickaxe mine surgical 2x3 escape notch (ONLY underground/walled-in — NEVER dig holes in open surface grass!)
-            bool onOpenSurface = curFootTy < (int)Main.worldSurface + 16 &&
-                                 !IsSolidBlockingAt(curFootTx, curFootTy - 4) &&
-                                 !IsSolidBlockingAt(curFootTx, curFootTy - 6);
-            if (!onOpenSurface && Profile.AllowTerrainEdit && Profile.PickPower > 0 && !FastBrainRoamAndRally.IsBossCombatActive())
+            // Validate & real-pickaxe mine surgical 2x3 escape notch (STRICTLY underground — ZERO surface holes!)
+            bool inSurfaceZone = curFootTy <= (int)Main.worldSurface + 16;
+            if (!inSurfaceZone && Profile.AllowTerrainEdit && Profile.PickPower > 0 && !FastBrainRoamAndRally.IsBossCombatActive())
             {
                 int notchBaseX = curFootTx + (goalDir > 0 ? 2 : -1);
                 int notchBaseY = curFootTy;

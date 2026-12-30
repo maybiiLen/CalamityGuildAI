@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -540,14 +540,18 @@ namespace CalamityGuildAI16
 
                 if (!string.IsNullOrEmpty(curId))
                 {
-                    foreach (GuildGoalDef vg in valid)
+                    bool skyOutgrown = curId.Equals("sky_aerialite", StringComparison.OrdinalIgnoreCase) && stage >= GuildStage.PostSkeletron && (m.Body == null || !m.Body.empressBrooch);
+                    if (!skyOutgrown)
                     {
-                        if (vg.Id.Equals(curId, StringComparison.OrdinalIgnoreCase) && stage <= vg.MaxRecommendedStage + 2)
+                        foreach (GuildGoalDef vg in valid)
                         {
-                            hasValid = true;
-                            used.Add(curId);
-                            nameToGoalCache[m.Name] = curId;
-                            break;
+                            if (vg.Id.Equals(curId, StringComparison.OrdinalIgnoreCase) && stage <= vg.MaxRecommendedStage + 2)
+                            {
+                                hasValid = true;
+                                used.Add(curId);
+                                nameToGoalCache[m.Name] = curId;
+                                break;
+                            }
                         }
                     }
                 }
@@ -557,6 +561,8 @@ namespace CalamityGuildAI16
                     GuildGoalDef chosen = null;
                     for (int i = valid.Count - 1; i >= 0; i--)
                     {
+                        if (valid[i].Id.Equals("sky_aerialite", StringComparison.OrdinalIgnoreCase) && stage >= GuildStage.PostSkeletron && (m.Body == null || !m.Body.empressBrooch))
+                            continue;
                         if (!used.Contains(valid[i].Id))
                         {
                             chosen = valid[i];

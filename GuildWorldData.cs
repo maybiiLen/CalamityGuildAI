@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public enum GuildClass
     {

@@ -7,7 +7,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI16
+namespace CalamityGuildAI17
 {
     public class GuildBaseRenovator : ModSystem
     {
@@ -20,6 +20,8 @@ namespace CalamityGuildAI16
 
         private const int SpawnArenaWidth = 220;
         private const int SpawnArenaTierSpacing = 14;
+        private const int CitadelWidth = 54;                   // dx = 0..53 (Grand Aincrad Citadel + Dedicated 28x9 Magic Storage Vault!)
+        private const int CitadelHeight = 24;                  // dy = -23..0
         private const int SaoGuildHallWidth = 39;              // dx = 0..38
         private const int SaoGuildHallHeight = 20;             // dy = -19..0
         private const int GuestInnWidth = 35;                  // dx = 0..34 (6-Room 2-Story Low-Rise Aincrad Inn!)
@@ -36,6 +38,8 @@ namespace CalamityGuildAI16
 
         private static readonly Color RenovatorChatColor = new Color(175, 238, 205);
 
+        public bool AincradCitadelBuilt { get; private set; }
+        public bool SurfaceCleanedUp { get; private set; }
         public bool SpawnArenaUpgraded { get; private set; }
         public bool GuildHallBuilt { get; private set; }
         public bool TrophyHallBuilt { get; private set; }
@@ -46,6 +50,7 @@ namespace CalamityGuildAI16
         public bool JungleArenaBuilt { get; private set; }
         public int GuestInnsBuilt { get; private set; }
         private readonly List<Rectangle> guestInnBounds = new List<Rectangle>(4);
+        private Rectangle citadelBounds = Rectangle.Empty;
 
         // Protected footprints & room coordinates (persisted via SaveWorldData / LoadWorldData)
         private int guildHallMinX;
@@ -100,6 +105,8 @@ namespace CalamityGuildAI16
 
         private void ResetState()
         {
+            AincradCitadelBuilt = false;
+            SurfaceCleanedUp = false;
             SpawnArenaUpgraded = false;
             GuildHallBuilt = false;
             TrophyHallBuilt = false;
@@ -110,6 +117,7 @@ namespace CalamityGuildAI16
             JungleArenaBuilt = false;
             GuestInnsBuilt = 0;
             guestInnBounds.Clear();
+            citadelBounds = Rectangle.Empty;
 
             guildHallMinX = 0;
             guildHallMaxX = 0;
@@ -143,6 +151,12 @@ namespace CalamityGuildAI16
 
         public override void SaveWorldData(TagCompound tag)
         {
+            tag["aincradCitadelBuilt"] = AincradCitadelBuilt;
+            tag["surfaceCleanedUp"] = SurfaceCleanedUp;
+            tag["citX"] = citadelBounds.X;
+            tag["citY"] = citadelBounds.Y;
+            tag["citW"] = citadelBounds.Width;
+            tag["citH"] = citadelBounds.Height;
             tag["spawnArenaUpgraded"] = SpawnArenaUpgraded;
             tag["guildHallBuilt"] = GuildHallBuilt;
             tag["trophyHallBuilt"] = TrophyHallBuilt;
@@ -184,6 +198,10 @@ namespace CalamityGuildAI16
 
             try
             {
+                if (tag.ContainsKey("aincradCitadelBuilt")) AincradCitadelBuilt = tag.GetBool("aincradCitadelBuilt");
+                if (tag.ContainsKey("surfaceCleanedUp")) SurfaceCleanedUp = tag.GetBool("surfaceCleanedUp");
+                if (tag.ContainsKey("citW") && tag.GetInt("citW") > 0)
+                    citadelBounds = new Rectangle(tag.GetInt("citX"), tag.GetInt("citY"), tag.GetInt("citW"), tag.GetInt("citH"));
                 if (tag.ContainsKey("spawnArenaUpgraded")) SpawnArenaUpgraded = tag.GetBool("spawnArenaUpgraded");
                 if (tag.ContainsKey("guildHallBuilt")) GuildHallBuilt = tag.GetBool("guildHallBuilt");
                 if (tag.ContainsKey("trophyHallBuilt")) TrophyHallBuilt = tag.GetBool("trophyHallBuilt");
@@ -480,6 +498,13 @@ namespace CalamityGuildAI16
             if (trophyHallMaxX > trophyHallMinX &&
                 x >= trophyHallMinX - pad && x <= trophyHallMaxX + pad &&
                 y >= trophyHallMinY - pad && y <= trophyHallMaxY + pad)
+            {
+                return true;
+            }
+
+            if (citadelBounds.Width > 0 &&
+                x >= citadelBounds.X - pad && x <= citadelBounds.Right + pad &&
+                y >= citadelBounds.Y - pad && y <= citadelBounds.Bottom + pad)
             {
                 return true;
             }
@@ -2323,6 +2348,28 @@ namespace CalamityGuildAI16
 
             GuildWorldData data = GuildWorldData.Instance;
 
+            // Priority 0A (HOME BASE CENTERPIECE!): Grand Aincrad Citadel with Dedicated 28x9 Marble Magic Storage & Crafting Vault!
+            if (!AincradCitadelBuilt && !arch.HasActiveProjectWithId("aincrad_citadel") && !IsProjectOnCooldown("aincrad_citadel"))
+            {
+                if (QueueBuildAincradCitadel(owner, ""))
+                {
+                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                    return true;
+                }
+                SetProjectCooldown("aincrad_citadel");
+            }
+
+            // Priority 0B (PRISTINE WORLD!): Surface Landscaping & Cleanup (removes random old ropes/platforms & fills shallow surface holes!)
+            if (!SurfaceCleanedUp && !arch.HasActiveProjectWithId("surface_landscaping") && !IsProjectOnCooldown("surface_landscaping"))
+            {
+                if (QueueSurfaceCleanupAndLandscaping(owner, ""))
+                {
+                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                    return true;
+                }
+                SetProjectCooldown("surface_landscaping");
+            }
+
             // Priority 1 (IMMEDIATE!): Safely demolish the laggy starter wooden NPC hotel right away (Magic Storage & chests 100% shielded!)
             if (!StarterBoxesDemolished && !arch.HasActiveProjectWithId("demolish_starter_boxes") && !IsProjectOnCooldown("demolish_boxes"))
             {
@@ -2691,6 +2738,367 @@ namespace CalamityGuildAI16
             if (moved > 0)
                 TownShopBridge.ClearCache();
             return moved;
+        }
+
+        // =========================================================================
+        // 9C. GRAND AINCRAD CITADEL (WITH DEDICATED 28x9 MAGIC STORAGE & CRAFTING VAULT!)
+        // =========================================================================
+
+        public bool QueueBuildAincradCitadel(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("aincrad_citadel"))
+                return false;
+
+            WorldBiomeLocator.EnsureScanned();
+            if (!TryFindAincradCitadelSite(out int ox, out int oy))
+                return false;
+
+            List<GuildArchitectSystem.BuildAction> actions = GenerateAincradCitadelBlueprint(ox, oy);
+            if (actions.Count == 0)
+                return false;
+
+            citadelBounds = new Rectangle(ox - 1, oy - CitadelHeight, CitadelWidth + 2, CitadelHeight + 2);
+            string preferred = !string.IsNullOrWhiteSpace(assigneeName) ? assigneeName : "Asuna";
+
+            return arch.QueueExternalProject(
+                owner,
+                "aincrad_citadel",
+                "base_renovation",
+                "Grand Aincrad Citadel & Storage Vault",
+                preferred,
+                ox + CitadelWidth / 2,
+                oy,
+                actions,
+                null,
+                (pOwner, builderName) =>
+                {
+                    AincradCitadelBuilt = true;
+                    if (ShowChatUpdates())
+                    {
+                        Main.NewText(
+                            "[Aincrad Citadel] " + builderName + " completed the Grand Aincrad Citadel! The 28x9 Ground-Floor Marble Vault is ready whenever you want to move Magic Storage & Crafting Stations inside!",
+                            RenovatorChatColor);
+                    }
+                    GuildPhotographerSystem.Instance?.OnBuildCompleted("Grand Aincrad Citadel & Storage Vault", ox + 10, oy);
+                });
+        }
+
+        private bool TryFindAincradCitadelSite(out int originX, out int originY)
+        {
+            originX = 0;
+            originY = 0;
+            int spawnX = Main.spawnTileX;
+            int[] deltaPasses = new int[] { 10, 18 };
+
+            for (int p = 0; p < deltaPasses.Length; p++)
+            {
+                for (int dist = 42; dist <= 165; dist += 6)
+                {
+                    for (int dir = 1; dir >= -1; dir -= 2)
+                    {
+                        int ox = spawnX + dir * dist - CitadelWidth / 2;
+                        if (ox < 90 || ox + CitadelWidth >= Main.maxTilesX - 90)
+                            continue;
+                        int oy = ComputeSurfaceFloorY(ox, CitadelWidth);
+                        int boxY0 = oy - CitadelHeight;
+                        if (!IsBoxSafeForNearBaseStructure(ox, boxY0, CitadelWidth, CitadelHeight + 1, deltaPasses[p]))
+                            continue;
+                        originX = ox;
+                        originY = oy;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static List<GuildArchitectSystem.BuildAction> GenerateAincradCitadelBlueprint(int ox, int oy)
+        {
+            var list = new List<GuildArchitectSystem.BuildAction>(2200);
+            int stone = TileID.GrayBrick;
+            int slab = TileID.StoneSlab;
+            int marble = TileID.MarbleBlock;
+            int roof = TileID.RedDynastyShingles;
+
+            // Phase 1: Clear footprint
+            for (int dy = -CitadelHeight; dy <= 0; dy++)
+            {
+                for (int dx = 0; dx < CitadelWidth; dx++)
+                {
+                    if (Framing.GetTileSafely(ox + dx, oy + dy).HasTile)
+                        list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing", ox + dx, oy + dy, 0, 0, 0));
+                }
+            }
+
+            // Phase 2: Deep stone citadel foundation pillars
+            for (int dx = 0; dx < CitadelWidth; dx++)
+            {
+                if (dx != 0 && dx != 12 && dx != 26 && dx != 41 && dx != CitadelWidth - 1 && dx % 7 != 0)
+                    continue;
+                int fTile = (dx == 0 || dx == 12 || dx == 41 || dx == CitadelWidth - 1) ? slab : stone;
+                for (int d = 1; d <= 14; d++)
+                {
+                    int fy = oy + d;
+                    if (fy >= Main.maxTilesY - 50) break;
+                    Tile ft = Framing.GetTileSafely(ox + dx, fy);
+                    if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType])
+                        break;
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Foundation", ox + dx, fy, fTile, 0, 0));
+                }
+            }
+
+            // Phase 3: Ground Floor — Grand Open 28x9 Marble Magic Storage & Crafting Vault (dx = 13..40) + Guard Wings!
+            for (int dx = 0; dx < CitadelWidth; dx++)
+            {
+                int floorTile = (dx >= 12 && dx <= 41) ? ((dx % 4 == 0) ? slab : marble) : stone;
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Vault Floor", ox + dx, oy, floorTile, 0, 0));
+            }
+
+            // Outer castle walls (Tall Gate 5-tile open entrances at dy=-5..-1 on West dx=1 & East dx=52!)
+            for (int dy = -6; dy >= -17; dy--)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Castle Walls", ox + 1, oy + dy, stone, 0, 0));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Castle Walls", ox + CitadelWidth - 2, oy + dy, stone, 0, 0));
+            }
+            // Twin outer stone buttress columns
+            for (int dy = -1; dy >= -16; dy--)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Buttresses", ox + 0, oy + dy, TileID.MarbleColumn, 0, 0));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Buttresses", ox + CitadelWidth - 1, oy + dy, TileID.MarbleColumn, 0, 0));
+            }
+            // Interior vault archway columns framing the dedicated Magic Storage Vault (dx = 12 & dx = 41, completely open beneath!)
+            for (int dy = -9; dy <= -6; dy++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Vault Arch", ox + 12, oy + dy, slab, 0, 0));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Vault Arch", ox + 41, oy + dy, slab, 0, 0));
+            }
+
+            // 2nd Floor Royal Mezzanine Deck (dy = -10, wide 5-tile staircases at dx=5..9 & dx=44..48 so ZERO AI ever snags!)
+            for (int dx = 2; dx <= CitadelWidth - 3; dx++)
+            {
+                bool isStair = (dx >= 5 && dx <= 9) || (dx >= 44 && dx <= 48);
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Mezzanine", ox + dx, oy - 10, isStair ? TileID.Platforms : slab, 0, 0));
+            }
+
+            // Central Citadel Roof (dy = -18..-22) + Twin Flanking Castle Watchtowers (dx = 0..12 & dx = 41..53 up to dy = -23!)
+            for (int dx = 0; dx < CitadelWidth; dx++)
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Roof", ox + dx, oy - 18, slab, 0, 0));
+
+            // Twin Watchtower spires on West (dx=1..11) and East (dx=42..52)
+            for (int step = 0; step < 5; step++)
+            {
+                int dy = -19 - step;
+                for (int dx = 1 + step; dx <= 11 - step; dx++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Watchtowers", ox + dx, oy + dy, roof, 0, 0));
+                for (int dx = 42 + step; dx <= 52 - step; dx++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Watchtowers", ox + dx, oy + dy, roof, 0, 0));
+            }
+            // Central vaulted crest roof + stone battlements (dx = 13..40)
+            for (int step = 0; step < 4; step++)
+            {
+                int dy = -19 - step;
+                for (int dx = 13 + step * 2; dx <= 40 - step * 2; dx++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, (step == 0) ? stone : roof, 0, 0));
+            }
+            // Battlement merlons
+            for (int dx = 13; dx <= 40; dx += 3)
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Battlements", ox + dx, oy - 19, slab, 0, 0));
+
+            // Phase 4: Grand Marble Vault Walls + Arched Glass Skylights + Medieval Timber Mezzanine Walls
+            for (int dy = -9; dy <= -1; dy++)
+            {
+                for (int dx = 2; dx <= CitadelWidth - 3; dx++)
+                {
+                    bool inVault = dx >= 13 && dx <= 40;
+                    bool isSkylight = inVault && (dy >= -8 && dy <= -5) && ((dx >= 17 && dx <= 21) || (dx >= 25 && dx <= 28) || (dx >= 32 && dx <= 36));
+                    bool isSideWin = !inVault && (dy >= -6 && dy <= -4) && ((dx >= 5 && dx <= 8) || (dx >= 45 && dx <= 48));
+                    int wt = (isSkylight || isSideWin) ? WallID.Glass : (inVault ? (dy == -1 ? WallID.StoneSlab : WallID.MarbleBlock) : (dy >= -2 ? WallID.StoneSlab : WallID.GrayBrick));
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wt, 0, 0));
+                }
+            }
+            for (int dy = -17; dy <= -11; dy++)
+            {
+                for (int dx = 2; dx <= CitadelWidth - 3; dx++)
+                {
+                    bool isWin = (dy >= -15 && dy <= -13) && ((dx >= 6 && dx <= 9) || (dx >= 18 && dx <= 22) || (dx >= 31 && dx <= 35) || (dx >= 44 && dx <= 47));
+                    int wt = isWin ? WallID.Glass : (dy == -11 ? WallID.Planked : WallID.GrayBrick);
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wt, 0, 0));
+                }
+            }
+
+            // Phase 5: Tall Gates (walk right through!), Vault Lighting (Vault center left 100% OPEN for Magic Storage!), Council Hall Furniture!
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Gates", ox + 1, oy - 5, TileID.TallGateClosed, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Gates", ox + CitadelWidth - 2, oy - 5, TileID.TallGateClosed, 0, 1));
+
+            // Hanging lanterns across the Storage Vault ceiling (high at dy=-9 so full 28x7 vault stays completely clear for Magic Storage!)
+            int[] vaultLamps = new int[] { 7, 16, 23, 30, 37, 46 };
+            for (int i = 0; i < vaultLamps.Length; i++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Lighting", ox + vaultLamps[i], oy - 9, TileID.HangingLanterns, 0, 1));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Lighting", ox + vaultLamps[i], oy - 17, TileID.HangingLanterns, 0, 1));
+            }
+
+            // 2nd Floor SAO Council Hall: Stone Fireplace, Royal Banquet Tables, Chairs & Banners!
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 25, oy - 12, TileID.Fireplace, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 16, oy - 12, TileID.Tables, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 15, oy - 12, TileID.Chairs, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 19, oy - 12, TileID.Chairs, 0, -1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 34, oy - 12, TileID.Tables, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 33, oy - 12, TileID.Chairs, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Council Hall", ox + 37, oy - 12, TileID.Chairs, 0, -1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Decor", ox + 14, oy - 17, TileID.Banners, 0, 1));
+            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Decor", ox + 39, oy - 17, TileID.Banners, 1, 1));
+
+            // Sloped spire & roof trim
+            for (int step = 0; step < 5; step++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 1 + step, oy - 19 - step, 0, 0, 2));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 11 - step, oy - 19 - step, 0, 0, 1));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 42 + step, oy - 19 - step, 0, 0, 2));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 52 - step, oy - 19 - step, 0, 0, 1));
+            }
+            for (int step = 1; step < 4; step++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 13 + step * 2, oy - 19 - step, 0, 0, 2));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + 40 - step * 2, oy - 19 - step, 0, 0, 1));
+            }
+
+            return list;
+        }
+
+        // =========================================================================
+        // 9D. SURFACE LANDSCAPING & CLUTTER CLEANUP CREW (STRAY ROPES, PLATFORMS & CRATERS!)
+        // =========================================================================
+
+        public bool QueueSurfaceCleanupAndLandscaping(Player owner, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId("surface_landscaping"))
+                return false;
+
+            int spawnX = Main.spawnTileX;
+            int minX = Math.Max(80, spawnX - 280);
+            int maxX = Math.Min(Main.maxTilesX - 80, spawnX + 280);
+
+            var actions = new List<GuildArchitectSystem.BuildAction>(600);
+
+            // 1. Remove stray random surface ropes & orphaned 1-5 tile floating surface platforms (NEVER touches Spawn Arena, Hellevator, Magic Storage, Chests, or Guild Houses!)
+            for (int x = minX; x <= maxX; x++)
+            {
+                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 4)
+                    continue;
+                int sy = WorldBiomeLocator.FindSurfaceY(x);
+                int yTop = Math.Max(60, sy - 26);
+                int yBot = Math.Min((int)Main.worldSurface + 10, sy + 14);
+
+                for (int y = yTop; y <= yBot; y++)
+                {
+                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 5, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 4))
+                        continue;
+
+                    Tile t = Framing.GetTileSafely(x, y);
+                    if (!t.HasTile)
+                        continue;
+                    if (t.WallType > 0 && Main.wallHouse[t.WallType])
+                        continue;
+
+                    int tt = t.TileType;
+                    if (tt == TileID.Rope || tt == TileID.SilkRope || tt == TileID.VineRope || tt == TileID.WebRope)
+                    {
+                        // Skip real Hellevator ropes (15+ continuous vertical rope tiles descending underground)
+                        int vertRun = 0;
+                        for (int dy = 1; dy <= 16; dy++)
+                        {
+                            Tile b = Framing.GetTileSafely(x, y + dy);
+                            if (b.HasTile && b.TileType == tt) vertRun++;
+                        }
+                        if (vertRun < 12)
+                            actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing Stray Ropes", x, y, 0, 0, 0));
+                    }
+                    else if (tt == TileID.Platforms && y >= sy - 9)
+                    {
+                        // Only clear short orphaned 1..6 tile surface platform scraps (Spawn Boss Arena spans 150..220 tiles wide & floats >= 10t above surface!)
+                        int runLen = 1;
+                        for (int dx = 1; dx <= 8 && Framing.GetTileSafely(x - dx, y).HasTile && Framing.GetTileSafely(x - dx, y).TileType == TileID.Platforms; dx++) runLen++;
+                        for (int dx = 1; dx <= 8 && Framing.GetTileSafely(x + dx, y).HasTile && Framing.GetTileSafely(x + dx, y).TileType == TileID.Platforms; dx++) runLen++;
+                        if (runLen <= 6)
+                            actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing Stray Platforms", x, y, 0, 0, 0));
+                    }
+                }
+            }
+
+            // 2. Smoothly fill shallow random surface dirt holes/craters (2..7 tiles wide & 1..6 tiles deep below neighboring grass!)
+            int[] surfProfile = new int[maxX - minX + 1];
+            for (int x = minX; x <= maxX; x++)
+                surfProfile[x - minX] = WorldBiomeLocator.FindSurfaceY(x) + 3;
+
+            for (int x = minX + 6; x <= maxX - 6; x++)
+            {
+                if (hellevatorShaftX > 0 && Math.Abs(x - hellevatorShaftX) <= 5)
+                    continue;
+                int curGround = surfProfile[x - minX];
+                // Compare against ground height 5 tiles left & 5 tiles right
+                int leftGround = Math.Min(surfProfile[x - 5 - minX], surfProfile[x - 4 - minX]);
+                int rightGround = Math.Min(surfProfile[x + 4 - minX], surfProfile[x + 5 - minX]);
+                int targetGround = Math.Max(leftGround, rightGround);
+
+                int depth = curGround - targetGround;
+                if (depth < 2 || depth > 7)
+                    continue;
+
+                // Ensure this column isn't a real hellevator shaft or deep cave mouth (must hit solid ground within 8 tiles)
+                bool hasBottom = false;
+                for (int y = targetGround + 1; y <= targetGround + 9; y++)
+                {
+                    Tile bt = Framing.GetTileSafely(x, y);
+                    if (bt.HasTile && Main.tileSolid[bt.TileType] && !Main.tileSolidTop[bt.TileType])
+                    {
+                        hasBottom = true;
+                        break;
+                    }
+                }
+                if (!hasBottom)
+                    continue;
+
+                for (int y = curGround - 1; y >= targetGround; y--)
+                {
+                    if (IsMagicStorageProtected(x, y, 8) || IsNearChestOrCraftingStation(x, y, 5, includeWorkBenches: true) || IsInsideProtectedGuildStructure(x, y, 4))
+                        continue;
+                    Tile t = Framing.GetTileSafely(x, y);
+                    if (t.HasTile || (t.WallType > 0 && Main.wallHouse[t.WallType]) || t.LiquidAmount > 80)
+                        continue;
+                    int fillTile = (y == targetGround) ? TileID.Grass : TileID.Dirt;
+                    actions.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Filling Craters", x, y, fillTile, 0, 0));
+                }
+            }
+
+            if (actions.Count < 4)
+            {
+                SurfaceCleanedUp = true;
+                return false;
+            }
+
+            return arch.QueueExternalProject(
+                owner,
+                "surface_landscaping",
+                "surface_landscaping",
+                "Base Surface Landscaping & Cleanup",
+                assigneeName,
+                spawnX,
+                WorldBiomeLocator.FindSurfaceY(spawnX),
+                actions,
+                null,
+                (pOwner, builderName) =>
+                {
+                    SurfaceCleanedUp = true;
+                    if (ShowChatUpdates())
+                        Main.NewText("[Landscaper] " + builderName + " cleaned up stray surface ropes/platforms and filled craters around the Home Base!", RenovatorChatColor);
+                });
         }
 
         // =========================================================================
