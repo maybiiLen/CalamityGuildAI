@@ -1562,14 +1562,16 @@ namespace CalamityGuildAI9
 
         public static bool IsAnyBossAlive()
         {
+            if (Main.CurrentFrameFlags.AnyActiveBossNPC)
+                return true;
             for (int i = 0; i < Main.maxNPCs; i++)
             {
                 NPC n = Main.npc[i];
                 if (n == null || !n.active)
                     continue;
                 if (n.boss ||
-                    (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail) ||
-                    (n.type >= 0 && n.type < NPCID.Sets.ShouldBeCountedAsBossForBossBar.Length && NPCID.Sets.ShouldBeCountedAsBossForBossBar[n.type]))
+                    n.GetBossHeadTextureIndex() >= 0 ||
+                    (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail))
                     return true;
             }
             return false;
