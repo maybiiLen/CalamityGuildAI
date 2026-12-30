@@ -534,6 +534,23 @@ namespace CalamityGuildAI17
             int standX = Math.Clamp(act.X + sideOffset, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
+            // v5.0.5 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
+            // anchor the builder on the highest solid/platform floor within 26 tiles BELOW act.Y!
+            // With BuilderReachTiles = 32, Klein walks smoothly along ground / Tier 1 / Tier 2 instead of WingFly-bouncing into empty sky!
+            if (proj.Kind == "spawn_arena" || proj.Kind == "surface_arena" || proj.Kind == "sky_house")
+            {
+                for (int dy = 1; dy <= 26; dy++)
+                {
+                    int checkY = Math.Clamp(act.Y + dy, 55, Main.maxTilesY - 55);
+                    Tile ft = Framing.GetTileSafely(standX, checkY);
+                    if (ft.HasTile && (Main.tileSolid[ft.TileType] || Main.tileSolidTop[ft.TileType]))
+                    {
+                        standY = Math.Max(55, checkY - 2);
+                        break;
+                    }
+                }
+            }
+
             // Keep hover target cleanly above lava for Hellbridge/Hellevator builders
             Tile atStand = Framing.GetTileSafely(standX, standY);
             if (atStand.LiquidAmount > 40 && atStand.LiquidType == LiquidID.Lava)

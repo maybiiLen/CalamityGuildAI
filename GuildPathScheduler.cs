@@ -468,6 +468,11 @@ namespace CalamityGuildAI17
                             exec.MacroBlacklist,
                             exec.MacroBlacklistCount);
 
+                        // v5.0.5 FIX: If BeginSearch aborted immediately (startNode < 0 or goalNode < 0),
+                        // notify exec.OnMacroUnreachable() instead of leaving Eugeo/Argo frozen in PlanningMacro forever!
+                        if (!mp.IsBusy)
+                            exec.OnMacroUnreachable();
+
                         macroRoundRobinCursor = (idx + 1) % count;
                         break;
                     }

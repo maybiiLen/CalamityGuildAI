@@ -54,6 +54,8 @@ namespace CalamityGuildAI17
         private bool allowPylons;
         private bool searchFound;
         private float digSpeedScale;
+        private int totalExpansions;
+        private const int MaxTotalMacroExpansions = 3500;
 
         // Pre-allocated penalized node table
         private readonly int[] penalizedNodes = new int[MaxPenalizedNodes];
@@ -130,6 +132,7 @@ namespace CalamityGuildAI17
             }
 
             heapSize = 0;
+            totalExpansions = 0;
             searchFound = false;
             UsedStartTeleportItem = false;
             StartTeleportItemKind = 0;
@@ -277,6 +280,12 @@ namespace CalamityGuildAI17
 
                 stamp[u] = closedGen;
                 expansions++;
+                totalExpansions++;
+                if (totalExpansions >= MaxTotalMacroExpansions)
+                {
+                    IsBusy = false;
+                    return MacroSearchStatus.Unreachable;
+                }
 
                 if (u == goalNode)
                 {
@@ -587,6 +596,7 @@ namespace CalamityGuildAI17
             IsBusy = false;
             ActiveOwnerSlot = -1;
             heapSize = 0;
+            totalExpansions = 0;
             searchFound = false;
             UsedStartTeleportItem = false;
         }
