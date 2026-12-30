@@ -1,8 +1,9 @@
 using System;
+using System.Diagnostics;
 using Microsoft.Xna.Framework;
 using Terraria;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public sealed class MicroPathfinder
     {
@@ -241,7 +242,7 @@ namespace CalamityGuildAI14
             lastStatus = MicroSearchStatus.InProgress;
         }
 
-        public MicroSearchStatus Step(int maxExpansions)
+        public MicroSearchStatus Step(int maxExpansions, long deadlineTimestamp = 0)
         {
             if (!IsBusy)
                 return lastStatus;
@@ -251,6 +252,9 @@ namespace CalamityGuildAI14
 
             while (heapSize > 0 && expansionsThisStep < maxExpansions && totalExpansions < MaxTotalExpansions)
             {
+                if (deadlineTimestamp > 0 && (expansionsThisStep & 7) == 0 && Stopwatch.GetTimestamp() >= deadlineTimestamp)
+                    break;
+
                 ushort u = HeapPopMin();
                 if (stamp[u] == closedGen)
                     continue;

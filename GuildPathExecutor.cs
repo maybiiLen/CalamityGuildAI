@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class GuildNavModPlayer : ModPlayer
     {
@@ -86,9 +86,16 @@ namespace CalamityGuildAI14
         private int ledgeHopTicks;
         private int stepTicks;
 
-        // Live mobility profile
+        // Live mobility profile + v5.0.3 Kinematic MPC rollout + Async TrapEscape worker
         public AgentMobilityProfile Profile;
         private int profileRefreshCooldown;
+        private LiveMoveStats liveStats;
+        private readonly GuildMpcController mpc = new GuildMpcController();
+        private readonly GuildTrapEscape trapEscape = new GuildTrapEscape();
+
+        public Vector2[] MpcTrail => mpc.PredictedTrail;
+        public int MpcTrailLen => mpc.IsActive ? mpc.PredictedTrailLen : 0;
+        public bool IsEscapeAsyncActive => trapEscape.IsSearching;
 
         // Planning coordination flags (read by GuildPathScheduler)
         public bool NeedsMacroPlan;
@@ -229,6 +236,8 @@ namespace CalamityGuildAI14
             hasPendingMacroPylonHop = false;
             recallChannelTicks = 0;
             recallFromTier4 = false;
+            mpc.Reset();
+            trapEscape.Cancel();
             ResetStepActionState();
             ResetStuckState();
             ClearControlFrame();
@@ -277,6 +286,7 @@ namespace CalamityGuildAI14
             microOriginChunkY = originChunkY;
             microOriginChunkRev = chunkRev;
             microReplanCooldown = 20;
+            mpc.Reset();
             ResetStepActionState();
 
             if (MicroPathLength > 0)
@@ -335,6 +345,8 @@ namespace CalamityGuildAI14
                 p.RemoveAllGrapplingHooks();
             hookLaunchedForStep = false;
             hookTicks = 0;
+            mpc.Reset();
+            trapEscape.Cancel();
             YieldedToCombat = true;
             if (Status != NavStatus.Idle && Status != NavStatus.Arrived)
                 Status = NavStatus.YieldedToCombat;
@@ -344,6 +356,10 @@ namespace CalamityGuildAI14
         {
             if (p == null || !p.active || p.dead)
                 return;
+
+            // Capture exact live post-equipment movement stats inside PostUpdateRunSpeeds() for Kinematic MPC!
+            liveStats = LiveMoveStats.Capture(p);
+
             if (!HasControlFrame || YieldedToCombat)
                 return;
 
@@ -488,9 +504,8 @@ namespace CalamityGuildAI14
                     Status = MicroPathLength > 0 ? NavStatus.Moving : NavStatus.PlanningMicro;
             }
 
-            // Center 2-tile-wide MicroPathfinder box [wx, wx+1] accurately on p.Center.X = (wx + 1) * 16f!
-            int curFootTx = Math.Clamp((int)((p.Center.X - 8f) / 16f), 46, Main.maxTilesX - 47);
-            int curFootTy = Math.Clamp((int)((p.Bottom.Y - 2f) / 16f), 46, Main.maxTilesY - 47);
+            // Exact AutoTerraMod FeetOf with slope/half-tile floor-sink correction!
+            GuildPhysicsUtil.GetCorrectedFeetTile(p, out int curFootTx, out int curFootTy);
 
             // Check goal arrival
             float arriveDistPx = TightArrival ? 36f : 120f;
@@ -547,6 +562,22 @@ namespace CalamityGuildAI14
                     MicroPathLength = 0;
                     MicroCursor = 0;
                     NeedsMicroPlan = true;
+                }
+            }
+
+            // Poll background-thread Async TrapEscape result (zero main-thread lag!)
+            if (trapEscape.HasCompletedResult)
+            {
+                if (trapEscape.TryConsumeEscapePath(MicroPath, MaxMicroPath, out int escLen) && escLen > 0)
+                {
+                    MicroPathLength = escLen;
+                    MicroCursor = 0;
+                    NeedsMicroPlan = false;
+                    microReplanCooldown = 30;
+                    CurrentAction = MicroPath[0].Action;
+                    Status = NavStatus.Moving;
+                    mpc.Reset();
+                    ResetStepActionState();
                 }
             }
 
@@ -902,7 +933,44 @@ namespace CalamityGuildAI14
             float dy = targetBottomY - p.Bottom.Y;
             bool tight = (step.Flags & 1) != 0;
 
-            bool grounded = IsPlayerGrounded(p);
+            bool grounded = GuildPhysicsUtil.IsGroundedSlopeSafe(p);
+
+            // v5.0.3 Short-Horizon Kinematic MPC for Jump / DoubleJump / WingFly (runs real Collision.TileCollision rollouts!)
+            bool isAerialStep = step.Action == MicroAction.Jump || step.Action == MicroAction.DoubleJump || step.Action == MicroAction.WingFly;
+            if (isAerialStep && ledgeHopTicks <= 0 && !p.pulley && liveStats.Valid)
+            {
+                if (mpc.TryGetControl(p, ref liveStats, MicroPath, MicroCursor, MicroPathLength, out MpcControlOutput mpcCtrl) && mpcCtrl.Valid)
+                {
+                    WantLeft = mpcCtrl.Left;
+                    WantRight = mpcCtrl.Right;
+                    WantJump = mpcCtrl.Jump;
+                    WantReleaseJump = mpcCtrl.ReleaseJump;
+                    WantDown = mpcCtrl.Down;
+                    WantDownHold = mpcCtrl.Down;
+
+                    // Multi-step lookahead arrival check (1..4 steps ahead) so MPC landing advances smoothly!
+                    int maxCheck = Math.Min(MicroPathLength - 1, MicroCursor + 3);
+                    for (int k = maxCheck; k >= MicroCursor; k--)
+                    {
+                        MicroStep cand = MicroPath[k];
+                        float cdx = (cand.TargetX + 1) * 16f - p.Center.X;
+                        float cdy = (cand.TargetY + 1) * 16f - p.Bottom.Y;
+                        float cTolX = (cand.Action == MicroAction.WingFly) ? 24f : 18f;
+                        float cTolY = (cand.Action == MicroAction.WingFly) ? 28f : 22f;
+                        if (Math.Abs(cdx) <= cTolX && Math.Abs(cdy) <= cTolY)
+                        {
+                            MicroCursor = k;
+                            AdvanceMicroStep(p);
+                            break;
+                        }
+                    }
+                    return;
+                }
+            }
+            else if (!isAerialStep && mpc.IsActive)
+            {
+                mpc.Reset();
+            }
 
             // Horizontal hysteresis (<4px stop, >10px start)
             if (Math.Abs(dx) < 4f)
@@ -921,10 +989,20 @@ namespace CalamityGuildAI14
                 airDirLock = horizontalMoveDir;
             }
 
-            // Arrival braking: |dx| <= |vel.X| * 7 + 2
+            // Arrival braking + AutoTerraMod CreepToDrop (hellevators!) + Deadly-Drop Brake!
             bool shouldBrake = tight && Math.Abs(p.velocity.X) > 1.4f &&
                                Math.Sign(p.velocity.X) == Math.Sign(dx) &&
                                Math.Abs(dx) <= Math.Abs(p.velocity.X) * 7f + 2f;
+
+            if (!shouldBrake && grounded && (step.Action == MicroAction.Walk || step.Action == MicroAction.StepUp) && horizontalMoveDir != 0)
+            {
+                if (GuildPhysicsUtil.WouldOvershootDeadlyDrop(p, horizontalMoveDir, Profile.SafeFallTiles, Profile.NoFallDamage))
+                    shouldBrake = true;
+            }
+
+            bool creepDrop = grounded && step.Action == MicroAction.Drop && GuildPhysicsUtil.ShouldCreepForDrop(p, step.TargetX);
+            if (creepDrop && Math.Abs(p.velocity.X) > 1.3f)
+                shouldBrake = true;
 
             if (!shouldBrake)
             {
@@ -1489,7 +1567,11 @@ namespace CalamityGuildAI14
             }
 
             if (!srcValid || !dstValid)
+            {
+                if (!dstValid)
+                    WorldMacroGraph.Instance?.RecordPylonRefusal(dstX, dstY);
                 return false;
+            }
 
             Vector2 dest = GuildWormholeSystem.FindSafeTileTeleportPos(dstPt.X, dstPt.Y, p.height);
             if (p.mount != null && p.mount.Active)
@@ -1750,6 +1832,12 @@ namespace CalamityGuildAI14
             if (tier2ActionCooldown > 0)
                 return;
             tier2ActionCooldown = 36;
+
+            // v5.0.3 TerraBlind Async TrapEscape: fire off-thread coarse-state A* immediately when trapped in U-pit / cavern overhang!
+            if (!trapEscape.IsSearching && !trapEscape.HasCompletedResult)
+            {
+                trapEscape.BeginEscapeAsync(curFootTx, curFootTy, TargetTileX, TargetTileY, Profile);
+            }
 
             int goalDir = TargetWorld.X >= p.Center.X ? 1 : -1;
             bool needUp = TargetWorld.Y < p.Bottom.Y - 24f;

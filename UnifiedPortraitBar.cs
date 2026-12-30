@@ -10,7 +10,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -77,14 +77,15 @@ namespace CalamityGuildAI14
             public string Tooltip;
         }
 
-        // v4.0.2 Ultra-Clean Passive-First 5-Button Strip (Gear, Deposit, Reforge & Sell run 100% passively!)
+        // v4.0.2 Ultra-Clean Passive-First 6-Button Strip (Gear, Deposit, Reforge & Sell run 100% passively!)
         private static readonly QuickBtnDef[] QuickButtons = new QuickBtnDef[]
         {
             new QuickBtnDef { Id = "auto",     Label = "Auto",     Width = 46, Accent = new Color(115, 230, 255), Tooltip = "Full Living World Auto Mode — explore, build towns/pylons, fish, scout Shimmer, gear, deposit, reforge & auto-sell passively (/guild auto)" },
             new QuickBtnDef { Id = "follow",   Label = "Follow",   Width = 50, Accent = new Color(145, 245, 175), Tooltip = "Recall all 9 guildmates to combat-follow Kirito (/guild follow)" },
             new QuickBtnDef { Id = "rally",    Label = "Rally",    Width = 44, Accent = new Color(255, 120, 120), Tooltip = "Warp all 9 guildmates straight to Kirito in Combat Follow (/guild rally)" },
             new QuickBtnDef { Id = "watch",    Label = "Watch",    Width = 50, Accent = new Color(195, 155, 255), Tooltip = "Live-Spectate your AI guild building, fishing, or soloing remote bosses! Click any portrait or use Left/Right arrows to switch, Space or Watch to return (/guild watch)" },
-            new QuickBtnDef { Id = "autofarm", Label = "AutoFarm", Width = 64, Accent = new Color(255, 205, 95),  Tooltip = "Toggle remote biome Gold-Farm Boss Summons when guild bank runs low (/guild autofarm)" }
+            new QuickBtnDef { Id = "autofarm", Label = "AutoFarm", Width = 64, Accent = new Color(255, 205, 95),  Tooltip = "Toggle remote biome Gold-Farm Boss Summons when guild bank runs low (/guild autofarm)" },
+            new QuickBtnDef { Id = "paths",    Label = "Paths",    Width = 48, Accent = new Color(80, 240, 255),  Tooltip = "Toggle live in-world Dijkstra MicroPath, Macro Portals & Kinematic MPC trajectory visualizer" }
         };
 
         public override void PostSetupContent()
@@ -130,7 +131,7 @@ namespace CalamityGuildAI14
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI14: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
+                    Mod.Logger.Info("CalamityGuildAI15: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
                 }
 
                 // Wrap MoreAIPlayer's DrawQuickPreviews in full-bright mode so Phantoms NEVER turn pitch-black underground!
@@ -138,12 +139,12 @@ namespace CalamityGuildAI14
                 if (drawPreviews != null && drawPreviews.GetParameters().Length == 1)
                 {
                     MonoModHooks.Add(drawPreviews, (Action<OrigDrawQuickPreviews, object>)DetourDrawQuickPreviews);
-                    Mod.Logger.Info("CalamityGuildAI14: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
+                    Mod.Logger.Info("CalamityGuildAI15: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI14: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI15: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -188,12 +189,12 @@ namespace CalamityGuildAI14
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI14: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI15: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI14: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI15: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 
@@ -688,6 +689,7 @@ namespace CalamityGuildAI14
                               (FastBrainRoamAndRally.Instance != null && FastBrainRoamAndRally.Instance.IsAnyMemberExploring(me));
             bool autoFarmOn = GuildWorldData.Instance == null || GuildWorldData.Instance.AutoFarmEnabled;
             bool farmPending = GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.IsFarmBossPending;
+            bool pathsOn = GuildPathVisualizer.Enabled;
 
             var font = FontAssets.MouseText.Value;
             const float textScale = 0.66f;
@@ -704,11 +706,17 @@ namespace CalamityGuildAI14
                 bool activeHighlight = (btn.Id == "auto" && autoActive) ||
                                        (btn.Id == "follow" && !autoActive) ||
                                        (btn.Id == "watch" && watchActive) ||
-                                       (btn.Id == "autofarm" && autoFarmOn);
+                                       (btn.Id == "autofarm" && autoFarmOn) ||
+                                       (btn.Id == "paths" && pathsOn);
 
                 Color bg = hovered ? BgHover : BgNormal;
                 Color border = hovered ? BorderHover : (activeHighlight ? (btn.Id == "watch" ? BorderSpectate : BorderActive) : BorderNormal);
-                if (btn.Id == "autofarm" && farmPending)
+                if (btn.Id == "paths" && pathsOn)
+                {
+                    bg = hovered ? new Color(34, 92, 114, 238) : new Color(18, 66, 86, 232);
+                    border = new Color(90, 240, 255);
+                }
+                else if (btn.Id == "autofarm" && farmPending)
                 {
                     float pulse = 0.5f + 0.5f * (float)Math.Sin(Main.GameUpdateCount * 0.25f);
                     border = Color.Lerp(new Color(255, 165, 65), Color.White, pulse * 0.5f);
@@ -718,9 +726,10 @@ namespace CalamityGuildAI14
                 DrawBorder(r, border, 1);
 
                 Color accent = btn.Accent;
-                if (btn.Id == "autofarm" && !autoFarmOn)
+                if ((btn.Id == "autofarm" && !autoFarmOn) || (btn.Id == "paths" && !pathsOn))
                     accent = new Color(110, 118, 130);
-                DrawRect(new Rectangle(r.X + 2, r.Y + 1, r.Width - 4, 2), accent * (hovered ? 0.95f : 0.7f));
+                float accentAlpha = hovered ? 0.95f : (btn.Id == "paths" && pathsOn ? 1.0f : 0.7f);
+                DrawRect(new Rectangle(r.X + 2, r.Y + 1, r.Width - 4, 2), accent * accentAlpha);
 
                 string label = btn.Label;
                 if (btn.Id == "autofarm" && farmPending && GuildEconomySystem.Instance != null)
@@ -729,8 +738,10 @@ namespace CalamityGuildAI14
                 Vector2 sz = font.MeasureString(label) * textScale;
                 Vector2 pos = new Vector2(r.Center.X - sz.X * 0.5f, r.Center.Y - sz.Y * 0.5f + 2f);
                 Color textCol = hovered ? Color.White : new Color(215, 228, 245);
-                if (btn.Id == "autofarm" && !autoFarmOn)
+                if ((btn.Id == "autofarm" && !autoFarmOn) || (btn.Id == "paths" && !pathsOn))
                     textCol = new Color(145, 152, 165);
+                else if (btn.Id == "paths" && pathsOn)
+                    textCol = hovered ? Color.White : new Color(150, 248, 255);
 
                 Utils.DrawBorderString(Main.spriteBatch, label, pos, textCol, textScale);
 
@@ -745,6 +756,10 @@ namespace CalamityGuildAI14
                             tip = "Pending Gold-Farm Boss: " + GuildEconomySystem.Instance.PendingFarmBossName + " in " + GuildEconomySystem.Instance.PendingFarmSecondsLeft + "s!\nClick to CANCEL & pause AutoFarm.";
                         else
                             tip += "\nStatus: " + (autoFarmOn ? "ON (Active)" : "OFF (Paused)");
+                    }
+                    else if (btn.Id == "paths")
+                    {
+                        tip += "\nStatus: " + (pathsOn ? "ON (Live Overlay Active)" : "OFF");
                     }
                     Main.instance.MouseText(tip);
 
@@ -800,6 +815,10 @@ namespace CalamityGuildAI14
                     bool nowOn = GuildEconomySystem.Instance.ToggleAutoFarm();
                     Main.NewText("[AutoFarm] Smart Gold-Farm Boss Summons: " + (nowOn ? "ON" : "OFF (Paused)"), nowOn ? new Color(255, 215, 100) : new Color(180, 190, 205));
                 }
+            }
+            else if (id == "paths")
+            {
+                GuildPathVisualizer.Toggle();
             }
             AntigravityBridge.Instance?.RequestImmediateExport();
         }

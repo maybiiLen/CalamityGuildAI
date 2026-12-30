@@ -1,5 +1,5 @@
 // Auto-generated from 100% Mono.Cecil-verified multiclass_db.json (Calamity 2.2.4 + Terraria 1.4.4.9)
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public static partial class CalamityProgressionDB
     {

@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Reflection;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class GuildMacroDirtyTile : GlobalTile
     {
@@ -73,6 +74,20 @@ namespace CalamityGuildAI14
 
         private const int MaxActivePylons = 64;
         private const int MaxRawComps = 512;
+        private const uint PylonRefusalMemoryTicks = 36000u; // 10 minutes at 60 TPS
+        private const uint PylonBiomeCacheTicks = 36000u;    // 10 minutes biome scan cache
+
+        private struct PylonBiomeCacheEntry
+        {
+            public uint ScannedTick;
+            public int PylonTypeInt;
+            public bool MeetsBiome;
+        }
+
+        private static bool pylonReflectionInit;
+        private static bool pylonReflectionAvailable;
+        private static FieldInfo pylonSceneMetricsField;
+        private static MethodInfo pylonAcceptsTeleportMethod;
 
         public static WorldMacroGraph Instance { get; private set; }
 
@@ -137,6 +152,10 @@ namespace CalamityGuildAI14
         private static readonly int[] PickTiers = new int[] { 0, 35, 55, 65, 100, 110, 150, 180, 200, 210, 225, 250, 9999 };
         private readonly int[] scratchPickHist = new int[13];
 
+        // Pylon refusal memory (10-minute cooldown) & cached biome validation (adapted from AutoTerraMod PylonTravel)
+        private readonly Dictionary<long, uint> refusedPylons = new Dictionary<long, uint>();
+        private readonly Dictionary<long, PylonBiomeCacheEntry> pylonBiomeCache = new Dictionary<long, PylonBiomeCacheEntry>();
+
         public override void Load()
         {
             Instance = this;
@@ -179,6 +198,8 @@ namespace CalamityGuildAI14
             hardmodeRescanDelay = 0;
             pylonRefreshTimer = 0;
             lastProcessedTick = 0u;
+            refusedPylons.Clear();
+            pylonBiomeCache.Clear();
         }
 
         private void ResetArrays()
@@ -377,6 +398,7 @@ namespace CalamityGuildAI14
             for (int i = 0; i < n; i++)
                 chunkState[i] |= StateUnscanned;
             warmupCursor = 0;
+            pylonBiomeCache.Clear();
         }
 
         public void ProcessDirtyQueue(int maxDirtyChunks, int maxWarmupChunks)
@@ -462,6 +484,165 @@ namespace CalamityGuildAI14
             }
         }
 
+        private static long PackPylonTileKey(int tileX, int tileY)
+        {
+            return ((long)tileX << 32) | (uint)tileY;
+        }
+
+        private static void EnsurePylonBiomeReflection()
+        {
+            if (pylonReflectionInit)
+                return;
+
+            pylonReflectionInit = true;
+            pylonReflectionAvailable = false;
+
+            try
+            {
+                Type sysType = typeof(TeleportPylonsSystem);
+                pylonSceneMetricsField = sysType.GetField("_sceneMetrics", BindingFlags.NonPublic | BindingFlags.Instance);
+                pylonAcceptsTeleportMethod = sysType.GetMethod(
+                    "DoesPylonAcceptTeleportation",
+                    BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
+                    null,
+                    new Type[] { typeof(TeleportPylonInfo), typeof(Player) },
+                    null);
+
+                if (pylonSceneMetricsField != null &&
+                    pylonAcceptsTeleportMethod != null &&
+                    pylonAcceptsTeleportMethod.ReturnType == typeof(bool))
+                {
+                    pylonReflectionAvailable = true;
+                }
+            }
+            catch
+            {
+                pylonSceneMetricsField = null;
+                pylonAcceptsTeleportMethod = null;
+                pylonReflectionAvailable = false;
+            }
+        }
+
+        /// <summary>
+        /// Marks a Pylon (by origin or standing tile) unusable for 36,000 ticks (10 minutes)
+        /// and immediately refreshes the active pylon cache.
+        /// </summary>
+        public void RecordPylonRefusal(int tileX, int tileY)
+        {
+            uint now = Main.GameUpdateCount;
+            long key = PackPylonTileKey(tileX, tileY);
+            refusedPylons[key] = now;
+            pylonBiomeCache.Remove(key);
+
+            // Also record matching pylon origin tile if caller passed standing coordinates
+            TeleportPylonsSystem sys = Main.PylonSystem;
+            if (sys != null && sys.Pylons != null)
+            {
+                IReadOnlyList<TeleportPylonInfo> pylons = sys.Pylons;
+                for (int i = 0; i < pylons.Count; i++)
+                {
+                    Point16 pos = pylons[i].PositionInTiles;
+                    if (Math.Abs(tileX - pos.X) <= 6 && Math.Abs(tileY - pos.Y) <= 6)
+                    {
+                        long originKey = PackPylonTileKey(pos.X, pos.Y);
+                        refusedPylons[originKey] = now;
+                        pylonBiomeCache.Remove(originKey);
+                    }
+                }
+            }
+
+            RefreshPylonCache();
+        }
+
+        /// <summary>
+        /// Returns true if the pylon at (tileX, tileY) refused teleportation within the last 36,000 ticks (10 minutes).
+        /// </summary>
+        public bool IsPylonRecentlyRefused(int tileX, int tileY)
+        {
+            uint refusedTick;
+            long key = PackPylonTileKey(tileX, tileY);
+            if (!refusedPylons.TryGetValue(key, out refusedTick))
+                return false;
+
+            uint now = Main.GameUpdateCount;
+            if (now >= refusedTick && now - refusedTick < PylonRefusalMemoryTicks)
+                return true;
+
+            refusedPylons.Remove(key);
+            return false;
+        }
+
+        private bool ValidatePylonBiomeCached(TeleportPylonsSystem sys, TeleportPylonInfo info)
+        {
+            if (info.TypeOfPylon == TeleportPylonType.Victory)
+                return true;
+
+            EnsurePylonBiomeReflection();
+            if (!pylonReflectionAvailable || sys == null)
+                return true;
+
+            Point16 pos = info.PositionInTiles;
+            long key = PackPylonTileKey(pos.X, pos.Y);
+            int typeInt = (int)info.TypeOfPylon;
+            uint now = Main.GameUpdateCount;
+
+            PylonBiomeCacheEntry cached;
+            if (pylonBiomeCache.TryGetValue(key, out cached) &&
+                cached.PylonTypeInt == typeInt &&
+                now >= cached.ScannedTick &&
+                now - cached.ScannedTick < PylonBiomeCacheTicks)
+            {
+                return cached.MeetsBiome;
+            }
+
+            bool meets = true;
+            try
+            {
+                if (Main.player == null || Main.myPlayer < 0 || Main.myPlayer >= Main.player.Length)
+                    return true;
+                Player checkPlayer = Main.player[Main.myPlayer];
+                if (checkPlayer == null)
+                    return true;
+
+                SceneMetrics metrics = pylonSceneMetricsField.GetValue(sys) as SceneMetrics;
+                if (metrics == null)
+                    return true;
+
+                SceneMetricsScanSettings settings = new SceneMetricsScanSettings
+                {
+                    VisualScanArea = null,
+                    BiomeScanCenterPositionInWorld = new Microsoft.Xna.Framework.Vector2(pos.X * 16f + 8f, pos.Y * 16f + 8f),
+                    ScanOreFinderData = false
+                };
+                metrics.ScanAndExportToMain(settings);
+
+                object res = pylonAcceptsTeleportMethod.Invoke(sys, new object[] { info, checkPlayer });
+                if (res is bool)
+                    meets = (bool)res;
+            }
+            catch (ArgumentException)
+            {
+                pylonReflectionAvailable = false;
+                return true;
+            }
+            catch (TargetParameterCountException)
+            {
+                pylonReflectionAvailable = false;
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+
+            PylonBiomeCacheEntry entry;
+            entry.ScannedTick = now;
+            entry.PylonTypeInt = typeInt;
+            entry.MeetsBiome = meets;
+            pylonBiomeCache[key] = entry;
+            return meets;
+        }
+
         public void RefreshPylonCache()
         {
             EnsureInitialized();
@@ -488,8 +669,17 @@ namespace CalamityGuildAI14
                 if (px < 4 || px >= Main.maxTilesX - 5 || py < 4 || py >= Main.maxTilesY - 5)
                     continue;
 
-                // Read-only NPC validation; NEVER calls HandleTeleportRequest!
-                if (!TeleportPylonsSystem.DoesPositionHaveEnoughNPCs(2, pos))
+                // Skip pylons that recently refused teleportation (10-minute refusal memory)
+                if (IsPylonRecentlyRefused(px, py))
+                    continue;
+
+                // Read-only NPC validation (Victory pylon is exempt, matching AutoTerraMod PylonTravel); NEVER calls HandleTeleportRequest!
+                if (info.TypeOfPylon != TeleportPylonType.Victory &&
+                    !TeleportPylonsSystem.DoesPositionHaveEnoughNPCs(2, pos))
+                    continue;
+
+                // Cached biome compatibility check (safe reflection fallback when unavailable)
+                if (!ValidatePylonBiomeCached(sys, info))
                     continue;
 
                 // Standing foot tile right in front of the 3x4 pylon (widened scan handles platform/rooftop pylons!)
@@ -519,6 +709,9 @@ namespace CalamityGuildAI14
                 }
 
                 if (nodeId < 0 || (nodeId & 3) == 3)
+                    continue;
+
+                if (IsPylonRecentlyRefused(standX, standY))
                     continue;
 
                 ActivePylonNode entry;

@@ -8,15 +8,17 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class GuildPathScheduler : ModSystem
     {
         public static GuildPathScheduler Instance { get; private set; }
 
         private const int MaxActiveCompanions = 12;
-        private const int MacroBudgetPerTick = 80;
+        private const int MacroBudgetPerTick = 120;
         private const int MicroBudgetPerTick = 64;
+        private const double MacroWallClockBudgetMs = 0.45;
+        private const double MicroWallClockBudgetMs = 0.55;
         private const int DirtyChunksNormalBudget = 1;
         private const int DirtyChunksWarmupBudget = 2;
         private const int WarmupDurationTicks = 240;
@@ -32,8 +34,13 @@ namespace CalamityGuildAI14
         private static long profExecTicks;
         private static int profSampleCount;
 
-        // Shared zero-GC pathfinder pools
-        private readonly MacroPathfinder macroPathfinder = new MacroPathfinder();
+        // Shared zero-GC pathfinder pools (3 concurrent Macro + 2 concurrent Micro kills Spawn PlanningMacro queues!)
+        private readonly MacroPathfinder[] macroPool = new MacroPathfinder[]
+        {
+            new MacroPathfinder(),
+            new MacroPathfinder(),
+            new MacroPathfinder()
+        };
         private readonly MicroPathfinder[] microPool = new MicroPathfinder[]
         {
             new MicroPathfinder(),
@@ -157,8 +164,11 @@ namespace CalamityGuildAI14
             if (Instance.executors.TryGetValue(slotIndex, out GuildPathExecutor exec))
                 exec.Clear();
 
-            if (Instance.macroPathfinder.IsBusy && Instance.macroPathfinder.ActiveOwnerSlot == slotIndex)
-                Instance.macroPathfinder.Cancel();
+            for (int i = 0; i < Instance.macroPool.Length; i++)
+            {
+                if (Instance.macroPool[i].IsBusy && Instance.macroPool[i].ActiveOwnerSlot == slotIndex)
+                    Instance.macroPool[i].Cancel();
+            }
 
             for (int i = 0; i < Instance.microPool.Length; i++)
             {
@@ -346,6 +356,37 @@ namespace CalamityGuildAI14
                 StepMicroPool(nowTick);
                 long tEnd = Stopwatch.GetTimestamp();
 
+                // Push live Dijkstra + MPC visualization snapshots ONLY when [Paths] toggle is ON (zero cost when OFF!)
+                if (GuildPathVisualizer.Enabled)
+                {
+                    GuildPathVisualizer.ClearFrameSnapshots();
+                    for (int i = 0; i < slotSnapshot.Count; i++)
+                    {
+                        int sl = slotSnapshot[i];
+                        if (!executors.TryGetValue(sl, out GuildPathExecutor ex))
+                            continue;
+                        if (ex.Status == NavStatus.Idle)
+                            continue;
+                        GuildPathVisualizer.SubmitPathSnapshot(
+                            sl,
+                            ex.MemberName,
+                            ex.Status,
+                            ex.StuckTier,
+                            ex.IsEscapeAsyncActive,
+                            ex.TargetTileX,
+                            ex.TargetTileY,
+                            ex.MicroPath,
+                            ex.MicroCursor,
+                            ex.MicroPathLength,
+                            ex.MacroPortalX,
+                            ex.MacroPortalY,
+                            ex.MacroCursor,
+                            ex.MacroPathLength,
+                            ex.MpcTrail,
+                            ex.MpcTrailLen);
+                    }
+                }
+
                 profExecTicks += (tAfterExec - tStart);
                 profMacroTicks += (tAfterMacro - tAfterExec);
                 profMicroTicks += (tEnd - tAfterMacro);
@@ -373,71 +414,100 @@ namespace CalamityGuildAI14
             if (graph == null)
                 return;
 
-            // Cancel orphaned search if owner went idle/dead
-            if (macroPathfinder.IsBusy)
+            // Cancel orphaned searches if owner went idle/dead
+            for (int pIdx = 0; pIdx < macroPool.Length; pIdx++)
             {
-                int owner = macroPathfinder.ActiveOwnerSlot;
+                MacroPathfinder mp = macroPool[pIdx];
+                if (!mp.IsBusy)
+                    continue;
+                int owner = mp.ActiveOwnerSlot;
                 if (!executors.TryGetValue(owner, out GuildPathExecutor ownerExec) ||
                     ownerExec.Status == NavStatus.Idle || ownerExec.Status == NavStatus.Arrived)
                 {
-                    macroPathfinder.Cancel();
+                    mp.Cancel();
                 }
             }
 
-            // Pick next waiting executor round-robin if MacroPathfinder is idle
-            if (!macroPathfinder.IsBusy && slotSnapshot.Count > 0)
+            // Assign idle pooled macro searchers to waiting executors round-robin
+            if (slotSnapshot.Count > 0)
             {
                 int count = slotSnapshot.Count;
-                for (int k = 0; k < count; k++)
+                for (int pIdx = 0; pIdx < macroPool.Length; pIdx++)
                 {
-                    int idx = (macroRoundRobinCursor + k) % count;
-                    int sl = slotSnapshot[idx];
-                    if (!executors.TryGetValue(sl, out GuildPathExecutor exec))
-                        continue;
-                    if (!exec.NeedsMacroPlan || exec.YieldedToCombat || exec.Status == NavStatus.Idle || exec.Status == NavStatus.Arrived)
+                    MacroPathfinder mp = macroPool[pIdx];
+                    if (mp.IsBusy)
                         continue;
 
-                    Player body = Main.player[sl];
-                    if (body == null || !body.active || body.dead)
-                        continue;
+                    for (int k = 0; k < count; k++)
+                    {
+                        int idx = (macroRoundRobinCursor + k) % count;
+                        int sl = slotSnapshot[idx];
+                        if (IsSlotInMacroPool(sl))
+                            continue;
+                        if (!executors.TryGetValue(sl, out GuildPathExecutor exec))
+                            continue;
+                        if (!exec.NeedsMacroPlan || exec.YieldedToCombat || exec.Status == NavStatus.Idle || exec.Status == NavStatus.Arrived)
+                            continue;
 
-                    int startTx = Math.Clamp((int)(body.Center.X / 16f), 46, Main.maxTilesX - 47);
-                    int startTy = Math.Clamp((int)((body.Bottom.Y - 2f) / 16f), 46, Main.maxTilesY - 47);
-                    bool allowPylons = !FastBrainRoamAndRally.IsBossCombatActive() && !NPC.AnyDanger(false, false);
+                        Player body = Main.player[sl];
+                        if (body == null || !body.active || body.dead)
+                            continue;
 
-                    macroPathfinder.BeginSearch(
-                        sl,
-                        startTx,
-                        startTy,
-                        exec.TargetTileX,
-                        exec.TargetTileY,
-                        ref exec.Profile,
-                        allowPylons,
-                        exec.MacroBlacklist,
-                        exec.MacroBlacklistCount);
+                        int startTx = Math.Clamp((int)((body.Center.X - 8f) / 16f), 46, Main.maxTilesX - 47);
+                        int startTy = Math.Clamp((int)((body.Bottom.Y - 2f) / 16f), 46, Main.maxTilesY - 47);
+                        bool allowPylons = !FastBrainRoamAndRally.IsBossCombatActive() && !NPC.AnyDanger(false, false);
 
-                    macroRoundRobinCursor = (idx + 1) % count;
-                    break;
+                        mp.BeginSearch(
+                            sl,
+                            startTx,
+                            startTy,
+                            exec.TargetTileX,
+                            exec.TargetTileY,
+                            ref exec.Profile,
+                            allowPylons,
+                            exec.MacroBlacklist,
+                            exec.MacroBlacklistCount);
+
+                        macroRoundRobinCursor = (idx + 1) % count;
+                        break;
+                    }
                 }
             }
 
-            if (macroPathfinder.IsBusy)
+            int busyCount = 0;
+            for (int pIdx = 0; pIdx < macroPool.Length; pIdx++)
             {
-                MacroSearchStatus st = macroPathfinder.Step(MacroBudgetPerTick);
-                int owner = macroPathfinder.ActiveOwnerSlot;
+                if (macroPool[pIdx].IsBusy)
+                    busyCount++;
+            }
+            if (busyCount == 0)
+                return;
+
+            long macroDeadline = Stopwatch.GetTimestamp() + (long)(MacroWallClockBudgetMs * Stopwatch.Frequency / 1000.0);
+            int perBudget = Math.Max(24, MacroBudgetPerTick / busyCount);
+            for (int pIdx = 0; pIdx < macroPool.Length; pIdx++)
+            {
+                if (pIdx > 0 && Stopwatch.GetTimestamp() >= macroDeadline)
+                    break;
+                MacroPathfinder mp = macroPool[pIdx];
+                if (!mp.IsBusy)
+                    continue;
+
+                int owner = mp.ActiveOwnerSlot;
+                MacroSearchStatus st = mp.Step(perBudget);
                 if (st == MacroSearchStatus.Found)
                 {
                     if (executors.TryGetValue(owner, out GuildPathExecutor exec))
                     {
-                        int len = macroPathfinder.ExtractPath(
+                        int len = mp.ExtractPath(
                             exec.MacroPath,
                             exec.MacroPortalX,
                             exec.MacroPortalY,
                             GuildPathExecutor.MaxMacroPath);
                         exec.OnMacroPathReady(
                             len,
-                            macroPathfinder.UsedStartTeleportItem,
-                            macroPathfinder.StartTeleportItemKind);
+                            mp.UsedStartTeleportItem,
+                            mp.StartTeleportItemKind);
                     }
                 }
                 else if (st == MacroSearchStatus.Unreachable)
@@ -446,6 +516,16 @@ namespace CalamityGuildAI14
                         exec.OnMacroUnreachable();
                 }
             }
+        }
+
+        private bool IsSlotInMacroPool(int slotIndex)
+        {
+            for (int i = 0; i < macroPool.Length; i++)
+            {
+                if (macroPool[i].IsBusy && macroPool[i].ActiveOwnerSlot == slotIndex)
+                    return true;
+            }
+            return false;
         }
 
         private void StepMicroPool(int nowTick)
@@ -517,7 +597,7 @@ namespace CalamityGuildAI14
                 }
             }
 
-            // Enforce hard combined budget of max 250 Micro expansions across all pooled searchers!
+            // Enforce hard combined wall-clock deadline (0.55 ms/tick) + expansion cap for locked 60 TPS!
             int busyCount = 0;
             for (int pIdx = 0; pIdx < microPool.Length; pIdx++)
             {
@@ -527,15 +607,18 @@ namespace CalamityGuildAI14
             if (busyCount == 0)
                 return;
 
+            long microDeadline = Stopwatch.GetTimestamp() + (long)(MicroWallClockBudgetMs * Stopwatch.Frequency / 1000.0);
             int perSearcherBudget = MicroBudgetPerTick / busyCount;
             for (int pIdx = 0; pIdx < microPool.Length; pIdx++)
             {
+                if (pIdx > 0 && Stopwatch.GetTimestamp() >= microDeadline)
+                    break;
                 MicroPathfinder mp = microPool[pIdx];
                 if (!mp.IsBusy)
                     continue;
 
                 int owner = mp.ActiveOwnerSlot;
-                MicroSearchStatus st = mp.Step(perSearcherBudget);
+                MicroSearchStatus st = mp.Step(perSearcherBudget, microDeadline);
                 if (st == MicroSearchStatus.Found || st == MicroSearchStatus.PartialBest)
                 {
                     if (executors.TryGetValue(owner, out GuildPathExecutor exec))
@@ -568,7 +651,8 @@ namespace CalamityGuildAI14
 
         private void CancelAllSearches()
         {
-            macroPathfinder.Cancel();
+            for (int i = 0; i < macroPool.Length; i++)
+                macroPool[i].Cancel();
             for (int i = 0; i < microPool.Length; i++)
                 microPool[i].Cancel();
         }
@@ -686,11 +770,11 @@ namespace CalamityGuildAI14
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI14: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI15: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI14: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI15: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -905,11 +989,11 @@ namespace CalamityGuildAI14
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI14: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI15: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI14: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI15: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 

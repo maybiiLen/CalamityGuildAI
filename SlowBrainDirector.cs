@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -31,6 +31,7 @@ namespace CalamityGuildAI14
         private int gatherTickCounter;
         private int gearTickCounter;
         private int llmTickCounter;
+        private int dupNameCheckTick = 240;
         private int postBossGearCountdown;
         private int nextGatherIdx;
         private int nextGearIdx;
@@ -206,6 +207,13 @@ namespace CalamityGuildAI14
                 }
                 lastObservedStage = stage;
 
+                // 0. Automatic vanity-safe duplicate Phantom name deduper (fixes wrapped phantom:7/8 -> Klein/Lisbeth!)
+                if (++dupNameCheckTick >= 300)
+                {
+                    dupNameCheckTick = 0;
+                    EnsureUniquePhantomNamesVanitySafe(me);
+                }
+
                 // 1. Staggered Magic Storage Auto-Gear, Auto-Smelt, Crystals, Potions & Bag Offload (1 member every 12s)
                 if ((cfg == null || cfg.EnableMagicStorageAutoGear) && ++gearTickCounter >= 720)
                 {
@@ -228,6 +236,72 @@ namespace CalamityGuildAI14
                 {
                     llmTickCounter = 0;
                     TriggerSlowBrainCycle(me, null, false);
+                }
+            }
+            catch { }
+        }
+
+        private static void EnsureUniquePhantomNamesVanitySafe(Player owner)
+        {
+            try
+            {
+                var members = CompanionBridge.GetAllActiveMembers(owner);
+                if (members.Count < 8)
+                    return;
+
+                var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string[] fallbackSaoNames = new string[] { "Klein", "Lisbeth", "Agil", "Sachi", "Ronie", "Tiese" };
+
+                for (int i = 0; i < members.Count; i++)
+                {
+                    GuildMember m = members[i];
+                    if (m == null || string.IsNullOrWhiteSpace(m.Name))
+                        continue;
+
+                    if (seenNames.Add(m.Name))
+                        continue;
+
+                    // Duplicate name found on a later Phantom slot! Rename cleanly WITHOUT touching vanity!
+                    if (m.IsTerramate)
+                        continue;
+
+                    string chosen = null;
+                    if (string.Equals(m.StableId, "phantom:7", StringComparison.OrdinalIgnoreCase) && !seenNames.Contains("Klein"))
+                        chosen = "Klein";
+                    else if (string.Equals(m.StableId, "phantom:8", StringComparison.OrdinalIgnoreCase) && !seenNames.Contains("Lisbeth"))
+                        chosen = "Lisbeth";
+                    else
+                    {
+                        for (int k = 0; k < fallbackSaoNames.Length; k++)
+                        {
+                            if (!seenNames.Contains(fallbackSaoNames[k]))
+                            {
+                                chosen = fallbackSaoNames[k];
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(chosen) && CompanionBridge.RenameMember(m, chosen))
+                    {
+                        seenNames.Add(chosen);
+                        MemberRecord rec = GuildWorldData.Instance?.GetOrCreate(m);
+                        if (rec != null)
+                        {
+                            if (chosen == "Klein")
+                            {
+                                rec.Class = GuildClass.Melee;
+                                rec.Archetype = GuildArchetype.SylphBruiser;
+                                rec.HobbyId = "fortifier";
+                            }
+                            else if (chosen == "Lisbeth")
+                            {
+                                rec.Class = GuildClass.Mage;
+                                rec.Archetype = GuildArchetype.BattleMage;
+                                rec.HobbyId = "architect";
+                            }
+                        }
+                    }
                 }
             }
             catch { }

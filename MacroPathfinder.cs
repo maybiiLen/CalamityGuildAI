@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public sealed class MacroPathfinder
     {
@@ -231,7 +231,7 @@ namespace CalamityGuildAI14
 
             int expansions = 0;
             int chunksBuiltThisStep = 0;
-            const int MaxChunksBuiltPerStep = 4;
+            const int MaxChunksBuiltPerStep = 14;
             ushort closedGen = (ushort)(currentGen + 1);
 
             while (heapSize > 0 && expansions < maxExpansions)

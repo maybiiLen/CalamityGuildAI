@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI14
+namespace CalamityGuildAI15
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -24,7 +24,7 @@ namespace CalamityGuildAI14
         private const int MinDistFromBaseTiles = 125;
         private const int MinDistFromPlayerTiles = 45;
         private const int SafetyPaddingTiles = 6;
-        private const int BuilderReachTiles = 16;
+        private const int BuilderReachTiles = 32;
         private const int TicksPerBuildAction = 8;    // ~7.5 tiles/sec crisp brick-by-brick pace for detailed architecture
         private const int TicksPerUtilityAction = 3;  // ~20 tiles/sec crisp pace for long arenas, hellbridges & hellevators
         private const int TransitStallMaxTicks = 3600; // 60s anti-stuck watchdog so builders never hang at 0%
