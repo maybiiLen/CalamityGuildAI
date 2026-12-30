@@ -206,24 +206,14 @@ namespace CalamityGuildAI12
                     me.inventory[potSlot].TurnToAir();
             }
 
-            Vector2 safePos = WorldBiomeLocator.FindSafeTeleportPos(target);
             Main.mapFullscreen = false;
-            me.Teleport(safePos, TeleportationStyleID.TeleportationPotion);
-            me.velocity = Vector2.Zero;
-            me.fallStart = (int)(me.position.Y / 16f);
-            SoundEngine.PlaySound(SoundID.Item6, me.Center);
-
-            for (int d = 0; d < 24; d++)
-            {
-                Dust dust = Dust.NewDustDirect(me.position, me.width, me.height, DustID.MagicMirror, 0f, 0f, 120, default(Color), 1.4f);
-                dust.noGravity = true;
-                dust.velocity *= 2.0f;
-            }
-
             string goal = SlowBrainDirector.Instance != null ? SlowBrainDirector.Instance.GetGoalDisplayName("", target.name) : "Exploring";
-            Main.NewText("[Guild] Wormholed to " + target.name + " (" + goal + ")!", WormholeChatColor);
-            lastTeleportTick = Main.GameUpdateCount;
-            return true;
+            if (GuildWormholeSystem.WormholeToPlayer(me, target, goal, true))
+            {
+                lastTeleportTick = Main.GameUpdateCount;
+                return true;
+            }
+            return false;
         }
 
         public override void Draw(ref MapOverlayDrawContext context, ref string text)

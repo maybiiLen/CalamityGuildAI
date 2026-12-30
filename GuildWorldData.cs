@@ -180,16 +180,16 @@ namespace CalamityGuildAI12
         public static GuildClass InferDefaultSaoClass(string name, string stableId = "")
         {
             string n = (name ?? "").Trim().ToLowerInvariant();
-            if (n.StartsWith("asuna") || n == "eugeo") return GuildClass.Mage;
-            if (n == "leafa" || n == "bew" || n == "klein" || n == "agil") return GuildClass.Melee;
+            if (n.StartsWith("asuna") || n == "eugeo" || n == "lisbeth" || n == "bunny") return GuildClass.Mage;
+            if (n == "leafa" || n == "bew" || n == "klein" || n == "fizban" || n == "agil") return GuildClass.Melee;
             if (n == "sinon" || n == "alice") return GuildClass.Ranger;
             if (n == "yuuki" || n == "argo" || n == "petra") return GuildClass.Rogue;
             if (n == "silica" || n == "yui") return GuildClass.Summoner;
 
-            if (stableId == "tmate:0" || stableId == "tmate:1") return GuildClass.Mage;
+            if (stableId == "tmate:0" || stableId == "tmate:1" || stableId == "phantom:8") return GuildClass.Mage;
             if (stableId == "phantom:0" || stableId == "phantom:1") return GuildClass.Ranger;
             if (stableId == "phantom:2" || stableId == "phantom:6") return GuildClass.Rogue;
-            if (stableId == "phantom:5") return GuildClass.Melee;
+            if (stableId == "phantom:5" || stableId == "phantom:7") return GuildClass.Melee;
             return GuildClass.Summoner;
         }
 
@@ -197,13 +197,13 @@ namespace CalamityGuildAI12
         {
             string n = (name ?? "").Trim().ToLowerInvariant();
             if (n.StartsWith("asuna") || stableId == "tmate:0") return GuildArchetype.BurstCaster;
-            if (n == "eugeo" || stableId == "tmate:1") return GuildArchetype.BattleMage;
+            if (n == "eugeo" || n == "lisbeth" || n == "bunny" || stableId == "tmate:1" || stableId == "phantom:8") return GuildArchetype.BattleMage;
             if (n == "alice" || stableId == "phantom:0") return GuildArchetype.BowKnight;
             if (n == "sinon" || stableId == "phantom:1") return GuildArchetype.GunSniper;
             if (n == "yuuki" || stableId == "phantom:2") return GuildArchetype.SpeedRogue;
             if (n == "silica" || stableId == "phantom:3") return GuildArchetype.SwarmSummoner;
             if (n == "yui" || stableId == "phantom:4") return GuildArchetype.TacticalSummoner;
-            if (n == "leafa" || n == "bew" || stableId == "phantom:5") return GuildArchetype.SylphBruiser;
+            if (n == "leafa" || n == "bew" || n == "klein" || n == "fizban" || stableId == "phantom:5" || stableId == "phantom:7") return GuildArchetype.SylphBruiser;
             if (n == "argo" || n == "petra" || stableId == "phantom:6") return GuildArchetype.StealthRogue;
 
             switch (cls)
@@ -247,6 +247,8 @@ namespace CalamityGuildAI12
             if (n == "yui" || stableId == "phantom:4") return "shimmer_analyst";
             if (n == "leafa" || n == "bew" || stableId == "phantom:5") return "storage_miner";
             if (n == "argo" || n == "petra" || stableId == "phantom:6") return "aether_scout";
+            if (n == "klein" || n == "fizban" || stableId == "phantom:7") return "fortifier";
+            if (n == "lisbeth" || n == "bunny" || stableId == "phantom:8") return "architect";
             return "explorer";
         }
 

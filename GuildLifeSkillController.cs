@@ -555,12 +555,16 @@ namespace CalamityGuildAI12
                     shim.QueueScoutShimmer("");
             }
 
-            // 2. Living World Builder (Asuna / Alice / Silica)
+            // 2. Living World Builders (up to 3 concurrent builders: Asuna, Alice, Lisbeth, Klein, Argo, Leafa!)
             if (cfg == null || cfg.EnableLivingWorldBuilder)
             {
                 GuildArchitectSystem arch = GuildArchitectSystem.Instance;
-                if (arch != null && !arch.HasActiveProject)
-                    arch.TryStartNextAutoBuild(owner);
+                if (arch != null && arch.CanAcceptMoreProjects)
+                {
+                    bool queued = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.TryQueueNextIdleWorldBuild(owner);
+                    if (!queued && arch.CanAcceptMoreProjects)
+                        arch.TryStartNextAutoBuild(owner);
+                }
             }
 
             // 3. Guild Fishing Rotation (Eugeo & Silica, prioritizing lowest potion-fish stock in Magic Storage!)

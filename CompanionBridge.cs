@@ -441,6 +441,8 @@ namespace CalamityGuildAI12
             catch { }
         }
 
+        private static readonly HashSet<string> AccessoriesUnhiddenOnce = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         public static void EnsureAccessoriesVisible(GuildMember m)
         {
             EnsureResolved();
@@ -448,8 +450,10 @@ namespace CalamityGuildAI12
                 return;
             try
             {
+                // Run only once per companion so manual user [Hide] clicks (e.g. protecting expensive anime vanity!) are NEVER overwritten!
+                bool firstPass = !string.IsNullOrEmpty(m.StableId) && AccessoriesUnhiddenOnce.Add(m.StableId);
                 bool changed = false;
-                if (!m.IsTerramate && m.RawProfile != null && moreHiddenAccField != null)
+                if (firstPass && !m.IsTerramate && m.RawProfile != null && moreHiddenAccField != null)
                 {
                     int curMask = (int)moreHiddenAccField.GetValue(m.RawProfile);
                     if (curMask != 0)
@@ -460,7 +464,7 @@ namespace CalamityGuildAI12
                 }
                 if (m.Body != null)
                 {
-                    if (m.Body.hideVisibleAccessory != null)
+                    if (firstPass && m.Body.hideVisibleAccessory != null)
                     {
                         for (int i = 0; i < m.Body.hideVisibleAccessory.Length; i++)
                         {
@@ -468,6 +472,7 @@ namespace CalamityGuildAI12
                                 m.Body.hideVisibleAccessory[i] = false;
                         }
                     }
+                    // Always keep Pets / Light Pets / Mounts / Hooks visible (never clashes with armor vanity!)
                     for (int i = 0; i < 5; i++)
                         m.Body.hideMisc[i] = false;
                 }
@@ -846,8 +851,6 @@ namespace CalamityGuildAI12
                     {
                         old = acc[rawSlotIndex];
                         acc[rawSlotIndex] = newItem;
-                        if (moreHiddenAccField != null)
-                            moreHiddenAccField.SetValue(m.RawProfile, 0);
                         SyncPhantomEquipment(m);
                     }
                 }
@@ -1952,7 +1955,7 @@ namespace CalamityGuildAI12
         private static int GetMaxRaidPhantoms()
         {
             var cfg = GuildAIConfig.Instance;
-            return cfg != null ? Math.Clamp(cfg.MaxRaidPhantoms, 4, 10) : 7;
+            return cfg != null ? Math.Clamp(cfg.MaxRaidPhantoms, 4, 12) : 9;
         }
 
         private static bool DetourIsReservedSlot(OrigIsReservedSlot orig, int slot)

@@ -2200,6 +2200,73 @@ namespace CalamityGuildAI12
                 int n = FastBrainRoamAndRally.Instance != null ? FastBrainRoamAndRally.Instance.SetAllFollowing(me) : 0;
                 Main.NewText("[Guild] Recalled " + n + " guildmates to combat-follow Kirito!", new Color(135, 225, 255));
             }
+            else if (sub == "nav" || sub == "path" || sub == "dijkstra")
+            {
+                var members = CompanionBridge.GetAllActiveMembers(me);
+                bool useDijk = GuildAIConfig.Instance == null || (GuildAIConfig.Instance.EnableDijkstraTraversal && !GuildAIConfig.Instance.AllowLegacyGhostTraversal);
+                Main.NewText("[Nav] HPA*/Dijkstra Engine: " + (useDijk ? "ON (Zero-Ghosting Real Physics)" : "OFF (Legacy Ghost)"), new Color(135, 225, 255));
+                for (int i = 0; i < members.Count; i++)
+                {
+                    GuildMember m = members[i];
+                    NavTelemetrySnapshot t = GuildPathScheduler.GetTelemetry(m.SlotIndex);
+                    Main.NewText("  " + m.Name + ": " + t.Status + " | " + t.CurrentAction + " -> (" + t.TargetX + "," + t.TargetY + ") | M:" + t.MacroStepsRemaining + " m:" + t.MicroStepsRemaining + " | stuck:" + t.StuckTier + " pylons:" + t.PylonHops + " mined:" + t.TilesMined + " placed:" + t.AidsPlaced, new Color(195, 235, 255));
+                }
+            }
+            else if (sub == "renovate" || sub == "guildhall" || sub == "base")
+            {
+                bool a = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueUpgradedSpawnArena(me, "Alice");
+                bool b = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildSaoGuildHall(me, "Asuna");
+                Main.NewText("[Architect] Base Overhaul queued! Spawn Arena=" + (a ? "Queued" : "Busy/Done") + ", SAO Guild Hall=" + (b ? "Queued" : "Busy/Done") + " (Magic Storage 12-tile shield active!).", new Color(165, 235, 195));
+            }
+            else if (sub == "demolish" || sub == "cleanboxes")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueDemolishStarterBoxes(me, "Asuna");
+                Main.NewText("[Architect] Safe Starter Box Demolition: " + (ok ? "Queued (12-tile Magic Storage & Chest shield active!)" : "Skipped (busy or nothing to clear)."), new Color(165, 235, 195));
+            }
+            else if (sub == "sky" || sub == "skyhouse")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildSkyHouse(me, "");
+                Main.NewText("[Architect] Floating Sky Sanctuary: " + (ok ? "Queued!" : "Skipped (busy or already built)."), new Color(165, 235, 195));
+            }
+            else if (sub == "junglearena")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildJungleArena(me, "");
+                Main.NewText("[Architect] Underground Jungle Boss Arena: " + (ok ? "Queued!" : "Skipped (busy or already built)."), new Color(165, 235, 195));
+            }
+            else if (sub == "hellevator")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildBaseHellevator(me, "");
+                Main.NewText("[Architect] Base Hellevator: " + (ok ? "Queued!" : "Skipped (busy or already built)."), new Color(165, 235, 195));
+            }
+            else if (sub == "photo" || sub == "snap" || sub == "album")
+            {
+                string cap = args.Length >= 2 ? string.Join(" ", args, 1, args.Length - 1) : "";
+                bool ok = GuildPhotographerSystem.Instance != null && GuildPhotographerSystem.Instance.SnapAroundPlayerOrSpectated(me, cap);
+                Main.NewText(ok ? "[Photo] Snapping high-res album shot -> CalamityGuildBridge\\Album\\..." : "[Photo] Camera busy, try again in a second!", new Color(255, 215, 245));
+            }
+            else if (sub == "trophyhall" || sub == "museum" || sub == "relics")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildTrophyHall(me, "");
+                if (!ok && GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.TrophyHallBuilt)
+                {
+                    int m = GuildBaseRenovator.Instance.CurateTrophyHallFromStorage(me);
+                    Main.NewText("[Museum] Grand Trophy Hall already built — mounted " + m + " new Boss Relics/Trophies from Magic Storage!", new Color(255, 225, 140));
+                }
+                else
+                {
+                    Main.NewText("[Museum] Grand Boss Relic & Trophy Hall: " + (ok ? "Queued!" : "Builders busy — will auto-queue next!"), new Color(165, 235, 195));
+                }
+            }
+            else if (sub == "shimmertown" || sub == "aethertown")
+            {
+                bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildShimmerCavernTown(me, "");
+                Main.NewText("[Architect] Aether Shimmer Cavern Pylon Town: " + (ok ? "Queued right beside the Shimmer Pool!" : "Skipped (Aether not found or builders busy)."), new Color(175, 220, 255));
+            }
+            else if (sub == "greenhouse")
+            {
+                bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildHerbGreenhouse(me, "");
+                Main.NewText("[Architect] Glass Herb Greenhouse: " + (ok ? "Queued!" : "Skipped (busy or already built)."), new Color(165, 235, 195));
+            }
             else if (sub == "tp" || sub == "warp" || sub == "wormhole")
             {
                 if (args.Length < 2)

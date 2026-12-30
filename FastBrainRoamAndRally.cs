@@ -1304,6 +1304,7 @@ namespace CalamityGuildAI12
         private void UpdateWholeWorldExpeditions(Player owner)
         {
             var cfg = GuildAIConfig.Instance;
+            bool useDijkstra = (cfg == null || cfg.EnableDijkstraTraversal) && (cfg == null || !cfg.AllowLegacyGhostTraversal);
             int rawSpeed = LiveSpeedOverride > 0 ? LiveSpeedOverride : (cfg != null ? cfg.ExpeditionSpeed : 30);
             float tilesPerSec = Math.Clamp(rawSpeed, 8, 80);
             float pxPerTick = (tilesPerSec * 16f) / 60f;
@@ -1313,7 +1314,10 @@ namespace CalamityGuildAI12
             {
                 int sl = kv.Key;
                 if (sl < 0 || sl >= Main.maxPlayers || Main.player[sl] == null || !Main.player[sl].active || Main.player[sl].dead)
+                {
                     kv.Value.HasTrackedPos = false;
+                    GuildPathScheduler.ClearTarget(sl);
+                }
             }
 
             var members = CompanionBridge.GetAllActiveMembers(owner);
@@ -1327,6 +1331,7 @@ namespace CalamityGuildAI12
                 {
                     if (expeditions.TryGetValue(m.SlotIndex, out ExpeditionState deadSt))
                         deadSt.HasTrackedPos = false;
+                    GuildPathScheduler.ClearTarget(m.SlotIndex);
                     continue;
                 }
 
@@ -1334,6 +1339,7 @@ namespace CalamityGuildAI12
                 {
                     if (expeditions.TryGetValue(m.SlotIndex, out ExpeditionState idleSt))
                         idleSt.HasTrackedPos = false;
+                    GuildPathScheduler.ClearTarget(m.SlotIndex);
                     continue;
                 }
 
@@ -1353,11 +1359,18 @@ namespace CalamityGuildAI12
                     {
                         st.TargetPos = lifeTarget;
                         st.Arrived = true;
-                        p.velocity = Vector2.Zero;
-                        p.fallStart = (int)(p.position.Y / 16f);
-                        p.breath = p.breathMax;
-                        st.TrackedPos = p.position;
-                        st.HasTrackedPos = true;
+                        if (useDijkstra)
+                        {
+                            GuildPathScheduler.ClearTarget(m.SlotIndex);
+                        }
+                        else
+                        {
+                            p.velocity = Vector2.Zero;
+                            p.fallStart = (int)(p.position.Y / 16f);
+                            p.breath = p.breathMax;
+                            st.TrackedPos = p.position;
+                            st.HasTrackedPos = true;
+                        }
                         continue;
                     }
                     st.TargetPos = lifeTarget;
@@ -1382,6 +1395,49 @@ namespace CalamityGuildAI12
                     st.Arrived = false;
                     st.DwellTicks = 0;
                     st.RetargetTicks = Main.rand.Next(2400, 3800);
+                }
+
+                // === v5.0 TRUE NON-GHOSTING HPA* / DIJKSTRA REAL-PHYSICS TRAVERSAL ===
+                if (useDijkstra)
+                {
+                    st.HasTrackedPos = false;
+                    string tag = onLifeSkill ? "life_skill" : goalId;
+                    GuildPathScheduler.RequestMoveTo(m, st.TargetPos, tag, onLifeSkill);
+
+                    NavStatus navSt = GuildPathScheduler.GetStatus(m.SlotIndex);
+                    float curDist = Vector2.Distance(p.Center, st.TargetPos);
+                    float dijkstraArrive = onLifeSkill ? (5f * 16f) : (24f * 16f);
+
+                    if (navSt == NavStatus.Arrived || curDist <= dijkstraArrive)
+                    {
+                        st.Arrived = true;
+                        if (!onLifeSkill)
+                        {
+                            st.DwellTicks++;
+                            if (st.DwellTicks >= 420)
+                            {
+                                st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, p.Center, m.SlotIndex);
+                                st.DwellTicks = 0;
+                                st.Arrived = false;
+                                st.RetargetTicks = Main.rand.Next(2400, 3800);
+                                GuildPathScheduler.RequestMoveTo(m, st.TargetPos, tag, false);
+                            }
+                        }
+                    }
+                    else if (navSt == NavStatus.Unreachable && !onLifeSkill)
+                    {
+                        // Pick a fresh reachable waypoint in the target biome cleanly!
+                        st.TargetPos = WorldBiomeLocator.PickWaypointForGoal(goalId, p.Center, m.SlotIndex);
+                        st.DwellTicks = 0;
+                        st.Arrived = false;
+                        st.RetargetTicks = Main.rand.Next(1800, 3000);
+                        GuildPathScheduler.RequestMoveTo(m, st.TargetPos, tag, false);
+                    }
+                    else
+                    {
+                        st.Arrived = false;
+                    }
+                    continue;
                 }
 
                 float distToOwner = Vector2.Distance(owner.Center, p.Center);
@@ -1668,6 +1724,8 @@ namespace CalamityGuildAI12
                             if (GuildWorldData.Instance != null)
                                 GuildWorldData.Instance.BossKills++;
                             SlowBrainDirector.Instance?.OnTrueBossVictory(me, GuildBossTracker.LastKilledBossName);
+                            Player photoFocus = GetBossRallyAnchor(me);
+                            GuildPhotographerSystem.Instance?.OnBossVictory(GuildBossTracker.LastKilledBossName, photoFocus != null ? photoFocus.Center : me.Center);
                         }
                         GuildBossTracker.BossKilledThisEncounter = false;
                         ClearAiSummonedBoss();
@@ -1954,23 +2012,14 @@ namespace CalamityGuildAI12
             {
                 if (!CompanionBridge.IsActiveCompanion(i, out Player p) || p.dead)
                     continue;
+                GuildPathScheduler.ClearTarget(i);
                 if (p.whoAmI == anchor.whoAmI)
                     continue;
 
                 if (!isBoss || Vector2.Distance(anchor.Center, p.Center) > RallyThreshold)
                 {
-                    Vector2 offset = new Vector2((ralliedCount % 2 == 0 ? 1 : -1) * (24 + (ralliedCount / 2) * 20), -8f);
-                    p.Teleport(anchor.position + offset, 1);
-                    p.velocity = Vector2.Zero;
-                    p.fallStart = (int)(p.position.Y / 16f);
-
-                    for (int d = 0; d < 14; d++)
-                    {
-                        Dust dust = Dust.NewDustDirect(p.position, p.width, p.height, DustID.RedTorch, 0f, 0f, 100, default(Color), 1.4f);
-                        dust.noGravity = true;
-                        dust.velocity *= 1.8f;
-                    }
-                    ralliedCount++;
+                    if (GuildWormholeSystem.WormholeToPlayer(p, anchor, isBoss ? "Boss Fight" : "Rally", false))
+                        ralliedCount++;
                 }
             }
 
@@ -1980,9 +2029,9 @@ namespace CalamityGuildAI12
                 string targetLabel = !string.IsNullOrWhiteSpace(anchor.name) ? anchor.name : "the summoner";
                 string msg = isBoss
                     ? (IsAiSummonedBossActive
-                        ? "[Guild] AI Farm Boss engaged! Warped the SAO squad to " + targetLabel + " (you're safe at base)!"
-                        : "[Guild] Boss detected! Warping the SAO raid squad to " + targetLabel + " (Boss Combat Mode)!")
-                    : "[Guild] Rallied " + ralliedCount + " teammates to " + targetLabel + "!";
+                        ? "[Wormhole] AI Farm Boss engaged! Squad wormholed to " + targetLabel + " (you're safe at base)!"
+                        : "[Wormhole] Boss detected! Squad wormholed to " + targetLabel + " (Boss Combat Mode)!")
+                    : "[Wormhole] Rallied " + ralliedCount + " teammates to " + targetLabel + "!";
                 Main.NewText(msg, RallyColor);
             }
         }

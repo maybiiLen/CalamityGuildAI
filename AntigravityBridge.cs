@@ -328,8 +328,64 @@ namespace CalamityGuildAI12
                 }
                 if (type == "build_arena")
                 {
-                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildArena(owner, assignee);
-                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Surface Boss Arena");
+                    bool ok = (GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueUpgradedSpawnArena(owner, assignee))
+                              || (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildArena(owner, assignee));
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Upgraded 220-tile 4-tier Spawn Boss Arena");
+                    return ok;
+                }
+                if (type == "renovate_base" || type == "guild_hall")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildSaoGuildHall(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "SAO Guild Hall");
+                    return ok;
+                }
+                if (type == "demolish_boxes")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueDemolishStarterBoxes(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Safe Starter Box Demolition");
+                    return ok;
+                }
+                if (type == "build_hellevator")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildBaseHellevator(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Base-to-Hell Hellevator");
+                    return ok;
+                }
+                if (type == "build_greenhouse")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildHerbGreenhouse(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Glass Herb Greenhouse");
+                    return ok;
+                }
+                if (type == "build_skyhouse")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildSkyHouse(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Floating Sky Sanctuary");
+                    return ok;
+                }
+                if (type == "build_jungle_arena")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildJungleArena(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Underground Jungle Boss Arena");
+                    return ok;
+                }
+                if (type == "build_trophy_hall")
+                {
+                    bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildTrophyHall(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Boss Relic & Trophy Hall");
+                    return ok;
+                }
+                if (type == "build_shimmer_town")
+                {
+                    bool ok = GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.QueueBuildShimmerCavernTown(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Aether Shimmer Cavern Pylon Town");
+                    return ok;
+                }
+                if (type == "take_photo")
+                {
+                    string cap = dir.TryGetProperty("caption", out JsonElement cEl) ? (cEl.GetString() ?? "") : "";
+                    bool ok = GuildPhotographerSystem.Instance != null && GuildPhotographerSystem.Instance.SnapAroundPlayerOrSpectated(owner, cap);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "completed" : "busy", "Album Photo: " + cap);
                     return ok;
                 }
                 if (type == "scout_shimmer")
@@ -544,7 +600,8 @@ namespace CalamityGuildAI12
                         crafted = rec != null ? rec.ItemsCrafted : 0,
                         fishCaught = rec != null ? rec.FishCaught : 0,
                         cratesCaught = rec != null ? rec.CratesCaught : 0,
-                        tilesBuilt = rec != null ? rec.TilesBuilt : 0
+                        tilesBuilt = rec != null ? rec.TilesBuilt : 0,
+                        nav = BuildMemberNavDto(m.SlotIndex)
                     });
                 }
 
@@ -632,7 +689,7 @@ namespace CalamityGuildAI12
 
                 var payload = new
                 {
-                    schemaVersion = 4,
+                    schemaVersion = 5,
                     timestampUtc = DateTime.UtcNow.ToString("o"),
                     modVersion = (Mod != null && Mod.Version != null) ? Mod.Version.ToString() : "4.0.0",
                     worldName = Main.worldName,
@@ -747,6 +804,25 @@ namespace CalamityGuildAI12
             {
                 exportInFlight = false;
             }
+        }
+
+        private static object BuildMemberNavDto(int slotIndex)
+        {
+            NavTelemetrySnapshot t = GuildPathScheduler.GetTelemetry(slotIndex);
+            return new
+            {
+                status = t.Status.ToString(),
+                action = t.CurrentAction.ToString(),
+                targetX = t.TargetX,
+                targetY = t.TargetY,
+                macroRem = t.MacroStepsRemaining,
+                microRem = t.MicroStepsRemaining,
+                stuckTier = t.StuckTier,
+                pylonHops = t.PylonHops,
+                recalls = t.MirrorRecalls,
+                tilesMined = t.TilesMined,
+                aidsPlaced = t.AidsPlaced
+            };
         }
 
         private static string FormatItemWithPrefix(Item it)

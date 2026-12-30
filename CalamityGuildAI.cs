@@ -24,6 +24,12 @@ namespace CalamityGuildAI12
         [DefaultValue(true)]
         public bool WholeWorldRoam;
 
+        [DefaultValue(true)]
+        public bool EnableDijkstraTraversal;
+
+        [DefaultValue(false)]
+        public bool AllowLegacyGhostTraversal;
+
         [Range(8, 80)]
         [DefaultValue(30)]
         [Slider]
@@ -51,8 +57,8 @@ namespace CalamityGuildAI12
         [DefaultValue(true)]
         public bool FreePhantomRaidSlots;
 
-        [Range(4, 10)]
-        [DefaultValue(7)]
+        [Range(4, 12)]
+        [DefaultValue(9)]
         [Slider]
         public int MaxRaidPhantoms;
 

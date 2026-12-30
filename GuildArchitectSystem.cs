@@ -18,13 +18,15 @@ namespace CalamityGuildAI12
         public static GuildArchitectSystem Instance { get; private set; }
 
         private const int CottageWidth = 29;          // 1 (wall) + 10 (Room1) + 1 (divider) + 10 (Room2) + 1 (wall) + 6 (Pylon Porch)
-        private const int CottageHeight3Room = 19;    // dy = -18 .. 0
-        private const int CottageHeight2Room = 12;    // dy = -11 .. 0
+        private const int CottageHeight3Room = 22;    // dy = -21 .. 0 (tall Nordic A-Frame & Pagoda peaks fit inside safety box!)
+        private const int CottageHeight2Room = 15;    // dy = -14 .. 0
+        public const int MaxConcurrentProjects = 3;
         private const int MinDistFromBaseTiles = 125;
         private const int MinDistFromPlayerTiles = 45;
         private const int SafetyPaddingTiles = 6;
         private const int BuilderReachTiles = 16;
-        private const int TicksPerBuildAction = 8;    // ~7.5 tiles/sec crisp brick-by-brick pace (~1 min per 3-room Pylon town)
+        private const int TicksPerBuildAction = 8;    // ~7.5 tiles/sec crisp brick-by-brick pace for detailed architecture
+        private const int TicksPerUtilityAction = 3;  // ~20 tiles/sec crisp pace for long arenas, hellbridges & hellevators
         private const int TransitStallMaxTicks = 3600; // 60s anti-stuck watchdog so builders never hang at 0%
         private const int ArenaWidth = 150;
         private const int ArenaTierSpacing = 14;
@@ -38,7 +40,7 @@ namespace CalamityGuildAI12
             "Cavern", "Snow", "Jungle", "Desert", "Forest", "Ocean", "Hallow", "Mushroom"
         };
 
-        private enum BuildOp
+        internal enum BuildOp
         {
             ClearTile = 0,
             PlaceTile = 1,
@@ -46,10 +48,12 @@ namespace CalamityGuildAI12
             PlaceObject = 3,
             PlaceTorch = 4,
             SlopeTile = 5,
-            PlaceBuffItem = 6
+            PlaceBuffItem = 6,
+            ClearWall = 7,
+            PlaceHoneyLiquid = 8
         }
 
-        private struct BuildAction
+        internal struct BuildAction
         {
             public BuildOp Op;
             public string PhaseName;
@@ -57,7 +61,7 @@ namespace CalamityGuildAI12
             public int Y;
             public int TypeId;
             public int Style;
-            public int Direction; // Chair facing (-1 / 1), Slope value (1 / 2), or Buff ItemID
+            public int Direction; // Chair facing (-1 / 1), Slope value (1..4), or Buff ItemID
         }
 
         private sealed class BiomePalette
@@ -85,7 +89,7 @@ namespace CalamityGuildAI12
         private sealed class ActiveBuildProject
         {
             public string Id = "";
-            public string Kind = ""; // "biome_town", "hellbridge", "surface_arena"
+            public string Kind = ""; // "biome_town", "hellbridge", "surface_arena", "base_renovation", "base_demolish", "spawn_arena", "hellevator", "greenhouse", "sky_house", "jungle_arena"
             public string BiomeKey = "";
             public string Title = "";
             public string AssigneeStableId = "";
@@ -93,13 +97,22 @@ namespace CalamityGuildAI12
             public int AssigneeSlotIndex = -1;
             public int OriginX;
             public int OriginY;
+            public int BoundsMinX;
+            public int BoundsMaxX;
+            public int BoundsMinY;
+            public int BoundsMaxY;
             public int Rooms;
             public bool PlacePylon;
+            public bool AllowNearSpawn;
             public int HellbridgeTargetEndX;
             public List<BuildAction> Actions = new List<BuildAction>();
             public int ActionIndex;
             public int ExecutedActions;
+            public int ActionTickCounter;
+            public int TransitStallTicks;
             public Dictionary<int, int> ReservedBuffItems = new Dictionary<int, int>();
+            public Dictionary<int, int> ReclaimedItems = new Dictionary<int, int>();
+            public Action<Player, string> OnComplete;
         }
 
         private sealed class NpcPrefSpec
@@ -126,25 +139,24 @@ namespace CalamityGuildAI12
             }
         }
 
-        private ActiveBuildProject activeProject;
-        private int actionTickCounter;
-        private int transitStallTicks;
+        private readonly List<ActiveBuildProject> activeProjects = new List<ActiveBuildProject>();
         private int pylonBackfillTick;
         private readonly Dictionary<string, uint> autoFailCooldownUntil = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
-        public bool HasActiveProject => activeProject != null;
-        public string ActiveProjectId => activeProject != null ? activeProject.Id : "";
-        public string ActiveProjectKind => activeProject != null ? activeProject.Kind : "";
-        public string ActiveAssigneeName => activeProject != null ? (activeProject.AssigneeName ?? "") : "";
+        public bool HasActiveProject => activeProjects.Count > 0;
+        public bool CanAcceptMoreProjects => activeProjects.Count < MaxConcurrentProjects;
+        public int ActiveProjectCount => activeProjects.Count;
+        public string ActiveProjectId => activeProjects.Count > 0 ? activeProjects[0].Id : "";
+        public string ActiveProjectKind => activeProjects.Count > 0 ? activeProjects[0].Kind : "";
+        public string ActiveAssigneeName => activeProjects.Count > 0 ? (activeProjects[0].AssigneeName ?? "") : "";
 
         public float ActiveProgressPercent
         {
             get
             {
-                if (activeProject == null || activeProject.Actions.Count <= 0)
+                if (activeProjects.Count == 0)
                     return 0f;
-                float pct = (activeProject.ActionIndex * 100f) / activeProject.Actions.Count;
-                return (float)Math.Round(MathHelper.Clamp(pct, 0f, 100f), 1);
+                return GetProjectProgressPercent(activeProjects[0]);
             }
         }
 
@@ -152,15 +164,68 @@ namespace CalamityGuildAI12
         {
             get
             {
-                if (activeProject == null)
+                if (activeProjects.Count == 0)
                     return "";
-                string phase = "";
-                if (activeProject.ActionIndex >= 0 && activeProject.ActionIndex < activeProject.Actions.Count)
-                    phase = activeProject.Actions[activeProject.ActionIndex].PhaseName;
-                else
-                    phase = "Finalizing";
-                return activeProject.Title + " (" + phase + ", " + ActiveProgressPercent.ToString("0.#") + "%)";
+                if (activeProjects.Count == 1)
+                    return FormatProjectSummary(activeProjects[0], includeAssignee: false);
+
+                var parts = new List<string>(activeProjects.Count);
+                for (int i = 0; i < activeProjects.Count; i++)
+                    parts.Add(FormatProjectSummary(activeProjects[i], includeAssignee: true));
+                return string.Join(" | ", parts);
             }
+        }
+
+        private static float GetProjectProgressPercent(ActiveBuildProject proj)
+        {
+            if (proj == null || proj.Actions == null || proj.Actions.Count <= 0)
+                return 0f;
+            float pct = (proj.ActionIndex * 100f) / proj.Actions.Count;
+            return (float)Math.Round(MathHelper.Clamp(pct, 0f, 100f), 1);
+        }
+
+        private static string FormatProjectSummary(ActiveBuildProject proj, bool includeAssignee)
+        {
+            if (proj == null)
+                return "";
+            string phase = (proj.ActionIndex >= 0 && proj.ActionIndex < proj.Actions.Count)
+                ? proj.Actions[proj.ActionIndex].PhaseName
+                : "Finalizing";
+            string core = proj.Title + " (" + phase + ", " + GetProjectProgressPercent(proj).ToString("0.#") + "%)";
+            if (includeAssignee && !string.IsNullOrWhiteSpace(proj.AssigneeName))
+                return proj.AssigneeName + ": " + core;
+            return core;
+        }
+
+        public bool IsMemberNameBuilding(string memberName)
+        {
+            if (string.IsNullOrWhiteSpace(memberName) || activeProjects.Count == 0)
+                return false;
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                if (string.Equals(activeProjects[i].AssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public bool TryGetMemberProjectSummary(string memberName, out string summary, out int percent)
+        {
+            summary = "";
+            percent = 0;
+            if (string.IsNullOrWhiteSpace(memberName) || activeProjects.Count == 0)
+                return false;
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                ActiveBuildProject p = activeProjects[i];
+                if (string.Equals(p.AssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
+                {
+                    summary = FormatProjectSummary(p, includeAssignee: false);
+                    percent = Convert.ToInt32(GetProjectProgressPercent(p));
+                    return true;
+                }
+            }
+            return false;
         }
 
         public override void Load()
@@ -186,44 +251,138 @@ namespace CalamityGuildAI12
 
         private void ResetState()
         {
-            activeProject = null;
-            actionTickCounter = 0;
-            transitStallTicks = 0;
+            activeProjects.Clear();
             pylonBackfillTick = 300;
             autoFailCooldownUntil.Clear();
         }
 
+        private bool IsSlotAssignedToAnyProject(int slotIndex)
+        {
+            if (slotIndex < 0)
+                return false;
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                if (activeProjects[i].AssigneeSlotIndex == slotIndex)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool IsMemberAssignedToOtherProject(GuildMember m, ActiveBuildProject excludeProj)
+        {
+            if (m == null)
+                return false;
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                ActiveBuildProject p = activeProjects[i];
+                if (p == excludeProj)
+                    continue;
+                if (p.AssigneeSlotIndex >= 0 && p.AssigneeSlotIndex == m.SlotIndex)
+                    return true;
+                if (!string.IsNullOrEmpty(p.AssigneeStableId) && !string.IsNullOrEmpty(m.StableId) &&
+                    string.Equals(p.AssigneeStableId, m.StableId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (!string.IsNullOrEmpty(p.AssigneeName) && !string.IsNullOrEmpty(m.Name) &&
+                    string.Equals(p.AssigneeName, m.Name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public bool HasActiveProjectWithId(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return false;
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                if (string.Equals(activeProjects[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        internal bool OverlapsAnyActiveProject(int minX, int maxX, int minY, int maxY, int pad = 6)
+        {
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                ActiveBuildProject p = activeProjects[i];
+                if (minX <= p.BoundsMaxX + pad && maxX >= p.BoundsMinX - pad &&
+                    minY <= p.BoundsMaxY + pad && maxY >= p.BoundsMinY - pad)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void ComputeActionsBounds(List<BuildAction> actions, int fallbackX, int fallbackY, out int minX, out int maxX, out int minY, out int maxY)
+        {
+            if (actions == null || actions.Count == 0)
+            {
+                minX = fallbackX; maxX = fallbackX;
+                minY = fallbackY; maxY = fallbackY;
+                return;
+            }
+            minX = int.MaxValue; maxX = int.MinValue;
+            minY = int.MaxValue; maxY = int.MinValue;
+            for (int i = 0; i < actions.Count; i++)
+            {
+                BuildAction a = actions[i];
+                if (a.X < minX) minX = a.X;
+                if (a.X > maxX) maxX = a.X;
+                if (a.Y < minY) minY = a.Y;
+                if (a.Y > maxY) maxY = a.Y;
+            }
+        }
+
         public bool IsMemberBuilding(int slotIndex)
         {
-            if (activeProject == null || slotIndex < 0 || slotIndex >= Main.maxPlayers)
+            if (activeProjects.Count == 0 || slotIndex < 0 || slotIndex >= Main.maxPlayers)
                 return false;
             if (FastBrainRoamAndRally.IsBossCombatActive())
                 return false;
-            if (activeProject.AssigneeSlotIndex != slotIndex)
-                return false;
             Player p = Main.player[slotIndex];
-            return p != null && p.active && !p.dead;
+            if (p == null || !p.active || p.dead)
+                return false;
+            return IsSlotAssignedToAnyProject(slotIndex);
         }
 
         public bool TryGetBuildTarget(int slotIndex, out Vector2 worldPos, out bool anchored)
         {
             worldPos = Vector2.Zero;
             anchored = false;
-            if (!IsMemberBuilding(slotIndex))
+            if (activeProjects.Count == 0 || slotIndex < 0 || slotIndex >= Main.maxPlayers)
+                return false;
+            if (FastBrainRoamAndRally.IsBossCombatActive())
+                return false;
+            Player body = Main.player[slotIndex];
+            if (body == null || !body.active || body.dead)
                 return false;
 
-            if (activeProject.ActionIndex >= activeProject.Actions.Count)
+            ActiveBuildProject proj = null;
+            for (int i = 0; i < activeProjects.Count; i++)
             {
-                worldPos = new Vector2((activeProject.OriginX + 12) * 16f, (activeProject.OriginY - 3) * 16f);
+                if (activeProjects[i].AssigneeSlotIndex == slotIndex)
+                {
+                    proj = activeProjects[i];
+                    break;
+                }
+            }
+            if (proj == null)
+                return false;
+
+            if (proj.ActionIndex >= proj.Actions.Count)
+            {
+                worldPos = new Vector2((proj.OriginX + 12) * 16f, (proj.OriginY - 3) * 16f);
                 anchored = true;
                 return true;
             }
 
-            BuildAction act = activeProject.Actions[activeProject.ActionIndex];
+            BuildAction act = proj.Actions[proj.ActionIndex];
             int standX = Math.Clamp(act.X, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
-            // Keep hover target cleanly above lava for Hellbridge builders
+            // Keep hover target cleanly above lava for Hellbridge/Hellevator builders
             Tile atStand = Framing.GetTileSafely(standX, standY);
             if (atStand.LiquidAmount > 40 && atStand.LiquidType == LiquidID.Lava)
                 standY = Math.Max(55, standY - 4);
@@ -231,82 +390,124 @@ namespace CalamityGuildAI12
             Vector2 actionWorld = new Vector2(act.X * 16f + 8f, act.Y * 16f + 8f);
             worldPos = new Vector2(standX * 16f + 8f, standY * 16f);
 
-            Player body = Main.player[slotIndex];
-            if (body != null && body.active)
-                anchored = Vector2.Distance(body.Center, actionWorld) <= BuilderReachTiles * 16f;
-
+            anchored = Vector2.Distance(body.Center, actionWorld) <= BuilderReachTiles * 16f;
             return true;
         }
 
         public void CancelActiveProject()
         {
-            if (activeProject == null)
+            if (activeProjects.Count == 0)
                 return;
 
+            Player owner = Main.LocalPlayer;
+            for (int i = activeProjects.Count - 1; i >= 0; i--)
+                CancelSingleProject(activeProjects[i], owner);
+            activeProjects.Clear();
+        }
+
+        public bool CancelProjectById(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return false;
+            Player owner = Main.LocalPlayer;
+            for (int i = activeProjects.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(activeProjects[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    ActiveBuildProject proj = activeProjects[i];
+                    activeProjects.RemoveAt(i);
+                    CancelSingleProject(proj, owner);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void CancelSingleProject(ActiveBuildProject proj, Player owner)
+        {
+            if (proj == null)
+                return;
             try
             {
-                Player owner = Main.LocalPlayer;
-                RefundUnusedBuffItems(activeProject, owner);
+                RefundUnusedBuffItems(proj, owner);
+                DepositReclaimedItems(proj, owner);
 
-                if (activeProject.Kind == "biome_town" && GuildWorldData.Instance != null && activeProject.ExecutedActions < 25)
+                if (proj.Kind == "biome_town" && GuildWorldData.Instance != null && proj.ExecutedActions < 25)
                 {
-                    BuiltTownRecord stub = GuildWorldData.Instance.FindTown(activeProject.BiomeKey);
+                    BuiltTownRecord stub = GuildWorldData.Instance.FindTown(proj.BiomeKey);
                     if (stub != null && !stub.Completed)
                         GuildWorldData.Instance.BuiltTowns.Remove(stub);
                 }
 
                 if (ShowChatUpdates())
-                    Main.NewText("[Architect] Cancelled project: " + activeProject.Title + ".", BuildChatColor);
+                    Main.NewText("[Architect] Cancelled project: " + proj.Title + ".", BuildChatColor);
             }
             catch { }
-
-            activeProject = null;
-            actionTickCounter = 0;
         }
 
         public override void PostDrawTiles()
         {
-            if (Main.dedServ || Main.gameMenu || Main.netMode != 0 || activeProject == null)
+            if (Main.dedServ || Main.gameMenu || Main.netMode != 0 || activeProjects.Count == 0)
                 return;
 
             try
             {
-                // Terramate-inspired translucent Blueprint Ghost Preview when camera (or [Watch] Spectate!) is near the active build site!
-                Vector2 camCenter = Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
-                Vector2 projCenter = new Vector2((activeProject.OriginX + 14) * 16f, (activeProject.OriginY - 8) * 16f);
-                if (Vector2.DistanceSquared(camCenter, projCenter) > 1800f * 1800f)
-                    return;
-
                 Texture2D px = TextureAssets.MagicPixel.Value;
                 if (px == null)
                     return;
 
-                int start = Math.Max(0, activeProject.ActionIndex);
-                int end = Math.Min(activeProject.Actions.Count, start + 140);
-                if (start >= end)
-                    return;
+                Vector2 camCenter = Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
+                bool began = false;
 
-                Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, Main.Rasterizer, null, Main.GameViewMatrix.TransformationMatrix);
-                for (int i = start; i < end; i++)
+                for (int pIdx = 0; pIdx < activeProjects.Count; pIdx++)
                 {
-                    BuildAction a = activeProject.Actions[i];
-                    if (a.Op == BuildOp.PlaceWall || a.Op == BuildOp.SlopeTile)
+                    ActiveBuildProject proj = activeProjects[pIdx];
+                    if (proj == null || proj.Actions == null || proj.Actions.Count == 0)
                         continue;
 
-                    Vector2 screenPos = new Vector2(a.X * 16f, a.Y * 16f) - Main.screenPosition;
-                    if (screenPos.X < -32 || screenPos.Y < -32 || screenPos.X > Main.screenWidth + 32 || screenPos.Y > Main.screenHeight + 32)
+                    int start = Math.Max(0, proj.ActionIndex);
+                    int end = Math.Min(proj.Actions.Count, start + 140);
+                    if (start >= end)
                         continue;
 
-                    bool isNext = i == start;
-                    Color fill = a.Op == BuildOp.ClearTile
-                        ? new Color(255, 120, 95, isNext ? 115 : 42)
-                        : (a.Op == BuildOp.PlaceObject || a.Op == BuildOp.PlaceTorch
-                            ? new Color(255, 225, 115, isNext ? 130 : 52)
-                            : new Color(105, 225, 255, isNext ? 135 : 55));
+                    Vector2 projCenter = new Vector2((proj.OriginX + 14) * 16f, (proj.OriginY - 8) * 16f);
+                    BuildAction curAct = proj.Actions[start];
+                    Vector2 curCenter = new Vector2(curAct.X * 16f, curAct.Y * 16f);
+                    if (Vector2.DistanceSquared(camCenter, projCenter) > 1900f * 1900f &&
+                        Vector2.DistanceSquared(camCenter, curCenter) > 1900f * 1900f)
+                    {
+                        continue;
+                    }
 
-                    Main.spriteBatch.Draw(px, new Rectangle((int)screenPos.X + 1, (int)screenPos.Y + 1, 14, 14), fill);
+                    if (!began)
+                    {
+                        Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, Main.Rasterizer, null, Main.GameViewMatrix.TransformationMatrix);
+                        began = true;
+                    }
+
+                    for (int i = start; i < end; i++)
+                    {
+                        BuildAction a = proj.Actions[i];
+                        if (a.Op == BuildOp.PlaceWall || a.Op == BuildOp.SlopeTile)
+                            continue;
+
+                        Vector2 screenPos = new Vector2(a.X * 16f, a.Y * 16f) - Main.screenPosition;
+                        if (screenPos.X < -32 || screenPos.Y < -32 || screenPos.X > Main.screenWidth + 32 || screenPos.Y > Main.screenHeight + 32)
+                            continue;
+
+                        bool isNext = i == start;
+                        Color fill = (a.Op == BuildOp.ClearTile || a.Op == BuildOp.ClearWall)
+                            ? new Color(255, 120, 95, isNext ? 115 : 42)
+                            : (a.Op == BuildOp.PlaceObject || a.Op == BuildOp.PlaceTorch || a.Op == BuildOp.PlaceBuffItem
+                                ? new Color(255, 225, 115, isNext ? 130 : 52)
+                                : new Color(105, 225, 255, isNext ? 135 : 55));
+
+                        Main.spriteBatch.Draw(px, new Rectangle((int)screenPos.X + 1, (int)screenPos.Y + 1, 14, 14), fill);
+                    }
                 }
-                Main.spriteBatch.End();
+
+                if (began)
+                    Main.spriteBatch.End();
             }
             catch { }
         }
@@ -323,7 +524,7 @@ namespace CalamityGuildAI12
                 TryBackfillCompletedTownPylons();
             }
 
-            if (activeProject == null)
+            if (activeProjects.Count == 0)
                 return;
 
             try
@@ -335,82 +536,94 @@ namespace CalamityGuildAI12
                 if (owner == null || !owner.active)
                     return;
 
-                GuildMember builder = ResolveAssignedBuilder(owner, activeProject);
-                if (builder == null || builder.Body == null || !builder.Body.active || builder.Body.dead)
+                for (int pIdx = activeProjects.Count - 1; pIdx >= 0; pIdx--)
                 {
-                    activeProject.AssigneeSlotIndex = -1;
-                    return;
-                }
-
-                activeProject.AssigneeSlotIndex = builder.SlotIndex;
-                activeProject.AssigneeName = builder.Name;
-
-                // Skip up to 8 already-satisfied/no-op actions per tick so builder never stalls on empty air
-                int skipped = 0;
-                while (activeProject.ActionIndex < activeProject.Actions.Count && skipped < 8)
-                {
-                    BuildAction peek = activeProject.Actions[activeProject.ActionIndex];
-                    if (IsActionNoOp(peek))
+                    ActiveBuildProject proj = activeProjects[pIdx];
+                    if (proj == null)
                     {
-                        activeProject.ActionIndex++;
-                        skipped++;
+                        activeProjects.RemoveAt(pIdx);
+                        continue;
                     }
-                    else
+
+                    GuildMember builder = ResolveAssignedBuilder(owner, proj);
+                    if (builder == null || builder.Body == null || !builder.Body.active || builder.Body.dead)
                     {
-                        break;
+                        proj.AssigneeSlotIndex = -1;
+                        continue;
                     }
-                }
 
-                if (activeProject.ActionIndex >= activeProject.Actions.Count)
-                {
-                    FinalizeActiveProject(owner, builder);
-                    return;
-                }
+                    proj.AssigneeSlotIndex = builder.SlotIndex;
+                    proj.AssigneeName = builder.Name;
 
-                BuildAction cur = activeProject.Actions[activeProject.ActionIndex];
-                Vector2 targetWorld = new Vector2(cur.X * 16f + 8f, cur.Y * 16f + 8f);
-                float distPx = Vector2.Distance(builder.Body.Center, targetWorld);
-
-                // Pause execution while the assigned companion travels to the tile (with 60s anti-stuck recovery!)
-                if (distPx > BuilderReachTiles * 16f)
-                {
-                    if (++transitStallTicks >= TransitStallMaxTicks)
+                    // Skip up to 12 already-satisfied/no-op actions per tick so builder never stalls on empty air
+                    int skipped = 0;
+                    while (proj.ActionIndex < proj.Actions.Count && skipped < 12)
                     {
-                        transitStallTicks = 0;
-                        Vector2 safePos = new Vector2(cur.X * 16f, Math.Max(60, cur.Y - 3) * 16f);
-                        builder.Body.position = safePos;
-                        builder.Body.velocity = Vector2.Zero;
-                        builder.Body.fallStart = (int)(safePos.Y / 16f);
+                        BuildAction peek = proj.Actions[proj.ActionIndex];
+                        if (IsActionNoOp(peek))
+                        {
+                            proj.ActionIndex++;
+                            skipped++;
+                        }
+                        else
+                        {
+                            break;
+                        }
                     }
-                    return;
+
+                    if (proj.ActionIndex >= proj.Actions.Count)
+                    {
+                        FinalizeActiveProject(proj, owner, builder);
+                        continue;
+                    }
+
+                    BuildAction cur = proj.Actions[proj.ActionIndex];
+                    Vector2 targetWorld = new Vector2(cur.X * 16f + 8f, cur.Y * 16f + 8f);
+                    float distPx = Vector2.Distance(builder.Body.Center, targetWorld);
+
+                    // Pause execution while the assigned companion travels to the tile (with 60s anti-stuck recovery!)
+                    if (distPx > BuilderReachTiles * 16f)
+                    {
+                        if (++proj.TransitStallTicks >= TransitStallMaxTicks)
+                        {
+                            proj.TransitStallTicks = 0;
+                            Vector2 safePos = new Vector2(cur.X * 16f, Math.Max(60, cur.Y - 3) * 16f);
+                            builder.Body.position = safePos;
+                            builder.Body.velocity = Vector2.Zero;
+                            builder.Body.fallStart = (int)(safePos.Y / 16f);
+                        }
+                        continue;
+                    }
+                    proj.TransitStallTicks = 0;
+
+                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena";
+                    int ticksNeeded = fastUtility ? TicksPerUtilityAction : TicksPerBuildAction;
+                    if (++proj.ActionTickCounter < ticksNeeded)
+                        continue;
+                    proj.ActionTickCounter = 0;
+
+                    bool didModify = ExecuteBuildAction(cur, owner, proj);
+                    proj.ActionIndex++;
+
+                    if (didModify)
+                    {
+                        proj.ExecutedActions++;
+                        AnimateBuilderSwing(builder, targetWorld, cur.Op);
+
+                        MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(builder) : null;
+                        if (rec != null)
+                            rec.TilesBuilt++;
+                    }
+
+                    if (proj.Kind == "hellbridge" && GuildWorldData.Instance != null)
+                    {
+                        if (cur.X > GuildWorldData.Instance.HellbridgeLastX)
+                            GuildWorldData.Instance.HellbridgeLastX = cur.X;
+                    }
+
+                    if (proj.ActionIndex >= proj.Actions.Count)
+                        FinalizeActiveProject(proj, owner, builder);
                 }
-                transitStallTicks = 0;
-
-                if (++actionTickCounter < TicksPerBuildAction)
-                    return;
-                actionTickCounter = 0;
-
-                bool didModify = ExecuteBuildAction(cur, owner, activeProject);
-                activeProject.ActionIndex++;
-
-                if (didModify)
-                {
-                    activeProject.ExecutedActions++;
-                    AnimateBuilderSwing(builder, targetWorld, cur.Op);
-
-                    MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(builder) : null;
-                    if (rec != null)
-                        rec.TilesBuilt++;
-                }
-
-                if (activeProject.Kind == "hellbridge" && GuildWorldData.Instance != null)
-                {
-                    if (cur.X > GuildWorldData.Instance.HellbridgeLastX)
-                        GuildWorldData.Instance.HellbridgeLastX = cur.X;
-                }
-
-                if (activeProject.ActionIndex >= activeProject.Actions.Count)
-                    FinalizeActiveProject(owner, builder);
             }
             catch { }
         }
@@ -615,13 +828,163 @@ namespace CalamityGuildAI12
                    tt == TileID.LihzahrdAltar;
         }
 
-        private static bool IsTileProtectedAtRuntime(int x, int y, bool allowOurOwnBlueprintTile)
+        private static bool IsProtectedCraftingStation(int tt)
+        {
+            return tt == TileID.Furnaces ||
+                   tt == TileID.Anvils ||
+                   tt == TileID.MythrilAnvil ||
+                   tt == TileID.TinkerersWorkbench ||
+                   tt == TileID.HeavyWorkBench ||
+                   tt == TileID.AlchemyTable ||
+                   tt == TileID.ImbuingStation ||
+                   tt == TileID.Sawmill ||
+                   tt == TileID.Loom ||
+                   tt == TileID.Hellforge ||
+                   tt == TileID.AdamantiteForge ||
+                   tt == TileID.Kegs ||
+                   tt == TileID.CrystalBall ||
+                   tt == TileID.DyeVat ||
+                   tt == TileID.DemonAltar ||
+                   tt == TileID.TeleportationPylon ||
+                   tt == TileID.Beds ||
+                   tt == TileID.CookingPots ||
+                   tt == TileID.BewitchingTable ||
+                   tt == TileID.SharpeningStation ||
+                   tt == TileID.AmmoBox ||
+                   tt == TileID.WarTable ||
+                   tt == TileID.SliceOfCake ||
+                   tt == TileID.Extractinator ||
+                   tt == TileID.ChlorophyteExtractinator ||
+                   tt == TileID.Autohammer ||
+                   tt == TileID.Blendomatic ||
+                   tt == TileID.Solidifier ||
+                   tt == TileID.MeatGrinder ||
+                   tt == TileID.BoneWelder ||
+                   tt == TileID.GlassKiln ||
+                   tt == TileID.HoneyDispenser ||
+                   tt == TileID.IceMachine ||
+                   tt == TileID.LivingLoom ||
+                   tt == TileID.SkyMill ||
+                   tt == TileID.SteampunkBoiler ||
+                   tt == TileID.LihzahrdFurnace ||
+                   tt == TileID.LunarCraftingStation;
+        }
+
+        private static bool IsMagicStorageShieldedHard(int x, int y, int radiusTiles)
+        {
+            try
+            {
+                if (GuildTileSafety.IsMagicStorageShielded(x, y, radiusTiles))
+                    return true;
+            }
+            catch { }
+
+            // Direct belt-and-suspenders check on TileEntity.ByPosition for ANY MagicStorage entity within radius
+            try
+            {
+                foreach (var kv in TileEntity.ByPosition)
+                {
+                    Point16 pos = kv.Key;
+                    if (Math.Abs(pos.X - x) <= radiusTiles && Math.Abs(pos.Y - y) <= radiusTiles)
+                    {
+                        TileEntity te = kv.Value;
+                        if (te != null)
+                        {
+                            string fn = te.GetType().FullName ?? "";
+                            if (fn.IndexOf("MagicStorage", StringComparison.OrdinalIgnoreCase) >= 0)
+                                return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        private static bool IsNearChestOrStationHard(int x, int y, int radius)
+        {
+            int x0 = Math.Max(10, x - radius);
+            int x1 = Math.Min(Main.maxTilesX - 10, x + radius);
+            int y0 = Math.Max(10, y - radius);
+            int y1 = Math.Min(Main.maxTilesY - 10, y + radius);
+
+            for (int cx = x0; cx <= x1; cx++)
+            {
+                for (int cy = y0; cy <= y1; cy++)
+                {
+                    if (TileEntity.ByPosition.ContainsKey(new Point16(cx, cy)))
+                        return true;
+                    Tile ct = Framing.GetTileSafely(cx, cy);
+                    if (!ct.HasTile)
+                        continue;
+                    int tt = ct.TileType;
+                    if (TileID.Sets.BasicChest[tt] || Main.tileContainer[tt] || WorldGen.IsAContainer(ct))
+                        return true;
+                    if (IsProtectedCraftingStation(tt))
+                        return true;
+                    try
+                    {
+                        if (GuildTileSafety.IsChestOrContainer(cx, cy))
+                            return true;
+                    }
+                    catch { }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsTileProtectedAtRuntime(int x, int y, bool allowOurOwnBlueprintTile, bool enforceStationShield = false, bool enforceBossTriggerShield = false)
         {
             if (!WorldGen.InWorld(x, y, 40))
                 return true;
 
+            // IRONCLAD 12-tile Magic Storage Shield on EVERY tile edit!
+            if (IsMagicStorageShieldedHard(x, y, 12))
+                return true;
+
+            try
+            {
+                if (GuildTileSafety.IsOccupiedOrSupportingTileEntity(x, y))
+                    return true;
+                if (GuildTileSafety.IsChestOrContainer(x, y))
+                    return true;
+            }
+            catch { }
+
             if (TileEntity.ByPosition.ContainsKey(new Point16(x, y)))
                 return true;
+
+            if (enforceStationShield && IsNearChestOrStationHard(x, y, 6))
+                return true;
+
+            if (enforceBossTriggerShield)
+            {
+                try
+                {
+                    if (GuildTileSafety.IsNearBossTriggerOrAltar(x, y))
+                        return true;
+                }
+                catch { }
+
+                // Direct belt-and-suspenders 7x7 Larva & 5x5 PlanteraBulb / Altar shield
+                for (int bx = x - 7; bx <= x + 7; bx++)
+                {
+                    for (int by = y - 7; by <= y + 7; by++)
+                    {
+                        if (!WorldGen.InWorld(bx, by, 20))
+                            continue;
+                        Tile bt = Framing.GetTileSafely(bx, by);
+                        if (!bt.HasTile)
+                            continue;
+                        int btt = bt.TileType;
+                        if (btt == TileID.Larva || btt == TileID.LihzahrdAltar || btt == TileID.DemonAltar)
+                            return true;
+                        if (btt == TileID.PlanteraBulb && Math.Abs(bx - x) <= 5 && Math.Abs(by - y) <= 5)
+                            return true;
+                    }
+                }
+            }
 
             Tile t = Framing.GetTileSafely(x, y);
             if (t.WallType > 0 && Main.wallDungeon[t.WallType])
@@ -638,13 +1001,14 @@ namespace CalamityGuildAI12
                     return true;
                 if (tt == TileID.TeleportationPylon || tt == TileID.Tombstones || tt == TileID.Hellforge ||
                     tt == TileID.BlueDungeonBrick || tt == TileID.GreenDungeonBrick || tt == TileID.PinkDungeonBrick ||
-                    tt == TileID.LihzahrdBrick || tt == TileID.LihzahrdAltar)
+                    tt == TileID.LihzahrdBrick || tt == TileID.LihzahrdAltar || tt == TileID.DemonAltar ||
+                    tt == TileID.Larva || tt == TileID.PlanteraBulb)
                 {
                     return true;
                 }
             }
 
-            // Never undermine a chest or container resting directly on top of (x, y)
+            // Never undermine a chest, container, or TileEntity resting directly on top of (x, y)
             if (y > 41)
             {
                 if (TileEntity.ByPosition.ContainsKey(new Point16(x, y - 1)))
@@ -652,6 +1016,12 @@ namespace CalamityGuildAI12
                 Tile above = Framing.GetTileSafely(x, y - 1);
                 if (above.HasTile && (TileID.Sets.BasicChest[above.TileType] || Main.tileContainer[above.TileType] || WorldGen.IsAContainer(above)))
                     return true;
+                try
+                {
+                    if (GuildTileSafety.IsChestOrContainer(x, y - 1) || GuildTileSafety.IsOccupiedOrSupportingTileEntity(x, y - 1))
+                        return true;
+                }
+                catch { }
             }
 
             return false;
@@ -998,17 +1368,37 @@ namespace CalamityGuildAI12
         // 3. COZY 2- & 3-ROOM BIOME COTTAGE + PYLON PORCH BLUEPRINT
         // =========================================================================
 
+        public bool QueueBuildShimmerCavernTown(Player owner, string assigneeName = "")
+        {
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
+                return false;
+            GuildWorldData data = GuildWorldData.Instance;
+            if (data == null || !data.AetherFound)
+                return false;
+
+            // Remove old Cavern town record so the new Cavern Pylon Hub builds right on the dry bank of the Aether Shimmer Pool!
+            BuiltTownRecord oldCav = data.FindTown("Cavern");
+            if (oldCav != null)
+                data.BuiltTowns.Remove(oldCav);
+
+            return QueueBuildTown(owner, "Cavern", assigneeName, 3, true);
+        }
+
         public bool QueueBuildTown(Player owner, string biomeKey, string assigneeName = "", int rooms = 3, bool placePylon = true)
         {
             if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
                 return false;
-            if (activeProject != null)
+            if (!CanAcceptMoreProjects)
                 return false;
 
             string key = NormalizeBiomeKey(biomeKey);
             if (string.IsNullOrEmpty(key))
                 return false;
             if (key == "Hallow" && !Main.hardMode)
+                return false;
+
+            string projId = "town_" + key.ToLowerInvariant();
+            if (HasActiveProjectWithId(projId))
                 return false;
 
             if (GuildWorldData.Instance != null && GuildWorldData.Instance.HasCompletedTown(key))
@@ -1026,25 +1416,35 @@ namespace CalamityGuildAI12
             if (!TryFindSafeTownOrigin(key, roofH, out int ox, out int oy))
                 return false;
 
+            if (OverlapsAnyActiveProject(ox - 2, ox + CottageWidth + 6, oy - roofH, oy + 4, 8))
+                return false;
+
             BiomePalette basePal = CreateBasePalette(key);
             BiomePalette pal = ConsumeMaterialsAndResolvePalette(basePal, out string matSummary);
 
             bool isOcean = key == "Ocean";
-            var actions = GenerateCottageBlueprint(ox, oy, clampedRooms, pal, isOcean);
+            var actions = GenerateBiomeArchitectureBlueprint(key, ox, oy, clampedRooms, pal, isOcean);
             if (actions.Count == 0)
                 return false;
 
+            ComputeActionsBounds(actions, ox, oy, out int bMinX, out int bMaxX, out int bMinY, out int bMaxY);
+            string archTitle = GetArchitectureStyleTitle(key, clampedRooms);
+
             var proj = new ActiveBuildProject
             {
-                Id = "town_" + key.ToLowerInvariant(),
+                Id = projId,
                 Kind = "biome_town",
                 BiomeKey = key,
-                Title = key + " " + clampedRooms + "-Room Cottage",
+                Title = archTitle,
                 AssigneeStableId = builder.StableId,
                 AssigneeName = builder.Name,
                 AssigneeSlotIndex = builder.SlotIndex,
                 OriginX = ox,
                 OriginY = oy,
+                BoundsMinX = bMinX,
+                BoundsMaxX = bMaxX,
+                BoundsMinY = bMinY,
+                BoundsMaxY = bMaxY,
                 Rooms = clampedRooms,
                 PlacePylon = placePylon,
                 Actions = actions,
@@ -1081,18 +1481,30 @@ namespace CalamityGuildAI12
                 GuildWorldData.Instance.BuiltTowns.Add(rec);
             }
 
-            activeProject = proj;
-            actionTickCounter = 0;
+            activeProjects.Add(proj);
 
             if (ShowChatUpdates())
             {
                 Main.NewText(
-                    "[Architect] " + builder.Name + " is heading out to build the " + key + " " + clampedRooms +
-                    "-room cottage (" + matSummary + ", " + actions.Count + " build steps)!",
+                    "[Architect] " + builder.Name + " is heading out to build the " + archTitle +
+                    " (" + matSummary + ", " + actions.Count + " build steps)!",
                     BuildChatColor);
             }
 
             return true;
+        }
+
+        private static string GetArchitectureStyleTitle(string biomeKey, int rooms)
+        {
+            if (biomeKey == "Forest") return "Forest Medieval Guild Hall (" + rooms + "R)";
+            if (biomeKey == "Jungle") return "Jungle Rich Mahogany Pagoda (" + rooms + "R)";
+            if (biomeKey == "Snow") return "Snow Nordic A-Frame Lodge (" + rooms + "R)";
+            if (biomeKey == "Desert") return "Desert Sandstone Oasis Villa (" + rooms + "R)";
+            if (biomeKey == "Cavern") return "Cavern Dwarven Stone Keep (" + rooms + "R)";
+            if (biomeKey == "Ocean") return "Ocean Stilt Pier Bungalow (" + rooms + "R)";
+            if (biomeKey == "Mushroom") return "Mushroom Glowing Cap Dome (" + rooms + "R)";
+            if (biomeKey == "Hallow") return "Hallow Crystal Spire Hall (" + rooms + "R)";
+            return biomeKey + " " + rooms + "-Room Outpost";
         }
 
         private bool TryFindSafeTownOrigin(string biomeKey, int roofH, out int originX, out int originY)
@@ -1119,6 +1531,25 @@ namespace CalamityGuildAI12
             // Sort candidates to prefer reasonably accessible distances (not edge-cramped, outside 125-tile base bubble)
             int spawnX = Main.spawnTileX;
             candidates.Sort((a, b) => Math.Abs(a.X - spawnX).CompareTo(Math.Abs(b.X - spawnX)));
+
+            // v5.0 SHIMMER-BANK CAVERN PYLON HUB: prioritize building the Cavern Pylon Town right beside the Aether Shimmer Pool!
+            if (isUndergroundTarget && GuildWorldData.Instance != null && GuildWorldData.Instance.AetherFound)
+            {
+                int ax = GuildWorldData.Instance.AetherX;
+                int ay = GuildWorldData.Instance.AetherY;
+                if (ax > 120 && ax < Main.maxTilesX - 120 && ay > (int)Main.worldSurface + 30)
+                {
+                    var shimmerBanks = new List<Point>(12);
+                    int[] bankOffsets = new int[] { -34, 34, -46, 46, -24, 24, -58, 58 };
+                    for (int bi = 0; bi < bankOffsets.Length; bi++)
+                    {
+                        int bx = Math.Clamp(ax + bankOffsets[bi], 95, Main.maxTilesX - 95);
+                        shimmerBanks.Add(new Point(bx, ay));
+                        shimmerBanks.Add(new Point(bx, Math.Max((int)Main.rockLayer + 10, ay - 12)));
+                    }
+                    candidates.InsertRange(0, shimmerBanks);
+                }
+            }
 
             int[] xOffsets = new int[] { 0, -10, 10, -20, 20 };
             int maxSamples = Math.Min(candidates.Count, 80);
@@ -1289,23 +1720,41 @@ namespace CalamityGuildAI12
 
         private static List<BuildAction> GenerateCottageBlueprint(int ox, int oy, int rooms, BiomePalette pal, bool isOcean)
         {
-            var list = new List<BuildAction>(640);
-            bool hasAttic = rooms >= 3;
-            int roofTopDy = hasAttic ? -18 : -11;
+            string key = pal != null && !string.IsNullOrEmpty(pal.BiomeKey) ? pal.BiomeKey : (isOcean ? "Ocean" : "Forest");
+            return GenerateBiomeArchitectureBlueprint(key, ox, oy, rooms, pal, isOcean);
+        }
 
-            // -----------------------------------------------------------------
-            // PHASE 1: CLEAR blocking natural terrain/foliage inside cottage box
-            // -----------------------------------------------------------------
+        private static List<BuildAction> GenerateBiomeArchitectureBlueprint(string biomeKey, int ox, int oy, int rooms, BiomePalette pal, bool isOcean)
+        {
+            string key = NormalizeBiomeKey(biomeKey);
+            if (isOcean || key == "Ocean")
+                return BuildOceanStiltBungalowBlueprint(ox, oy, rooms, pal);
+            if (key == "Jungle")
+                return BuildJunglePagodaBlueprint(ox, oy, rooms, pal);
+            if (key == "Snow")
+                return BuildSnowNordicLodgeBlueprint(ox, oy, rooms, pal);
+            if (key == "Desert")
+                return BuildDesertOasisVillaBlueprint(ox, oy, rooms, pal);
+            if (key == "Cavern")
+                return BuildCavernDwarvenKeepBlueprint(ox, oy, rooms, pal);
+            if (key == "Mushroom")
+                return BuildMushroomCapDomeBlueprint(ox, oy, rooms, pal);
+
+            // Forest (Medieval SAO Guild Hall) & Hallow (Crystal Spire Hall variant)
+            return BuildForestGuildHallBlueprint(ox, oy, rooms, pal, key == "Hallow");
+        }
+
+        private static void AddClearBoxAndApproaches(List<BuildAction> list, int ox, int oy, int minDx, int maxDx, int roofTopDy)
+        {
             for (int dy = roofTopDy; dy <= 0; dy++)
             {
-                for (int dx = 0; dx < CottageWidth; dx++)
+                for (int dx = minDx; dx <= maxDx; dx++)
                 {
                     Tile t = Framing.GetTileSafely(ox + dx, oy + dy);
                     if (t.HasTile)
                         list.Add(MakeAction(BuildOp.ClearTile, "Clearing", ox + dx, oy + dy, 0, 0, 0));
                 }
             }
-            // Clear 1-tile doorway approaches outside left door and right porch edge
             for (int dy = -3; dy <= -1; dy++)
             {
                 Tile tl = Framing.GetTileSafely(ox - 1, oy + dy);
@@ -1315,20 +1764,19 @@ namespace CalamityGuildAI12
                 if (tr.HasTile)
                     list.Add(MakeAction(BuildOp.ClearTile, "Clearing", ox + CottageWidth, oy + dy, 0, 0, 0));
             }
+        }
 
-            // -----------------------------------------------------------------
-            // PHASE 2: FOUNDATION STILTS (solid corner piers + decorative beams)
-            // -----------------------------------------------------------------
-            int maxStiltDepth = isOcean ? 16 : 10;
-            for (int dx = 0; dx < CottageWidth; dx++)
+        private static void AddFoundationStilts(List<BuildAction> list, int ox, int oy, int minDx, int maxDx, int maxDepth, int loadTile, int beamTile, int beamSpacing)
+        {
+            for (int dx = minDx; dx <= maxDx; dx++)
             {
-                bool isLoadBearing = (dx == 0 || dx == 11 || dx == 22 || dx == CottageWidth - 1);
-                bool isBeamStilt = !isLoadBearing && (dx % 4 == 0);
+                bool isLoadBearing = (dx == 0 || dx == 11 || dx == 22 || dx == CottageWidth - 1 || dx == maxDx);
+                bool isBeamStilt = !isLoadBearing && beamSpacing > 0 && ((dx - minDx) % beamSpacing == 0);
                 if (!isLoadBearing && !isBeamStilt)
                     continue;
 
-                int tileToUse = isLoadBearing ? pal.BlockTile : pal.BeamTile;
-                for (int d = 1; d <= maxStiltDepth; d++)
+                int tileToUse = isLoadBearing ? loadTile : beamTile;
+                for (int d = 1; d <= maxDepth; d++)
                 {
                     int fy = oy + d;
                     if (fy >= Main.maxTilesY - 50)
@@ -1339,13 +1787,13 @@ namespace CalamityGuildAI12
                     list.Add(MakeAction(BuildOp.PlaceTile, "Foundation", ox + dx, fy, tileToUse, 0, 0));
                 }
             }
+        }
 
-            // -----------------------------------------------------------------
-            // PHASE 3: STRUCTURAL FRAME (floor, walls, ceiling, hatch, roof)
-            // -----------------------------------------------------------------
-            // Ground floor slab (dy = 0, full width 0..28 including porch!)
+        private static void AddStandardHousingStructureFrame(List<BuildAction> list, int ox, int oy, bool hasAttic, int floorTile, int wallTile, int ceilingTile, int porchPillarTile, int platformStyle)
+        {
+            // Ground floor slab (dy = 0, full width 0..28 including Pylon porch!)
             for (int dx = 0; dx < CottageWidth; dx++)
-                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy, pal.BlockTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy, floorTile, 0, 0));
 
             // Ground-floor vertical walls (dx = 0, 11, 22): solid at dy = -6..-4, leaving dy = -3..-1 open for 3-tile doors!
             int[] wallCols = new int[] { 0, 11, 22 };
@@ -1353,20 +1801,20 @@ namespace CalamityGuildAI12
             {
                 int wx = wallCols[w];
                 for (int dy = -4; dy >= -6; dy--)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + wx, oy + dy, pal.BlockTile, 0, 0));
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + wx, oy + dy, wallTile, 0, 0));
             }
 
-            // Porch outer beam pillar (dx = 28, dy = -1..-6)
+            // Porch outer pillar (dx = 28, dy = -1..-6)
             for (int dy = -1; dy >= -6; dy--)
-                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 28, oy + dy, pal.BeamTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 28, oy + dy, porchPillarTile, 0, 0));
 
             // Ground ceiling / 2nd-floor slab (dy = -7, dx = 0..28; platform hatch at dx = 12..14 if 3-room)
             for (int dx = 0; dx < CottageWidth; dx++)
             {
                 if (hasAttic && dx >= 12 && dx <= 14)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 7, TileID.Platforms, pal.PlatformStyle, 0));
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 7, TileID.Platforms, platformStyle, 0));
                 else
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 7, pal.BlockTile, 0, 0));
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 7, ceilingTile, 0, 0));
             }
 
             if (hasAttic)
@@ -1374,98 +1822,57 @@ namespace CalamityGuildAI12
                 // Attic side walls (dx = 5 and dx = 18, dy = -8..-13)
                 for (int dy = -8; dy >= -13; dy--)
                 {
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 5, oy + dy, pal.BlockTile, 0, 0));
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 18, oy + dy, pal.BlockTile, 0, 0));
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 5, oy + dy, wallTile, 0, 0));
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 18, oy + dy, wallTile, 0, 0));
                 }
 
-                // Attic ceiling + 1-tile eave overhang (dy = -14, dx = 4..19)
-                for (int dx = 4; dx <= 19; dx++)
-                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 14, pal.BlockTile, 0, 0));
-
-                // Left lower eave rafters (dy = -8..-10, dx = 0..4 sloping up to attic wall dx = 5)
-                for (int dx = 0; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, pal.BlockTile, 0, 0));
-                for (int dx = 1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, pal.BlockTile, 0, 0));
-                for (int dx = 2; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, pal.BlockTile, 0, 0));
-
-                // Right lower roof & covered porch overhang (dy = -8..-10, dx = 19..28)
-                for (int dx = 19; dx <= 28; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, pal.BlockTile, 0, 0));
-                for (int dx = 19; dx <= 27; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, pal.BlockTile, 0, 0));
-                for (int dx = 19; dx <= 26; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, pal.BlockTile, 0, 0));
-
-                // Upper gable roof over attic (dy = -15..-18)
-                for (int step = 0; step < 4; step++)
-                {
-                    int dy = -15 - step;
-                    int xMin = 5 + step;
-                    int xMax = 18 - step;
-                    for (int dx = xMin; dx <= xMax; dx++)
-                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, pal.BlockTile, 0, 0));
-                }
+                // Attic ceiling (dy = -14, dx = 5..18)
+                for (int dx = 5; dx <= 18; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + dx, oy - 14, ceilingTile, 0, 0));
             }
-            else
-            {
-                // 2-room cottage pitched gable roof across full width (dy = -8..-11)
-                for (int step = 0; step < 4; step++)
-                {
-                    int dy = -8 - step;
-                    int xMin = step;
-                    int xMax = (CottageWidth - 1) - step;
-                    for (int dx = xMin; dx <= xMax; dx++)
-                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, pal.BlockTile, 0, 0));
-                }
-            }
+        }
 
-            // -----------------------------------------------------------------
-            // PHASE 4: BACKGROUND WALLS + WAINSCOTING + 2x2 GLASS WINDOWS
-            // -----------------------------------------------------------------
-            // Room 1 interior (dx = 1..10, dy = -6..-1)
-            AddRoomWalls(list, ox, oy, 1, 10, -6, -1, 5, 6, -4, -3, pal);
-            // Interior divider doorway backing (dx = 11, dy = -3..-1) so opening the indoor door shows seamless wall
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, pal.Wall2, 0, 0));
-            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
-            // Room 2 interior (dx = 12..21, dy = -6..-1)
-            AddRoomWalls(list, ox, oy, 12, 21, -6, -1, 16, 17, -4, -3, pal);
-            // Attic Room 3 interior (dx = 6..17, dy = -13..-8)
-            if (hasAttic)
-            {
-                for (int dy = -8; dy >= -13; dy--)
-                {
-                    for (int dx = 6; dx <= 17; dx++)
-                    {
-                        bool isWindow = (dy == -11 || dy == -10) && ((dx >= 8 && dx <= 9) || (dx >= 15 && dx <= 16));
-                        int wType = isWindow ? pal.WindowWall : (dy >= -9 ? pal.Wall2 : pal.Wall1);
-                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
-                    }
-                }
-            }
-
-            // -----------------------------------------------------------------
-            // PHASE 5: FURNITURE, DOORS & LIGHTING (TileObjectData origin math!)
-            // -----------------------------------------------------------------
+        private static void AddStandardHousingFurniture(List<BuildAction> list, int ox, int oy, bool hasAttic, BiomePalette pal, bool withFireplaceInRoom1, bool withBanners)
+        {
             // 3 Doors (left exterior, center room divider, right porch exit) -> top-left at dy = -3
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 0, oy - 3, TileID.ClosedDoor, pal.DoorStyle, 1));
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 11, oy - 3, TileID.ClosedDoor, pal.DoorStyle, 1));
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 22, oy - 3, TileID.ClosedDoor, pal.DoorStyle, 1));
 
-            // Room 1: Table (dx=4..6, dy=-2..-1), Chair facing right (dx=3, dy=-2..-1), Hanging Lantern (dx=5, dy=-6..-5), Torches
-            list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 4, oy - 2, pal.TableTile, pal.TableStyle, 1));
-            list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 3, oy - 2, TileID.Chairs, pal.ChairStyle, 1));
+            // Room 1: Table + Chair + Optional Fireplace + Hanging Lantern + Torches
+            if (withFireplaceInRoom1)
+            {
+                list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 3, oy - 2, pal.TableTile, pal.TableStyle, 1));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 2, oy - 2, TileID.Chairs, pal.ChairStyle, 1));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 7, oy - 2, TileID.Fireplace, 0, 1));
+            }
+            else
+            {
+                list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 4, oy - 2, pal.TableTile, pal.TableStyle, 1));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 3, oy - 2, TileID.Chairs, pal.ChairStyle, 1));
+            }
             list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 5, oy - 6, TileID.HangingLanterns, pal.LanternStyle, 1));
             list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 2, oy - 5, TileID.Torches, pal.TorchStyle, 0));
             list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 9, oy - 5, TileID.Torches, pal.TorchStyle, 0));
 
-            // Room 2: WorkBench (dx=13..14, dy=-1), Table (dx=15..17, dy=-2..-1), Chair facing left (dx=18, dy=-2..-1), Lantern (dx=16, dy=-6..-5), Torches
+            // Room 2: WorkBench + Table + Chair + Lantern + Torches
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 13, oy - 1, TileID.WorkBenches, 0, 1));
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 15, oy - 2, pal.TableTile, pal.TableStyle, 1));
             list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 18, oy - 2, TileID.Chairs, pal.ChairStyle, -1));
             list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 16, oy - 6, TileID.HangingLanterns, pal.LanternStyle, 1));
             list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 19, oy - 5, TileID.Torches, pal.TorchStyle, 0));
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 13, oy - 5, TileID.Torches, pal.TorchStyle, 0));
 
             // Porch Hanging Lantern (dx=27, dy=-6..-5, completely clear of Pylon footprint at dx=24..26, dy=-4..-1!)
             list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 27, oy - 6, TileID.HangingLanterns, pal.LanternStyle, 1));
 
-            // Attic Room 3: Table (dx=7..9, dy=-9..-8), Chair facing left (dx=10, dy=-9..-8), Lantern (dx=11, dy=-13..-12), Torches
+            if (withBanners)
+            {
+                list.Add(MakeAction(BuildOp.PlaceObject, "Decor", ox + 3, oy - 6, TileID.Banners, 0, 1));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Decor", ox + 20, oy - 6, TileID.Banners, 1, 1));
+            }
+
+            // Attic Room 3
             if (hasAttic)
             {
                 list.Add(MakeAction(BuildOp.PlaceObject, "Furniture", ox + 7, oy - 9, pal.TableTile, pal.TableStyle, 1));
@@ -1473,36 +1880,922 @@ namespace CalamityGuildAI12
                 list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 11, oy - 13, TileID.HangingLanterns, pal.LanternStyle, 1));
                 list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 7, oy - 12, TileID.Torches, pal.TorchStyle, 0));
                 list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 16, oy - 12, TileID.Torches, pal.TorchStyle, 0));
+                if (withBanners)
+                {
+                    list.Add(MakeAction(BuildOp.PlaceObject, "Decor", ox + 8, oy - 13, TileID.Banners, 2, 1));
+                    list.Add(MakeAction(BuildOp.PlaceObject, "Decor", ox + 15, oy - 13, TileID.Banners, 0, 1));
+                }
             }
+        }
 
-            // -----------------------------------------------------------------
-            // PHASE 6: ROOF GABLE SLOPES (left rafters = 2, right rafters = 1)
-            // -----------------------------------------------------------------
+        // -------------------------------------------------------------------------
+        // STYLE 1: FOREST (Medieval SAO Guild Hall) & HALLOW (Crystal Spire Hall)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildForestGuildHallBlueprint(int ox, int oy, int rooms, BiomePalette pal, bool isHallow)
+        {
+            var list = new List<BuildAction>(760);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -21 : -14;
+
+            int stoneTrim = isHallow ? TileID.PearlstoneBrick : TileID.GrayBrick;
+            int timberTile = pal.BlockTile;
+            int shingleTile = isHallow ? TileID.BlueDynastyShingles : TileID.RedDynastyShingles;
+            int masonryWall = isHallow ? WallID.PearlstoneBrick : WallID.GrayBrick;
+            int wainscotWall = isHallow ? WallID.Pearlwood : WallID.Planked;
+
+            AddClearBoxAndApproaches(list, ox, oy, -1, CottageWidth, roofTopDy);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, stoneTrim, pal.BeamTile, 4);
+
+            // Stone-trimmed floor + Stone/Timber framing
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, stoneTrim, timberTile, timberTile, pal.BeamTile, pal.PlatformStyle);
+
+            // Stone corner pilasters at dy = -4 on exterior walls for medieval half-timber look
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 0, oy - 4, stoneTrim, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 22, oy - 4, stoneTrim, 0, 0));
+
+            // Sloped shingled overhang roof + Brick Chimney stack
             if (hasAttic)
             {
-                // Lower left rafters
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 0, oy - 8, 0, 0, 2));
+                // Lower left overhanging shingled eave (dx = -1..4, dy = -8..-10)
+                for (int dx = -1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, shingleTile, 0, 0));
+                for (int dx = 0; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, shingleTile, 0, 0));
+                for (int dx = 1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, shingleTile, 0, 0));
+
+                // Lower right porch shingled roof overhang (dx = 19..29, dy = -8..-10)
+                for (int dx = 19; dx <= 29; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, shingleTile, 0, 0));
+                for (int dx = 19; dx <= 28; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, shingleTile, 0, 0));
+                for (int dx = 19; dx <= 27; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, shingleTile, 0, 0));
+
+                // Upper pitched shingled gable roof (dx = 3..20 overhang at dy = -14, climbing to dy = -19)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 3, oy - 14, shingleTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, shingleTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, shingleTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 20, oy - 14, shingleTile, 0, 0));
+
+                for (int step = 0; step < 5; step++)
+                {
+                    int dy = -15 - step;
+                    int xMin = 4 + step;
+                    int xMax = 19 - step;
+                    for (int dx = xMin; dx <= xMax; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, shingleTile, 0, 0));
+                }
+
+                // Stone brick chimney hearth base perched cleanly on left roof ridge (dx = 7..9, dy = -18)
+                for (int dx = 7; dx <= 9; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 18, stoneTrim, 0, 0));
+            }
+            else
+            {
+                for (int step = 0; step < 5; step++)
+                {
+                    int dy = -8 - step;
+                    int xMin = -1 + step;
+                    int xMax = CottageWidth - step;
+                    for (int dx = xMin; dx <= xMax; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, shingleTile, 0, 0));
+                }
+                for (int dx = 7; dx <= 9; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 11, stoneTrim, 0, 0));
+            }
+
+            // Walls: Planked wainscoting + Timber/Stone + Arched Glass Windows + Chimney Flue!
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 1; dx <= 10; dx++)
+                {
+                    bool isArchWin = (dx >= 4 && dx <= 6 && (dy == -4 || dy == -3)) || (dx == 5 && dy == -5);
+                    bool isFlue = (dx == 8);
+                    int wType = isArchWin ? pal.WindowWall : (isFlue ? masonryWall : (dy >= -2 ? wainscotWall : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            // Divider doorway backing
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, wainscotWall, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, wainscotWall, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 12; dx <= 21; dx++)
+                {
+                    bool isArchWin = (dx >= 15 && dx <= 18 && (dy == -4 || dy == -3)) || ((dx == 16 || dx == 17) && dy == -5);
+                    int wType = isArchWin ? pal.WindowWall : (dy >= -2 ? wainscotWall : pal.Wall1);
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            if (hasAttic)
+            {
+                for (int dy = -8; dy >= -13; dy--)
+                {
+                    for (int dx = 6; dx <= 17; dx++)
+                    {
+                        bool isArchWin = ((dy == -11 || dy == -10) && ((dx >= 10 && dx <= 13))) || (dy == -12 && (dx == 11 || dx == 12));
+                        bool isFlue = (dx == 8);
+                        int wType = isArchWin ? pal.WindowWall : (isFlue ? masonryWall : (dy >= -9 ? wainscotWall : pal.Wall1));
+                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                    }
+                }
+            }
+
+            // Furniture + Fireplace + Banners + Rooftop Chimney
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: true, withBanners: true);
+            list.Add(MakeAction(BuildOp.PlaceObject, "Roof Trim", ox + 7, oy + (hasAttic ? -21 : -14), TileID.Chimney, 0, 1));
+
+            // Hammered roof slopes
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1, oy - 8, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 0, oy - 9, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 10, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 29, oy - 8, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 28, oy - 9, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 27, oy - 10, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 3, oy - 14, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 20, oy - 14, 0, 0, 1));
+                for (int step = 0; step < 5; step++)
+                {
+                    if (4 + step < 7 || 4 + step > 9 || (-15 - step) != -18)
+                        list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 4 + step, oy - 15 - step, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 19 - step, oy - 15 - step, 0, 0, 1));
+                }
+            }
+            else
+            {
+                for (int step = 0; step < 5; step++)
+                {
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1 + step, oy - 8 - step, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + CottageWidth - step, oy - 8 - step, 0, 0, 1));
+                }
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 2: JUNGLE (Multi-Tiered Rich Mahogany Pagoda)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildJunglePagodaBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(780);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -20 : -14;
+
+            int bodyTile = pal.BlockTile; // RichMahogany (or fallback)
+            int roofTile = TileID.RedDynastyShingles;
+            int corniceTile = TileID.BambooBlock;
+            int bambooWall = WallID.BambooBlockWall;
+
+            AddClearBoxAndApproaches(list, ox, oy, -2, CottageWidth + 1, roofTopDy);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 12, bodyTile, pal.BeamTile, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, bodyTile, bodyTile, bodyTile, pal.BeamTile, pal.PlatformStyle);
+
+            // Lower Pagoda Tier Wide Curved Upturned Eaves (flaring out to dx = -2 .. 30!)
+            list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox - 2, oy - 7, corniceTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox - 1, oy - 7, corniceTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 29, oy - 7, corniceTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 30, oy - 7, corniceTile, 0, 0));
+
+            if (hasAttic)
+            {
+                // Left lower upturned curved wing (dx = -2..4, solid deck at dy = -8 + upturned tip at dx = -2, dy = -9)
+                for (int dx = -2; dx <= 4; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, roofTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox - 2, oy - 9, roofTile, 0, 0));
+
+                // Right lower upturned curved wing (dx = 19..30, solid deck at dy = -8 + upturned tip at dx = 30, dy = -9)
+                for (int dx = 19; dx <= 30; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, roofTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 30, oy - 9, roofTile, 0, 0));
+
+                // Upper open-air lantern balcony railings flanking the attic (dx = 2..4 and dx = 19..22 at dy = -9)
+                for (int dx = 2; dx <= 4; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Decor", ox + dx, oy - 9, TileID.Platforms, pal.PlatformStyle, 0));
+                for (int dx = 19; dx <= 22; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Decor", ox + dx, oy - 9, TileID.Platforms, pal.PlatformStyle, 0));
+
+                // Upper Pagoda Tier Curved Upturned Eaves (dx = 2..21, dy = -14..-19)
+                for (int dx = 2; dx <= 21; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 14, corniceTile, 0, 0));
+                for (int dx = 2; dx <= 21; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 15, roofTile, 0, 0));
+                for (int dx = 4; dx <= 19; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 16, roofTile, 0, 0));
+                for (int dx = 6; dx <= 17; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 17, roofTile, 0, 0));
+                for (int dx = 8; dx <= 15; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 18, roofTile, 0, 0));
+                for (int dx = 10; dx <= 13; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 19, corniceTile, 0, 0));
+                // Upturned upper pagoda wing tips!
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 2, oy - 16, roofTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 21, oy - 16, roofTile, 0, 0));
+            }
+            else
+            {
+                for (int dx = -2; dx <= 30; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, roofTile, 0, 0));
+                for (int dx = 1; dx <= 27; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, roofTile, 0, 0));
+                for (int dx = 4; dx <= 24; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, roofTile, 0, 0));
+                for (int dx = 7; dx <= 21; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 11, corniceTile, 0, 0));
+                for (int dx = 10; dx <= 18; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 12, roofTile, 0, 0));
+                for (int dx = 12; dx <= 16; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 13, corniceTile, 0, 0));
+                // Upturned pagoda wing tips!
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox - 2, oy - 9, roofTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 30, oy - 9, roofTile, 0, 0));
+            }
+
+            // Alternating Rich Mahogany + Bamboo Accent Walls with Mudstone base & wide windows
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 1; dx <= 10; dx++)
+                {
+                    bool isWin = dx >= 4 && dx <= 7 && (dy == -4 || dy == -3);
+                    int wType = isWin ? pal.WindowWall : (dy == -1 ? pal.Wall2 : ((dx % 2 == 0) ? bambooWall : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+                for (int dx = 12; dx <= 21; dx++)
+                {
+                    bool isWin = dx >= 15 && dx <= 18 && (dy == -4 || dy == -3);
+                    int wType = isWin ? pal.WindowWall : (dy == -1 ? pal.Wall2 : ((dx % 2 == 0) ? bambooWall : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, bambooWall, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+
+            if (hasAttic)
+            {
+                for (int dy = -8; dy >= -13; dy--)
+                {
+                    for (int dx = 6; dx <= 17; dx++)
+                    {
+                        bool isWin = (dy == -11 || dy == -10) && ((dx >= 8 && dx <= 10) || (dx >= 13 && dx <= 15));
+                        int wType = isWin ? pal.WindowWall : (dy == -8 ? pal.Wall2 : ((dx % 2 == 0) ? bambooWall : pal.Wall1));
+                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                    }
+                }
+            }
+
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: false, withBanners: false);
+
+            // Signature Pagoda Hanging Eave Lanterns on both tiers!
+            list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox - 1, oy - 6, TileID.HangingLanterns, pal.LanternStyle, 1));
+            list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 29, oy - 6, TileID.HangingLanterns, pal.LanternStyle, 1));
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 3, oy - 13, TileID.HangingLanterns, pal.LanternStyle, 1));
+                list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + 20, oy - 13, TileID.HangingLanterns, pal.LanternStyle, 1));
+            }
+
+            // Curved Upturned Hammered Eaves! (Bottom-slopes 4/3 underneath tips + top-slopes 2/1 on curves!)
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 2, oy - 7, 0, 0, 4));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 30, oy - 7, 0, 0, 3));
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 2, oy - 9, 0, 0, 1)); // upturned wing hook!
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 30, oy - 9, 0, 0, 2)); // upturned wing hook!
+
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 2, oy - 14, 0, 0, 4));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 14, 0, 0, 3));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 2, oy - 16, 0, 0, 1)); // upper upturned hook!
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 16, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 4, oy - 16, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 19, oy - 16, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 6, oy - 17, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 17, oy - 17, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 8, oy - 18, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 15, oy - 18, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 10, oy - 19, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 13, oy - 19, 0, 0, 1));
+            }
+            else
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 2, oy - 9, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 30, oy - 9, 0, 0, 2));
                 list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 9, 0, 0, 2));
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 2, oy - 10, 0, 0, 2));
-                // Lower right rafters
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 28, oy - 8, 0, 0, 1));
                 list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 27, oy - 9, 0, 0, 1));
-                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 26, oy - 10, 0, 0, 1));
-                // Upper attic gable rafters
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 4, oy - 10, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 24, oy - 10, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 7, oy - 11, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 11, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 10, oy - 12, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 18, oy - 12, 0, 0, 1));
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 3: SNOW (Steep Nordic A-Frame Boreal Lodge)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildSnowNordicLodgeBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(780);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -21 : -14;
+
+            int timberTile = pal.BlockTile; // BorealWood
+            int snowCapTile = TileID.SnowBrick;
+            int hearthStone = TileID.GrayBrick;
+
+            AddClearBoxAndApproaches(list, ox, oy, -1, CottageWidth, roofTopDy);
+            // Insulated stone hearth foundation
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, hearthStone, pal.BeamTile, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, hearthStone, timberTile, timberTile, pal.BeamTile, pal.PlatformStyle);
+
+            // Steep Tall Triangular A-Frame Pitched Roof with Snow Brick Trim!
+            if (hasAttic)
+            {
+                // Left lower A-frame wing sweeping steeply up from dx = -1, dy = -7 to attic wall dx = 5, dy = -13
+                for (int step = 0; step <= 5; step++)
+                {
+                    int dy = -8 - step;
+                    int xLeft = -1 + step;
+                    for (int dx = xLeft; dx <= 4; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, (dx == xLeft) ? snowCapTile : timberTile, 0, 0));
+                }
+                // Right lower A-frame wing sweeping over porch from dx = 29, dy = -8 to attic wall dx = 19, dy = -13
+                for (int step = 0; step <= 5; step++)
+                {
+                    int dy = -8 - step;
+                    int xRight = 29 - step * 2;
+                    if (xRight < 19) xRight = 19;
+                    for (int dx = 19; dx <= xRight; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, (dx >= xRight - 1) ? snowCapTile : timberTile, 0, 0));
+                }
+
+                // Tall pointed Nordic A-frame upper triangle climbing sharply from dy = -14 (dx = 4..19) up to ridge dy = -21 (dx = 11..12)!
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, snowCapTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, snowCapTile, 0, 0));
+                for (int step = 0; step < 7; step++)
+                {
+                    int dy = -15 - step;
+                    int xMin = 5 + step;
+                    int xMax = 18 - step;
+                    for (int dx = xMin; dx <= xMax; dx++)
+                    {
+                        bool isOuterSnow = (dx == xMin || dx == xMax || step >= 5);
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, isOuterSnow ? snowCapTile : timberTile, 0, 0));
+                    }
+                }
+            }
+            else
+            {
+                // 2-room tall A-frame rising from dy = -8 to pointed peak dy = -14
+                for (int step = 0; step < 7; step++)
+                {
+                    int dy = -8 - step;
+                    int xMin = -1 + step * 2;
+                    int xMax = CottageWidth - step * 2;
+                    if (xMin > xMax) break;
+                    for (int dx = xMin; dx <= xMax; dx++)
+                    {
+                        bool isOuterSnow = (dx <= xMin + 1 || dx >= xMax - 1 || step >= 5);
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, isOuterSnow ? snowCapTile : timberTile, 0, 0));
+                    }
+                }
+            }
+
+            // Wide Glass Snow-View Windows + Boreal Wood & Snow Brick hearth walls
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 1; dx <= 10; dx++)
+                {
+                    bool isWin = dx >= 3 && dx <= 6 && dy >= -5 && dy <= -3;
+                    int wType = isWin ? pal.WindowWall : (dx >= 7 && dx <= 9 ? WallID.SnowBrick : (dy >= -2 ? pal.Wall2 : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+                for (int dx = 12; dx <= 21; dx++)
+                {
+                    bool isWin = dx >= 15 && dx <= 18 && dy >= -5 && dy <= -3;
+                    int wType = isWin ? pal.WindowWall : (dy >= -2 ? pal.Wall2 : pal.Wall1);
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+
+            if (hasAttic)
+            {
+                for (int dy = -8; dy >= -13; dy--)
+                {
+                    for (int dx = 6; dx <= 17; dx++)
+                    {
+                        bool isPanoramicWin = (dy >= -12 && dy <= -10 && dx >= 9 && dx <= 14);
+                        int wType = isPanoramicWin ? pal.WindowWall : (dy >= -9 ? pal.Wall2 : pal.Wall1);
+                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                    }
+                }
+            }
+
+            // Cozy indoor stone Fireplace + Boreal furniture & lighting
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: true, withBanners: false);
+
+            // Crisp hammered A-frame snow slopes!
+            if (hasAttic)
+            {
+                for (int step = 0; step <= 5; step++)
+                {
+                    int dy = -8 - step;
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1 + step, oy + dy, 0, 0, 2));
+                    int xRight = 29 - step * 2;
+                    if (xRight >= 19)
+                        list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xRight, oy + dy, 0, 0, 1));
+                }
                 list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 4, oy - 14, 0, 0, 2));
                 list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 19, oy - 14, 0, 0, 1));
+                for (int step = 0; step < 7; step++)
+                {
+                    int dy = -15 - step;
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 5 + step, oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 18 - step, oy + dy, 0, 0, 1));
+                }
+            }
+            else
+            {
+                for (int step = 0; step < 7; step++)
+                {
+                    int dy = -8 - step;
+                    int xMin = -1 + step * 2;
+                    int xMax = CottageWidth - step * 2;
+                    if (xMin > xMax) break;
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xMin, oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xMax, oy + dy, 0, 0, 1));
+                }
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 4: DESERT (Sandstone Oasis Villa — Flat Stepped Terrace + Parapets)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildDesertOasisVillaBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(740);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -18 : -13;
+
+            int sandstone = pal.BlockTile; // SmoothSandstone (or fallback)
+            int brickAccent = TileID.SandstoneBrick;
+            int palmTrim = TileID.PalmWood;
+
+            AddClearBoxAndApproaches(list, ox, oy, 0, CottageWidth - 1, roofTopDy);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, brickAccent, pal.BeamTile, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, brickAccent, sandstone, sandstone, pal.BeamTile, pal.PlatformStyle);
+
+            // Tall decorative Sandstone Column archway flanking Pylon porch (dx = 23 & dx = 28) + sloped arch spandrels!
+            for (int dy = -1; dy >= -6; dy--)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Decor", ox + 23, oy + dy, pal.BeamTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Decor", ox + 24, oy - 6, sandstone, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Decor", ox + 26, oy - 6, sandstone, 0, 0));
+
+            // Flat Stepped Middle-Eastern Terrace Roof with Palm Wood Trim & Crenellated Parapet Blocks!
+            if (hasAttic)
+            {
+                // Lower wing flat terrace trim (dx = 0..4 and dx = 19..28)
+                for (int dx = 0; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, palmTrim, 0, 0));
+                for (int dx = 19; dx <= 28; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, palmTrim, 0, 0));
+                // Lower terrace crenellated parapet merlons
+                for (int dx = 0; dx <= 4; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, sandstone, 0, 0));
+                for (int dx = 20; dx <= 28; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, sandstone, 0, 0));
+
+                // Upper flat villa roof slab + Palm Wood frieze + crenellated parapet + small stepped cupola
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, sandstone, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, sandstone, 0, 0));
+                for (int dx = 5; dx <= 18; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 15, palmTrim, 0, 0));
+                for (int dx = 5; dx <= 17; dx += 2)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 16, sandstone, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 18, oy - 16, sandstone, 0, 0));
+                // Stepped oasis cupola cap in center
+                for (int dx = 9; dx <= 14; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 16, brickAccent, 0, 0));
+                for (int dx = 10; dx <= 13; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 17, sandstone, 0, 0));
+            }
+            else
+            {
+                // 2-room flat stepped oasis terrace roof with raised central clerestory & crenellated parapets!
+                for (int dx = 0; dx < CottageWidth; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, palmTrim, 0, 0));
+                // Outer terrace parapets
+                for (int dx = 0; dx <= 4; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, sandstone, 0, 0));
+                for (int dx = 22; dx <= 28; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, sandstone, 0, 0));
+                // Raised central stepped terrace block (dx = 5..21)
+                for (int dx = 5; dx <= 21; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, sandstone, 0, 0));
+                for (int dx = 6; dx <= 20; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, brickAccent, 0, 0));
+                for (int dx = 6; dx <= 20; dx += 2)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 11, sandstone, 0, 0));
+            }
+
+            // Smooth Sandstone + Palm Wood pilaster trim + recessed arched windows
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 1; dx <= 10; dx++)
+                {
+                    bool isWin = (dx >= 5 && dx <= 6 && dy >= -5 && dy <= -3);
+                    bool isPilaster = (dx == 4 || dx == 7);
+                    int wType = isWin ? pal.WindowWall : (isPilaster ? WallID.PalmWood : (dy >= -2 ? pal.Wall2 : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+                for (int dx = 12; dx <= 21; dx++)
+                {
+                    bool isWin = (dx >= 16 && dx <= 17 && dy >= -5 && dy <= -3);
+                    bool isPilaster = (dx == 15 || dx == 18);
+                    int wType = isWin ? pal.WindowWall : (isPilaster ? WallID.PalmWood : (dy >= -2 ? pal.Wall2 : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+
+            if (hasAttic)
+            {
+                for (int dy = -8; dy >= -13; dy--)
+                {
+                    for (int dx = 6; dx <= 17; dx++)
+                    {
+                        bool isWin = (dy >= -12 && dy <= -10) && ((dx >= 8 && dx <= 9) || (dx >= 14 && dx <= 15));
+                        bool isPilaster = (dx == 7 || dx == 10 || dx == 13 || dx == 16);
+                        int wType = isWin ? pal.WindowWall : (isPilaster ? WallID.PalmWood : (dy >= -9 ? pal.Wall2 : pal.Wall1));
+                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                    }
+                }
+            }
+
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: false, withBanners: false);
+
+            // Warm rooftop desert parapet torches!
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 1, oy - 9, TileID.Torches, pal.TorchStyle, 0));
+            list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 27, oy - 9, TileID.Torches, pal.TorchStyle, 0));
+
+            // Sculpted archway spandrels on Pylon porch (bottom slopes 3 & 4) + cupola bevels
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 24, oy - 6, 0, 0, 4));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 26, oy - 6, 0, 0, 3));
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 10, oy - 17, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 13, oy - 17, 0, 0, 1));
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 5: CAVERN (Dwarven Stone Brick Keep — Battlements + Vaulted Corbels)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildCavernDwarvenKeepBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(760);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -18 : -12;
+
+            int brickTile = pal.BlockTile; // GrayBrick
+            int slabTile = TileID.StoneSlab;
+
+            AddClearBoxAndApproaches(list, ox, oy, 0, CottageWidth - 1, roofTopDy);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, slabTile, brickTile, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, slabTile, brickTile, slabTile, brickTile, pal.PlatformStyle);
+
+            // Fortified stone arch header on porch
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 23, oy - 6, slabTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 27, oy - 6, slabTile, 0, 0));
+
+            // Recessed Vaulted Ceiling Corners inside EVERY chamber!
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 1, oy - 6, brickTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 10, oy - 6, brickTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 12, oy - 6, brickTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 21, oy - 6, brickTile, 0, 0));
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 6, oy - 13, brickTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Frame", ox + 17, oy - 13, brickTile, 0, 0));
+            }
+
+            // Heavy Crenellated Castle Battlements across the top!
+            if (hasAttic)
+            {
+                // Lower left & right fortified bastion parapets with raised corner watchtowers
+                for (int dx = 0; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 0, oy - 9, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 1, oy - 9, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 3, oy - 9, slabTile, 0, 0));
+
+                for (int dx = 19; dx <= 28; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
+                for (int dx = 20; dx <= 28; dx += 2) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 27, oy - 9, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 28, oy - 10, slabTile, 0, 0));
+
+                // Upper Keep Rampart + Heavy Double-High Crenellated Battlements (dx = 4..19, dy = -15..-17)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, slabTile, 0, 0));
+                for (int dx = 4; dx <= 19; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 15, brickTile, 0, 0));
+                // Alternating merlons (2 wide, 1 embrasure gap)
+                int[] merlons = new int[] { 4, 5, 7, 8, 11, 12, 15, 16, 18, 19 };
+                for (int m = 0; m < merlons.Length; m++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + merlons[m], oy - 16, slabTile, 0, 0));
+                // Corner keep turret crowns
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 17, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 17, slabTile, 0, 0));
+            }
+            else
+            {
+                for (int dx = 0; dx < CottageWidth; dx++)
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, brickTile, 0, 0));
+                for (int dx = 0; dx < CottageWidth; dx += 3)
+                {
+                    list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, slabTile, 0, 0));
+                    if (dx + 1 < CottageWidth)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx + 1, oy - 9, slabTile, 0, 0));
+                }
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 0, oy - 10, slabTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 28, oy - 10, slabTile, 0, 0));
+            }
+
+            // Stone Slab + Gray Brick Keep Masonry & Fortress Arrow-Slit Windows
+            for (int dy = -1; dy >= -6; dy--)
+            {
+                for (int dx = 1; dx <= 10; dx++)
+                {
+                    bool isSlit = (dx == 5 && dy >= -5 && dy <= -3);
+                    bool isHearthBack = (dx >= 7 && dx <= 9);
+                    int wType = isSlit ? pal.WindowWall : (isHearthBack ? WallID.StoneSlab : (dy >= -2 ? WallID.StoneSlab : pal.Wall1));
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+                for (int dx = 12; dx <= 21; dx++)
+                {
+                    bool isSlit = ((dx == 15 || dx == 18) && dy >= -5 && dy <= -3);
+                    int wType = isSlit ? pal.WindowWall : (dy >= -2 ? WallID.StoneSlab : pal.Wall1);
+                    list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                }
+            }
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, WallID.StoneSlab, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, WallID.StoneSlab, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+
+            if (hasAttic)
+            {
+                for (int dy = -8; dy >= -13; dy--)
+                {
+                    for (int dx = 6; dx <= 17; dx++)
+                    {
+                        bool isSlit = ((dx == 9 || dx == 14) && dy >= -12 && dy <= -10);
+                        int wType = isSlit ? pal.WindowWall : (dy >= -9 ? WallID.StoneSlab : pal.Wall1);
+                        list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wType, 0, 0));
+                    }
+                }
+            }
+
+            // Dwarven Forge Hearth + Keep Banners + Furniture
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: true, withBanners: true);
+
+            // Battlement watchfire torches in embrasures
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 6, oy - 16, TileID.Torches, pal.TorchStyle, 0));
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 17, oy - 16, TileID.Torches, pal.TorchStyle, 0));
+            }
+            else
+            {
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 2, oy - 9, TileID.Torches, pal.TorchStyle, 0));
+                list.Add(MakeAction(BuildOp.PlaceTorch, "Lighting", ox + 26, oy - 9, TileID.Torches, pal.TorchStyle, 0));
+            }
+
+            // Hammer vaulted ceiling corbels inside rooms & porch arch!
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 6, 0, 0, 4));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 10, oy - 6, 0, 0, 3));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 12, oy - 6, 0, 0, 4));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 6, 0, 0, 3));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 23, oy - 6, 0, 0, 4));
+            list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 27, oy - 6, 0, 0, 3));
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 6, oy - 13, 0, 0, 4));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 17, oy - 13, 0, 0, 3));
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 6A: OCEAN (Elevated Stilt Pier Bungalow + Extended Fishing Pier Deck)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildOceanStiltBungalowBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(780);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -19 : -12;
+
+            int palmTile = pal.BlockTile; // PalmWood
+            int pierMaxDx = CottageWidth + 5; // Extended 6-tile wooden fishing pier deck (dx = 29..34, inside 6-tile safety pad!)
+
+            AddClearBoxAndApproaches(list, ox, oy, -1, CottageWidth, roofTopDy);
+            // Clear above extended fishing pier deck
+            for (int dx = CottageWidth; dx <= pierMaxDx; dx++)
+            {
+                for (int dy = -5; dy <= 0; dy++)
+                {
+                    Tile t = Framing.GetTileSafely(ox + dx, oy + dy);
+                    if (t.HasTile)
+                        list.Add(MakeAction(BuildOp.ClearTile, "Clearing", ox + dx, oy + dy, 0, 0, 0));
+                }
+            }
+
+            // Tall timber pier stilts extending cleanly into water (depth up to 26 tiles!)
+            AddFoundationStilts(list, ox, oy, 0, pierMaxDx, 26, palmTile, pal.BeamTile, 3);
+
+            // Standard 2/3-room bungalow frame + extended fishing pier deck!
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, palmTile, palmTile, palmTile, pal.BeamTile, pal.PlatformStyle);
+
+            // Extended wooden fishing pier deck (dx = 29..34, dy = 0) + mooring bollard + fishing lantern post
+            for (int dx = CottageWidth; dx <= pierMaxDx; dx++)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Pier Deck", ox + dx, oy, palmTile, 0, 0));
+            // Pier railing & lantern post at far end
+            for (int dy = -1; dy >= -4; dy--)
+                list.Add(MakeAction(BuildOp.PlaceTile, "Pier Deck", ox + pierMaxDx, oy + dy, pal.BeamTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Pier Deck", ox + pierMaxDx, oy - 5, palmTile, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceTile, "Pier Deck", ox + pierMaxDx - 1, oy - 5, palmTile, 0, 0));
+
+            // Breezy low-slope tropical veranda roof with wide overhangs
+            if (hasAttic)
+            {
+                for (int dx = -1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, palmTile, 0, 0));
+                for (int dx = 1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, palmTile, 0, 0));
+                for (int dx = 19; dx <= 29; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, palmTile, 0, 0));
+                for (int dx = 19; dx <= 27; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, palmTile, 0, 0));
+
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 3, oy - 14, palmTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 4, oy - 14, palmTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 19, oy - 14, palmTile, 0, 0));
+                list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + 20, oy - 14, palmTile, 0, 0));
                 for (int step = 0; step < 4; step++)
                 {
-                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 5 + step, oy - 15 - step, 0, 0, 2));
-                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 18 - step, oy - 15 - step, 0, 0, 1));
+                    int dy = -15 - step;
+                    for (int dx = 4 + step * 2; dx <= 19 - step * 2; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, palmTile, 0, 0));
                 }
             }
             else
             {
                 for (int step = 0; step < 4; step++)
                 {
-                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + step, oy - 8 - step, 0, 0, 2));
-                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + (CottageWidth - 1) - step, oy - 8 - step, 0, 0, 1));
+                    int dy = -8 - step;
+                    for (int dx = -1 + step * 2; dx <= CottageWidth - step * 2; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, palmTile, 0, 0));
+                }
+            }
+
+            // Wide breezy ocean-view glass windows + Palm Wood siding
+            AddRoomWalls(list, ox, oy, 1, 10, -6, -1, 3, 8, -5, -3, pal);
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+            AddRoomWalls(list, ox, oy, 12, 21, -6, -1, 14, 19, -5, -3, pal);
+            if (hasAttic)
+                AddRoomWalls(list, ox, oy, 6, 17, -13, -8, 8, 15, -12, -10, pal);
+
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: false, withBanners: false);
+            // Pier hanging lantern over the fishing dock!
+            list.Add(MakeAction(BuildOp.PlaceObject, "Lighting", ox + pierMaxDx - 1, oy - 4, TileID.HangingLanterns, pal.LanternStyle, 1));
+
+            // Sloped tropical veranda trim
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1, oy - 8, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 9, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 29, oy - 8, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 27, oy - 9, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 3, oy - 14, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 20, oy - 14, 0, 0, 1));
+                for (int step = 0; step < 4; step++)
+                {
+                    int xL = 4 + step * 2;
+                    int xR = 19 - step * 2;
+                    if (xL < xR)
+                    {
+                        list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xL, oy - 15 - step, 0, 0, 2));
+                        list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + xR, oy - 15 - step, 0, 0, 1));
+                    }
+                }
+            }
+            else
+            {
+                for (int step = 0; step < 4; step++)
+                {
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1 + step * 2, oy - 8 - step, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + CottageWidth - step * 2, oy - 8 - step, 0, 0, 1));
+                }
+            }
+
+            return list;
+        }
+
+        // -------------------------------------------------------------------------
+        // STYLE 6B: MUSHROOM (Curved Glowing Mushroom Cap Dome)
+        // -------------------------------------------------------------------------
+        private static List<BuildAction> BuildMushroomCapDomeBlueprint(int ox, int oy, int rooms, BiomePalette pal)
+        {
+            var list = new List<BuildAction>(740);
+            bool hasAttic = rooms >= 3;
+            int roofTopDy = hasAttic ? -20 : -14;
+
+            int capTile = pal.BlockTile; // MushroomBlock
+
+            AddClearBoxAndApproaches(list, ox, oy, -2, CottageWidth + 1, roofTopDy);
+            AddFoundationStilts(list, ox, oy, 0, CottageWidth - 1, 10, capTile, pal.BeamTile, 4);
+            AddStandardHousingStructureFrame(list, ox, oy, hasAttic, capTile, capTile, capTile, pal.BeamTile, pal.PlatformStyle);
+
+            // Curved Stepped/Sloped Glowing Mushroom Cap Dome Roof!
+            if (hasAttic)
+            {
+                // Lower fungal shelf caps flanking attic
+                for (int dx = -2; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, capTile, 0, 0));
+                for (int dx = -1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, capTile, 0, 0));
+                for (int dx = 1; dx <= 4; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, capTile, 0, 0));
+
+                for (int dx = 19; dx <= 30; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 8, capTile, 0, 0));
+                for (int dx = 19; dx <= 29; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 9, capTile, 0, 0));
+                for (int dx = 19; dx <= 26; dx++) list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy - 10, capTile, 0, 0));
+
+                // Upper rounded Mushroom Cap Dome arching smoothly from dx = 2..21 up to crown dx = 8..15!
+                int[] domeL = new int[] { 2, 2, 3, 5, 7, 9 };
+                int[] domeR = new int[] { 21, 21, 20, 18, 16, 14 };
+                for (int s = 0; s < domeL.Length; s++)
+                {
+                    int dy = -14 - s;
+                    for (int dx = domeL[s]; dx <= domeR[s]; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, capTile, 0, 0));
+                }
+            }
+            else
+            {
+                // Iconic wide Glowing Mushroom Cap Dome across full cottage width (dy = -8..-14)
+                int[] domeL = new int[] { -2, -2, -1, 1, 4, 8, 11 };
+                int[] domeR = new int[] { 30, 30, 29, 27, 24, 20, 17 };
+                for (int s = 0; s < domeL.Length; s++)
+                {
+                    int dy = -8 - s;
+                    for (int dx = domeL[s]; dx <= domeR[s]; dx++)
+                        list.Add(MakeAction(BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, capTile, 0, 0));
+                }
+            }
+
+            // Glowing Mushroom Walls + Porthole Glass Windows
+            AddRoomWalls(list, ox, oy, 1, 10, -6, -1, 5, 6, -4, -3, pal);
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 1, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 2, pal.Wall2, 0, 0));
+            list.Add(MakeAction(BuildOp.PlaceWall, "Walls", ox + 11, oy - 3, pal.Wall1, 0, 0));
+            AddRoomWalls(list, ox, oy, 12, 21, -6, -1, 16, 17, -4, -3, pal);
+            if (hasAttic)
+                AddRoomWalls(list, ox, oy, 6, 17, -13, -8, 10, 13, -11, -10, pal);
+
+            AddStandardHousingFurniture(list, ox, oy, hasAttic, pal, withFireplaceInRoom1: false, withBanners: false);
+
+            // Sculpt smooth dome curvature with hammered top & underside cap-gill slopes!
+            if (hasAttic)
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 2, oy - 8, 0, 0, 4));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 1, oy - 9, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 1, oy - 10, 0, 0, 2));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 30, oy - 8, 0, 0, 3));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 29, oy - 9, 0, 0, 1));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 26, oy - 10, 0, 0, 1));
+
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 2, oy - 14, 0, 0, 4));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 21, oy - 14, 0, 0, 3));
+                int[] domeL = new int[] { 2, 3, 5, 7, 9 };
+                int[] domeR = new int[] { 21, 20, 18, 16, 14 };
+                for (int s = 0; s < domeL.Length; s++)
+                {
+                    int dy = -15 - s;
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + domeL[s], oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + domeR[s], oy + dy, 0, 0, 1));
+                }
+            }
+            else
+            {
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox - 2, oy - 8, 0, 0, 4));
+                list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + 30, oy - 8, 0, 0, 3));
+                int[] domeL = new int[] { -2, -1, 1, 4, 8, 11 };
+                int[] domeR = new int[] { 30, 29, 27, 24, 20, 17 };
+                for (int s = 0; s < domeL.Length; s++)
+                {
+                    int dy = -9 - s;
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + domeL[s], oy + dy, 0, 0, 2));
+                    list.Add(MakeAction(BuildOp.SlopeTile, "Roof Trim", ox + domeR[s], oy + dy, 0, 0, 1));
                 }
             }
 
@@ -2160,7 +3453,7 @@ namespace CalamityGuildAI12
         {
             if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
                 return false;
-            if (activeProject != null)
+            if (!CanAcceptMoreProjects || HasActiveProjectWithId("hellbridge"))
                 return false;
 
             GuildMember builder = PickBuilderMember(owner, assigneeName, preferFortifier: true);
@@ -2309,7 +3602,11 @@ namespace CalamityGuildAI12
                 return false;
             }
 
-            activeProject = new ActiveBuildProject
+            ComputeActionsBounds(actions, startX, bridgeY, out int bMinX, out int bMaxX, out int bMinY, out int bMaxY);
+            if (OverlapsAnyActiveProject(bMinX, bMaxX, bMinY, bMaxY, 4))
+                return false;
+
+            activeProjects.Add(new ActiveBuildProject
             {
                 Id = "hellbridge",
                 Kind = "hellbridge",
@@ -2320,13 +3617,16 @@ namespace CalamityGuildAI12
                 AssigneeSlotIndex = builder.SlotIndex,
                 OriginX = startX,
                 OriginY = bridgeY,
+                BoundsMinX = bMinX,
+                BoundsMaxX = bMaxX,
+                BoundsMinY = bMinY,
+                BoundsMaxY = bMaxY,
                 HellbridgeTargetEndX = endX,
                 Actions = actions,
                 ActionIndex = 0,
                 ExecutedActions = 0,
                 ReservedBuffItems = reservedBuffs
-            };
-            actionTickCounter = 0;
+            });
 
             if (ShowChatUpdates())
             {
@@ -2372,7 +3672,7 @@ namespace CalamityGuildAI12
         {
             if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
                 return false;
-            if (activeProject != null)
+            if (!CanAcceptMoreProjects || HasActiveProjectWithId("surface_arena"))
                 return false;
 
             GuildMember builder = PickBuilderMember(owner, assigneeName, preferFortifier: true);
@@ -2504,7 +3804,11 @@ namespace CalamityGuildAI12
                     actions.Add(MakeAction(BuildOp.PlaceBuffItem, "Buffs", gx, gy - 4, TileID.Sunflower, 0, ItemID.Sunflower));
             }
 
-            activeProject = new ActiveBuildProject
+            ComputeActionsBounds(actions, x0 + ArenaWidth / 2, tier0Y, out int bMinX, out int bMaxX, out int bMinY, out int bMaxY);
+            if (OverlapsAnyActiveProject(bMinX, bMaxX, bMinY, bMaxY, 6))
+                return false;
+
+            activeProjects.Add(new ActiveBuildProject
             {
                 Id = "surface_arena",
                 Kind = "surface_arena",
@@ -2515,12 +3819,15 @@ namespace CalamityGuildAI12
                 AssigneeSlotIndex = builder.SlotIndex,
                 OriginX = x0 + ArenaWidth / 2,
                 OriginY = tier0Y,
+                BoundsMinX = bMinX,
+                BoundsMaxX = bMaxX,
+                BoundsMinY = bMinY,
+                BoundsMaxY = bMaxY,
                 Actions = actions,
                 ActionIndex = 0,
                 ExecutedActions = 0,
                 ReservedBuffItems = reservedBuffs
-            };
-            actionTickCounter = 0;
+            });
 
             if (ShowChatUpdates())
             {
@@ -2528,6 +3835,74 @@ namespace CalamityGuildAI12
                     "[Architect] " + builder.Name + " is building the 150-tile 3-tier Surface Boss Arena (" +
                     (platConsumed > 0 ? (platConsumed + " Platforms") : "Wood Platforms") +
                     (torchConsumed > 0 ? (" + " + torchConsumed + " Torches") : "") + ")!",
+                    BuildChatColor);
+            }
+
+            return true;
+        }
+
+        internal bool QueueExternalProject(
+            Player owner,
+            string id,
+            string kind,
+            string title,
+            string assigneeName,
+            int originX,
+            int originY,
+            List<BuildAction> actions,
+            Dictionary<int, int> reservedBuffs,
+            Action<Player, string> onComplete)
+        {
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
+                return false;
+            if (!CanAcceptMoreProjects)
+                return false;
+            if (string.IsNullOrWhiteSpace(id) || HasActiveProjectWithId(id))
+                return false;
+            if (actions == null || actions.Count == 0)
+                return false;
+
+            ComputeActionsBounds(actions, originX, originY, out int bMinX, out int bMaxX, out int bMinY, out int bMaxY);
+            if (OverlapsAnyActiveProject(bMinX, bMaxX, bMinY, bMaxY, 4))
+                return false;
+
+            string safeKind = kind ?? "external";
+            bool preferFortifier = safeKind == "spawn_arena" || safeKind == "jungle_arena" || safeKind == "hellevator" || safeKind == "hellbridge";
+            GuildMember builder = PickBuilderMember(owner, assigneeName, preferFortifier);
+            if (builder == null)
+                return false;
+
+            bool allowNearSpawn = safeKind == "base_renovation" || safeKind == "base_demolish" || safeKind == "spawn_arena";
+
+            var proj = new ActiveBuildProject
+            {
+                Id = id,
+                Kind = safeKind,
+                BiomeKey = "",
+                Title = string.IsNullOrWhiteSpace(title) ? id : title,
+                AssigneeStableId = builder.StableId,
+                AssigneeName = builder.Name,
+                AssigneeSlotIndex = builder.SlotIndex,
+                OriginX = originX,
+                OriginY = originY,
+                BoundsMinX = bMinX,
+                BoundsMaxX = bMaxX,
+                BoundsMinY = bMinY,
+                BoundsMaxY = bMaxY,
+                AllowNearSpawn = allowNearSpawn,
+                Actions = actions,
+                ActionIndex = 0,
+                ExecutedActions = 0,
+                ReservedBuffItems = reservedBuffs != null ? new Dictionary<int, int>(reservedBuffs) : new Dictionary<int, int>(),
+                OnComplete = onComplete
+            };
+
+            activeProjects.Add(proj);
+
+            if (ShowChatUpdates())
+            {
+                Main.NewText(
+                    "[Architect] " + builder.Name + " started project: " + proj.Title + " (" + actions.Count + " build steps)!",
                     BuildChatColor);
             }
 
@@ -2632,11 +4007,16 @@ namespace CalamityGuildAI12
         // 6. CONTINUOUS AUTO-BUILD SELECTOR
         // =========================================================================
 
-        public bool TryStartNextAutoBuild(Player owner)
+        public bool TryQueueNextAutoBuild(Player owner)
+        {
+            return TryQueueNextMissingTown(owner);
+        }
+
+        public bool TryQueueNextMissingTown(Player owner)
         {
             if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
                 return false;
-            if (HasActiveProject || FastBrainRoamAndRally.IsBossCombatActive())
+            if (!CanAcceptMoreProjects || FastBrainRoamAndRally.IsBossCombatActive())
                 return false;
             if (GuildAIConfig.Instance != null && !GuildAIConfig.Instance.EnableLivingWorldBuilder)
                 return false;
@@ -2655,6 +4035,8 @@ namespace CalamityGuildAI12
                     continue;
                 if (data.HasCompletedTown(biome))
                     continue;
+                if (HasActiveProjectWithId("town_" + biome.ToLowerInvariant()))
+                    continue;
                 string cdKey = "town:" + biome;
                 if (IsOnCooldown(cdKey))
                     continue;
@@ -2666,23 +4048,49 @@ namespace CalamityGuildAI12
                 SetCooldown(cdKey);
             }
 
-            // Priority 2: Surface Boss Arena if not built
-            if (!data.ArenaBuilt && !IsOnCooldown("arena"))
+            return false;
+        }
+
+        public bool TryStartNextAutoBuild(Player owner)
+        {
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
+                return false;
+            if (!CanAcceptMoreProjects || FastBrainRoamAndRally.IsBossCombatActive())
+                return false;
+            if (GuildAIConfig.Instance != null && !GuildAIConfig.Instance.EnableLivingWorldBuilder)
+                return false;
+
+            GuildWorldData data = GuildWorldData.Instance;
+            if (data == null)
+                return false;
+
+            WorldBiomeLocator.EnsureScanned();
+
+            // 1. Prefer GuildBaseRenovator's full autonomous build queue (which checks missing Biome Towns first!)
+            if (GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.TryQueueNextIdleWorldBuild(owner))
+                return true;
+
+            // 2. Direct fallback: missing Biome Towns
+            if (TryQueueNextMissingTown(owner))
+                return true;
+
+            // 3. Surface Boss Arena if not built
+            if (!data.ArenaBuilt && !HasActiveProjectWithId("surface_arena") && !IsOnCooldown("arena"))
             {
                 if (QueueBuildArena(owner, ""))
                     return true;
                 SetCooldown("arena");
             }
 
-            // Priority 3: WoF Hellbridge (in 350-tile chunks so the builder doesn't lock forever!)
-            if (!Main.hardMode && !data.HellbridgeDone && !IsOnCooldown("hellbridge"))
+            // 4. WoF Hellbridge (in 450-tile stretches)
+            if (!Main.hardMode && !data.HellbridgeDone && !HasActiveProjectWithId("hellbridge") && !IsOnCooldown("hellbridge"))
             {
-                if (QueueBuildHellbridge(owner, "", 350))
+                if (QueueBuildHellbridge(owner, "", 450))
                     return true;
                 SetCooldown("hellbridge");
             }
 
-            // Priority 4: Install missing Pylons on any already-completed town once gold & NPCs allow!
+            // 5. Install missing Pylons on any already-completed town once gold & NPCs allow!
             for (int i = 0; i < data.BuiltTowns.Count; i++)
             {
                 BuiltTownRecord town = data.BuiltTowns[i];
@@ -2710,7 +4118,7 @@ namespace CalamityGuildAI12
         // 7. LIVE ACTION EXECUTION, ANIMATION & FINALIZATION
         // =========================================================================
 
-        private static BuildAction MakeAction(BuildOp op, string phase, int x, int y, int typeId, int style, int dir)
+        internal static BuildAction MakeAction(BuildOp op, string phase, int x, int y, int typeId, int style, int dir)
         {
             return new BuildAction
             {
@@ -2732,35 +4140,74 @@ namespace CalamityGuildAI12
             Tile t = Framing.GetTileSafely(act.X, act.Y);
             if (act.Op == BuildOp.ClearTile)
                 return !t.HasTile;
+            if (act.Op == BuildOp.ClearWall)
+                return t.WallType == 0;
             if (act.Op == BuildOp.PlaceTile)
-                return t.HasTile && t.TileType == act.TypeId && act.TypeId != TileID.Platforms;
+                return t.HasTile && t.TileType == act.TypeId && act.TypeId != TileID.Platforms && act.TypeId != TileID.PlanterBox;
             if (act.Op == BuildOp.PlaceWall)
                 return t.WallType == act.TypeId;
+            if (act.Op == BuildOp.PlaceHoneyLiquid)
+                return t.LiquidAmount >= 200 && t.LiquidType == LiquidID.Honey;
             return false;
+        }
+
+        private static void RecordDemolishedTileReclaim(ActiveBuildProject proj, int tileType)
+        {
+            if (proj == null || proj.Kind != "base_demolish")
+                return;
+            int itemId = 0;
+            if (tileType == TileID.WoodBlock) itemId = ItemID.Wood;
+            else if (tileType == TileID.Platforms) itemId = ItemID.WoodPlatform;
+            else if (tileType == TileID.Torches) itemId = ItemID.Torch;
+            else if (tileType == TileID.WorkBenches) itemId = ItemID.Wood;
+            else if (tileType == TileID.Tables) itemId = ItemID.Wood;
+            else if (tileType == TileID.Chairs) itemId = ItemID.Wood;
+            else if (tileType == TileID.ClosedDoor || tileType == TileID.OpenDoor) itemId = ItemID.Wood;
+
+            if (itemId <= 0)
+                return;
+
+            int cur = proj.ReclaimedItems.TryGetValue(itemId, out int v) ? v : 0;
+            proj.ReclaimedItems[itemId] = cur + 1;
         }
 
         private static bool ExecuteBuildAction(BuildAction act, Player owner, ActiveBuildProject proj)
         {
             bool isTown = proj.Kind == "biome_town";
+            bool isRenovation = proj.Kind == "base_renovation" || proj.Kind == "greenhouse" || proj.Kind == "sky_house";
+            bool isDemolish = proj.Kind == "base_demolish";
+            bool isSpawnArena = proj.Kind == "spawn_arena";
+            bool isJungleArena = proj.Kind == "jungle_arena";
+
+            bool allowBlueprintReplace = isTown || isRenovation || isDemolish;
+            bool enforceStationShield = isDemolish || isSpawnArena || isRenovation;
+            bool enforceBossTriggerShield = isJungleArena;
+
             if (!WorldGen.InWorld(act.X, act.Y, 40))
+                return false;
+
+            // IRONCLAD 12-tile Magic Storage Shield on EVERY single tile edit across ALL BuildOps!
+            if (IsMagicStorageShieldedHard(act.X, act.Y, 12))
                 return false;
 
             try
             {
                 if (act.Op == BuildOp.ClearTile)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, isTown))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (!t.HasTile)
                         return false;
 
+                    int oldType = t.TileType;
+
                     // Terramate-inspired Falling Sand/Silt/Slush stabilization: solidify ceiling tile above so sand never pours into cleared rooms!
-                    if (isTown && WorldGen.InWorld(act.X, act.Y - 1, 42))
+                    if ((isTown || isRenovation || proj.Kind == "hellevator" || isJungleArena) && WorldGen.InWorld(act.X, act.Y - 1, 42))
                     {
                         Tile above = Framing.GetTileSafely(act.X, act.Y - 1);
                         if (above.HasTile && above.TileType < TileID.Sets.Falling.Length && TileID.Sets.Falling[above.TileType] &&
-                            !IsTileProtectedAtRuntime(act.X, act.Y - 1, true))
+                            !IsTileProtectedAtRuntime(act.X, act.Y - 1, true, enforceStationShield, enforceBossTriggerShield))
                         {
                             above.TileType = (above.TileType == TileID.Sand || above.TileType == TileID.HardenedSand)
                                 ? TileID.Sandstone
@@ -2771,12 +4218,32 @@ namespace CalamityGuildAI12
 
                     WorldGen.KillTile(act.X, act.Y, false, false, true);
                     WorldGen.SquareTileFrame(act.X, act.Y, true);
+                    if (isDemolish)
+                        RecordDemolishedTileReclaim(proj, oldType);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.ClearWall)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                        return false;
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (t.WallType == 0 || Main.wallDungeon[t.WallType])
+                        return false;
+                    ushort oldWall = t.WallType;
+                    WorldGen.KillWall(act.X, act.Y, false);
+                    WorldGen.SquareWallFrame(act.X, act.Y, true);
+                    if (isDemolish && oldWall == WallID.Wood)
+                    {
+                        int cur = proj.ReclaimedItems.TryGetValue(ItemID.WoodWall, out int v) ? v : 0;
+                        proj.ReclaimedItems[ItemID.WoodWall] = cur + 1;
+                    }
                     return true;
                 }
 
                 if (act.Op == BuildOp.PlaceTile)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, isTown))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (t.HasTile && t.TileType != act.TypeId)
@@ -2791,6 +4258,8 @@ namespace CalamityGuildAI12
 
                 if (act.Op == BuildOp.PlaceWall)
                 {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                        return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (t.WallType > 0 && Main.wallDungeon[t.WallType])
                         return false;
@@ -2806,7 +4275,7 @@ namespace CalamityGuildAI12
 
                 if (act.Op == BuildOp.PlaceTorch)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, isTown))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (t.HasTile)
@@ -2819,7 +4288,7 @@ namespace CalamityGuildAI12
 
                 if (act.Op == BuildOp.PlaceObject)
                 {
-                    return TryPlaceObjectAtTopLeft(act.X, act.Y, act.TypeId, act.Style, act.Direction, isTown);
+                    return TryPlaceObjectAtTopLeft(act.X, act.Y, act.TypeId, act.Style, act.Direction, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield);
                 }
 
                 if (act.Op == BuildOp.PlaceBuffItem)
@@ -2842,7 +4311,7 @@ namespace CalamityGuildAI12
                     }
                     catch { }
 
-                    bool placed = TryPlaceObjectAtTopLeft(act.X, act.Y, createTile, placeStyle, 1, false);
+                    bool placed = TryPlaceObjectAtTopLeft(act.X, act.Y, createTile, placeStyle, 1, false, enforceStationShield, enforceBossTriggerShield);
                     if (placed)
                     {
                         proj.ReservedBuffItems[buffItemId] = rem - 1;
@@ -2853,10 +4322,32 @@ namespace CalamityGuildAI12
 
                 if (act.Op == BuildOp.SlopeTile)
                 {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                        return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (!t.HasTile || !Main.tileSolid[t.TileType])
                         return false;
                     WorldGen.SlopeTile(act.X, act.Y, act.Direction, true);
+                    WorldGen.SquareTileFrame(act.X, act.Y, true);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.PlaceHoneyLiquid)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                        return false;
+                    int consumeItem = act.Direction;
+                    if (consumeItem > 0)
+                    {
+                        if (!proj.ReservedBuffItems.TryGetValue(consumeItem, out int rem) || rem <= 0)
+                            return false;
+                        proj.ReservedBuffItems[consumeItem] = rem - 1;
+                    }
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (t.HasTile && Main.tileSolid[t.TileType] && !Main.tileSolidTop[t.TileType])
+                        return false;
+                    t.LiquidType = LiquidID.Honey;
+                    t.LiquidAmount = 255;
                     WorldGen.SquareTileFrame(act.X, act.Y, true);
                     return true;
                 }
@@ -2866,7 +4357,7 @@ namespace CalamityGuildAI12
             return false;
         }
 
-        private static bool TryPlaceObjectAtTopLeft(int tlX, int tlY, int tileType, int style, int direction, bool allowBlueprintReplace)
+        private static bool TryPlaceObjectAtTopLeft(int tlX, int tlY, int tileType, int style, int direction, bool allowBlueprintReplace, bool enforceStationShield = false, bool enforceBossTriggerShield = false)
         {
             try
             {
@@ -2876,12 +4367,12 @@ namespace CalamityGuildAI12
                 int ox = tlX + (tod != null ? tod.Origin.X : 0);
                 int oy = tlY + (tod != null ? tod.Origin.Y : 0);
 
-                // Protect existing chests / TileEntities across the object's entire footprint
+                // Protect existing chests / TileEntities / Magic Storage across the object's entire footprint
                 for (int x = tlX; x < tlX + w; x++)
                 {
                     for (int y = tlY; y < tlY + h; y++)
                     {
-                        if (IsTileProtectedAtRuntime(x, y, allowBlueprintReplace))
+                        if (IsTileProtectedAtRuntime(x, y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
                             return false;
                         Tile t = Framing.GetTileSafely(x, y);
                         if (t.HasTile)
@@ -2947,19 +4438,19 @@ namespace CalamityGuildAI12
             catch { }
         }
 
-        private void FinalizeActiveProject(Player owner, GuildMember builder)
+        private void FinalizeActiveProject(ActiveBuildProject done, Player owner, GuildMember builder)
         {
-            ActiveBuildProject done = activeProject;
-            activeProject = null;
-            actionTickCounter = 0;
+            if (done != null)
+                activeProjects.Remove(done);
 
             if (done == null)
                 return;
 
             try
             {
-                // Return any buff station items that couldn't be placed back into Magic Storage!
+                // Return any buff station items that couldn't be placed & deposit reclaimed demolition materials into Magic Storage!
                 RefundUnusedBuffItems(done, owner);
+                DepositReclaimedItems(done, owner);
 
                 GuildWorldData data = GuildWorldData.Instance;
 
@@ -2979,6 +4470,7 @@ namespace CalamityGuildAI12
                     RelocateHappyNpcsToTown(owner, done.BiomeKey, null);
                     if (done.PlacePylon)
                         TryInstallTownPylon(owner, done.BiomeKey);
+                    GuildPhotographerSystem.Instance?.OnBuildCompleted(done.Title, done.OriginX, done.OriginY);
                 }
                 else if (done.Kind == "hellbridge")
                 {
@@ -3019,6 +4511,42 @@ namespace CalamityGuildAI12
                             BuildChatColor);
                     }
                 }
+
+                if (done.OnComplete != null)
+                {
+                    try
+                    {
+                        done.OnComplete(owner, done.AssigneeName);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void DepositReclaimedItems(ActiveBuildProject proj, Player owner)
+        {
+            if (proj == null || proj.ReclaimedItems == null || proj.ReclaimedItems.Count == 0)
+                return;
+            try
+            {
+                TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                foreach (var kv in proj.ReclaimedItems)
+                {
+                    int remaining = kv.Value;
+                    while (remaining > 0)
+                    {
+                        Item reclaimed = new Item();
+                        reclaimed.SetDefaults(kv.Key);
+                        if (reclaimed.IsAir)
+                            break;
+                        int batch = Math.Min(remaining, Math.Max(1, reclaimed.maxStack));
+                        reclaimed.stack = batch;
+                        remaining -= batch;
+                        MagicStorageBridge.DepositOrDrop(heart, reclaimed, owner);
+                    }
+                }
+                proj.ReclaimedItems.Clear();
             }
             catch { }
         }
@@ -3049,13 +4577,13 @@ namespace CalamityGuildAI12
         // 8. BUILDER MEMBER SELECTION & UTILITIES
         // =========================================================================
 
-        private static GuildMember PickBuilderMember(Player owner, string requestedName, bool preferFortifier)
+        private GuildMember PickBuilderMember(Player owner, string requestedName, bool preferFortifier, ActiveBuildProject excludeProj = null)
         {
             var members = CompanionBridge.GetAllActiveMembers(owner);
             if (members == null || members.Count == 0)
                 return null;
 
-            // 1. Explicit requested companion name
+            // 1. Explicit requested companion name (must not already be building another active project!)
             if (!string.IsNullOrWhiteSpace(requestedName))
             {
                 string q = requestedName.Trim();
@@ -3063,6 +4591,7 @@ namespace CalamityGuildAI12
                 {
                     GuildMember m = members[i];
                     if (m.Body != null && m.Body.active && !m.Body.dead &&
+                        !IsMemberAssignedToOtherProject(m, excludeProj) &&
                         (string.Equals(m.Name, q, StringComparison.OrdinalIgnoreCase) ||
                          m.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase)))
                     {
@@ -3071,11 +4600,12 @@ namespace CalamityGuildAI12
                 }
             }
 
-            // 2. Prefer hobby-matched companion (Asuna = "architect", Alice = "fortifier")
+            // 2. Prefer unassigned hobby-matched companion (Asuna = "architect", Alice = "fortifier", then idle Argo/Leafa/others!)
             string primaryHobby = preferFortifier ? "fortifier" : "architect";
             string secondaryHobby = preferFortifier ? "architect" : "fortifier";
 
-            GuildMember fallbackAlive = null;
+            GuildMember fallbackIdle = null;
+            GuildMember fallbackAnyFree = null;
             GuildMember secondary = null;
 
             for (int i = 0; i < members.Count; i++)
@@ -3083,9 +4613,17 @@ namespace CalamityGuildAI12
                 GuildMember m = members[i];
                 if (m == null || m.Body == null || !m.Body.active || m.Body.dead)
                     continue;
+                if (IsMemberAssignedToOtherProject(m, excludeProj))
+                    continue;
 
-                if (fallbackAlive == null)
-                    fallbackAlive = m;
+                bool busyOtherLifeSkill =
+                    (GuildFishingSystem.Instance != null && GuildFishingSystem.Instance.IsMemberFishing(m.SlotIndex)) ||
+                    (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex));
+
+                if (fallbackAnyFree == null)
+                    fallbackAnyFree = m;
+                if (!busyOtherLifeSkill && fallbackIdle == null)
+                    fallbackIdle = m;
 
                 MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(m) : null;
                 string hobby = rec != null ? (rec.HobbyId ?? "") : "";
@@ -3095,10 +4633,12 @@ namespace CalamityGuildAI12
                     secondary = m;
             }
 
-            return secondary != null ? secondary : fallbackAlive;
+            if (secondary != null)
+                return secondary;
+            return fallbackIdle != null ? fallbackIdle : fallbackAnyFree;
         }
 
-        private static GuildMember ResolveAssignedBuilder(Player owner, ActiveBuildProject proj)
+        private GuildMember ResolveAssignedBuilder(Player owner, ActiveBuildProject proj)
         {
             var members = CompanionBridge.GetAllActiveMembers(owner);
             if (members == null || members.Count == 0)
@@ -3109,8 +4649,11 @@ namespace CalamityGuildAI12
             {
                 for (int i = 0; i < members.Count; i++)
                 {
-                    if (string.Equals(members[i].StableId, proj.AssigneeStableId, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(members[i].StableId, proj.AssigneeStableId, StringComparison.OrdinalIgnoreCase) &&
+                        !IsMemberAssignedToOtherProject(members[i], proj))
+                    {
                         return members[i];
+                    }
                 }
             }
 
@@ -3119,13 +4662,16 @@ namespace CalamityGuildAI12
             {
                 for (int i = 0; i < members.Count; i++)
                 {
-                    if (string.Equals(members[i].Name, proj.AssigneeName, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(members[i].Name, proj.AssigneeName, StringComparison.OrdinalIgnoreCase) &&
+                        !IsMemberAssignedToOtherProject(members[i], proj))
+                    {
                         return members[i];
+                    }
                 }
             }
 
-            // If original assignee was dismissed, hand off seamlessly to next available builder
-            GuildMember replacement = PickBuilderMember(owner, "", proj.Kind != "biome_town");
+            // If original assignee was dismissed, hand off seamlessly to next available unassigned builder
+            GuildMember replacement = PickBuilderMember(owner, "", proj.Kind != "biome_town", proj);
             if (replacement != null)
             {
                 proj.AssigneeStableId = replacement.StableId;
