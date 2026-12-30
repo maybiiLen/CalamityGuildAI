@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI8
+namespace CalamityGuildAI9
 {
     public enum GuildStage
     {

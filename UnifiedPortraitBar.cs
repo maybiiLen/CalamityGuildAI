@@ -9,7 +9,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI8
+namespace CalamityGuildAI9
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -125,12 +125,12 @@ namespace CalamityGuildAI8
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI8: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
+                    Mod.Logger.Info("CalamityGuildAI9: Hooked MoreAIPlayer QuickAccessBar for Unified 6-Portrait Bar + Quick Buttons.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI8: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI9: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -178,12 +178,12 @@ namespace CalamityGuildAI8
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI8: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI9: Hooked Terramate CompanionSidebar into Unified 6-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI8: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI9: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 
@@ -574,7 +574,11 @@ namespace CalamityGuildAI8
             }
             else if (id == "rally")
             {
-                FastBrainRoamAndRally.Instance?.RallySquadToOwner(me, false);
+                if (FastBrainRoamAndRally.Instance != null)
+                {
+                    FastBrainRoamAndRally.Instance.SetAllFollowing(me);
+                    Main.NewText("[Guild] Rallied squad to " + me.name + " in Combat Follow! (Click [Explore] when ready to send them back out)", new Color(255, 130, 130));
+                }
             }
             else if (id == "gear")
             {

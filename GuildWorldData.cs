@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI8
+namespace CalamityGuildAI9
 {
     public enum GuildClass
     {

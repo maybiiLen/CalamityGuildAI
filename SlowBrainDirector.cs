@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI8
+namespace CalamityGuildAI9
 {
     public class SlowBrainDirector : ModSystem
     {

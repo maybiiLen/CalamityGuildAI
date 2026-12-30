@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI8
+namespace CalamityGuildAI9
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -62,6 +62,8 @@ namespace CalamityGuildAI8
         internal static readonly Color RallyColor = new Color(255, 88, 88);
 
         private bool bossWasAlive;
+        private int bossGraceTicks;
+        private int bossEnforceTick;
         private int returnToRoamTimer;
         private int mapRevealTick;
         private bool kiritoWasDead;
@@ -150,6 +152,11 @@ namespace CalamityGuildAI8
             return Instance != null ? Instance.kiritoBossRespawnTicks : 0;
         }
 
+        public static bool IsBossCombatActive()
+        {
+            return IsAnyBossAlive() || (Instance != null && Instance.bossGraceTicks > 0);
+        }
+
         private static bool IsWholeWorldEnabled()
         {
             var cfg = GuildAIConfig.Instance;
@@ -189,6 +196,8 @@ namespace CalamityGuildAI8
         public override void OnWorldUnload()
         {
             bossWasAlive = false;
+            bossGraceTicks = 0;
+            bossEnforceTick = 0;
             returnToRoamTimer = 0;
             repairedGambitsThisWorld = false;
             kiritoWasDead = false;
@@ -240,11 +249,11 @@ namespace CalamityGuildAI8
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI8: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI9: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI8: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI9: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -427,11 +436,11 @@ namespace CalamityGuildAI8
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI8: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
+                Mod.Logger.Info("CalamityGuildAI9: Patched " + patched + "/10 MoreAIPlayer Fast-Brain methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI8: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI9: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -633,11 +642,11 @@ namespace CalamityGuildAI8
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI8: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI9: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI8: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI9: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -663,7 +672,7 @@ namespace CalamityGuildAI8
             {
                 var cfg = GuildAIConfig.Instance;
                 bool exploreWanted = GuildWorldData.Instance == null || GuildWorldData.Instance.SquadExploreActive;
-                if ((cfg == null || cfg.EnableFreeRoam) && !IsAnyBossAlive() && (exploreWanted || IsProfileRoaming(profile)))
+                if ((cfg == null || cfg.EnableFreeRoam) && !IsBossCombatActive() && (exploreWanted || IsProfileRoaming(profile)))
                     return 6; // CompanionMode.FreeRoam
             }
             catch { }
@@ -873,7 +882,7 @@ namespace CalamityGuildAI8
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI8: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI9: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1024,7 +1033,7 @@ namespace CalamityGuildAI8
                 if (me == null || !me.active)
                     return;
 
-                if (!IsWholeWorldEnabled() || IsAnyBossAlive())
+                if (!IsWholeWorldEnabled() || IsBossCombatActive())
                 {
                     foreach (var kv in expeditions)
                         kv.Value.HasTrackedPos = false;
@@ -1329,18 +1338,26 @@ namespace CalamityGuildAI8
 
                 if (cfg == null || cfg.EnableBossRally)
                 {
-                    bool bossAlive = IsAnyBossAlive();
-                    UpdateCompanionBossRespawnTimers(me, bossAlive, cfg);
-                    if (bossAlive && !bossWasAlive)
+                    bool rawBossAlive = IsAnyBossAlive();
+                    if (rawBossAlive)
+                        bossGraceTicks = 180; // 3s phase-transition buffer so multi-phase bosses never flicker into Explore!
+                    else if (bossGraceTicks > 0)
+                        bossGraceTicks--;
+
+                    bool bossCombat = rawBossAlive || bossGraceTicks > 0;
+                    UpdateCompanionBossRespawnTimers(me, rawBossAlive, cfg);
+
+                    if (rawBossAlive && !bossWasAlive)
                     {
                         GuildBossTracker.BossKilledThisEncounter = false;
                         GuildBossTracker.LastKilledBossName = "";
                         returnToRoamTimer = 0;
+                        bossEnforceTick = 0;
                         BossLootManager.ResetEncounter();
                         RaidDpsTracker.BeginEncounter(me);
                         RallySquadToOwner(me, true);
                     }
-                    else if (!bossAlive && bossWasAlive)
+                    else if (!rawBossAlive && bossWasAlive)
                     {
                         bool trueVictory = GuildBossTracker.BossKilledThisEncounter && !me.dead;
                         RaidDpsTracker.FinishEncounter(me, trueVictory, GuildBossTracker.LastKilledBossName);
@@ -1354,23 +1371,34 @@ namespace CalamityGuildAI8
                         }
                         GuildBossTracker.BossKilledThisEncounter = false;
 
-                        if (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0)
+                        if (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0 ||
+                            (GuildWorldData.Instance != null && GuildWorldData.Instance.SquadExploreActive))
                             returnToRoamTimer = 180;
                     }
 
-                    if (!bossAlive && returnToRoamTimer > 0)
+                    // v3.4.1 Boss Combat Follow Lock: continuously keep ALL 7 teammates in Combat Follow (Phantoms=Attack, Terramate=Follow) for the entire boss fight!
+                    if (bossCombat)
+                    {
+                        if (++bossEnforceTick >= 15)
+                        {
+                            bossEnforceTick = 0;
+                            EnforceBossCombatFollow(me);
+                        }
+                    }
+
+                    if (!bossCombat && returnToRoamTimer > 0)
                     {
                         // Wait until Kirito is alive before sending everyone back out
                         if (!me.dead)
                         {
                             returnToRoamTimer--;
-                            if (returnToRoamTimer == 0 && (ralliedPrevMode.Count > 0 || ralliedPrevTmateIntent.Count > 0))
+                            if (returnToRoamTimer == 0)
                                 RestoreRoamModes(me);
                         }
                     }
 
-                    // v3.3.1 Sticky Explore Watchdog: if SquadExploreActive is true and no boss is alive, ensure revived/reloaded companions stay in Explore!
-                    if (!bossAlive && returnToRoamTimer == 0 && !me.dead && (cfg == null || cfg.EnableFreeRoam) &&
+                    // v3.3.1 Sticky Explore Watchdog: ONLY runs when no boss is active AND grace/return timers are done!
+                    if (!bossCombat && returnToRoamTimer == 0 && !me.dead && (cfg == null || cfg.EnableFreeRoam) &&
                         GuildWorldData.Instance != null && GuildWorldData.Instance.SquadExploreActive &&
                         ++stickyExploreTick >= 60)
                     {
@@ -1378,7 +1406,7 @@ namespace CalamityGuildAI8
                         EnforceStickyExplore(me);
                     }
 
-                    bossWasAlive = bossAlive;
+                    bossWasAlive = rawBossAlive;
                 }
             }
             catch { }
@@ -1539,10 +1567,58 @@ namespace CalamityGuildAI8
                 NPC n = Main.npc[i];
                 if (n == null || !n.active)
                     continue;
-                if (n.boss || (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail))
+                if (n.boss ||
+                    (n.type >= NPCID.EaterofWorldsHead && n.type <= NPCID.EaterofWorldsTail) ||
+                    (n.type >= 0 && n.type < NPCID.Sets.ShouldBeCountedAsBossForBossBar.Length && NPCID.Sets.ShouldBeCountedAsBossForBossBar[n.type]))
                     return true;
             }
             return false;
+        }
+
+        // Continuously keeps every companion locked into Combat Follow during an active boss fight so nobody ever runs off to explore!
+        private void EnforceBossCombatFollow(Player owner)
+        {
+            try
+            {
+                if (companionPlayerType != null && profilesProp != null && profileModeField != null && modeAttackValue != null)
+                {
+                    ModPlayer mp = FindModPlayer(owner, companionPlayerType);
+                    if (mp != null && profilesProp.GetValue(mp) is IList profiles)
+                    {
+                        foreach (object prof in profiles)
+                        {
+                            if (prof == null) continue;
+                            int curMode = Convert.ToInt32(profileModeField.GetValue(prof));
+                            bool wheelOn = profileWheelActiveField != null && (bool)profileWheelActiveField.GetValue(prof);
+                            if (curMode != 0 || wheelOn)
+                            {
+                                profileModeField.SetValue(prof, modeAttackValue);
+                                if (profileWheelActiveField != null)
+                                    profileWheelActiveField.SetValue(prof, false);
+                            }
+                        }
+                    }
+                }
+
+                if (tmateOfMethod != null && tmateIntentField != null && tmateIntentFollowValue != null)
+                {
+                    for (int who = 0; who < 2; who++)
+                    {
+                        int slot = who == 0 ? 254 : 253;
+                        if (!CompanionBridge.IsActiveCompanion(slot, out Player body) || body.dead)
+                            continue;
+                        object cp = tmateOfMethod.Invoke(null, new object[] { owner, who });
+                        if (cp == null) continue;
+                        int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
+                        if (curIntent != 1) // Lock Terramate to Follow (1) during boss fights so they stay glued to Kirito & fight every boss/sub-boss!
+                        {
+                            tmateIntentField.SetValue(cp, tmateIntentFollowValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentFollowValue);
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         public void RallySquadToOwner(Player me, bool isBoss)
@@ -1611,7 +1687,7 @@ namespace CalamityGuildAI8
                 }
             }
 
-            if (tmateOfMethod != null && tmateIntentField != null && tmateIntentBossValue != null)
+            if (tmateOfMethod != null && tmateIntentField != null && tmateIntentFollowValue != null)
             {
                 for (int who = 0; who < 2; who++)
                 {
@@ -1623,11 +1699,11 @@ namespace CalamityGuildAI8
                         object cp = tmateOfMethod.Invoke(null, new object[] { me, who });
                         if (cp == null) continue;
                         int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
-                        if (curIntent == 4 || curIntent == 3 || curIntent == 8 || curIntent == 9) // Explore, Mine, ChopTrees, Fish
+                        if (curIntent != 1) // Switch Terramate straight into Combat Follow (1) for boss fights!
                         {
                             ralliedPrevTmateIntent[who] = curIntent;
-                            tmateIntentField.SetValue(cp, tmateIntentBossValue);
-                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentBossValue);
+                            tmateIntentField.SetValue(cp, tmateIntentFollowValue);
+                            tmateEffectiveIntentField?.SetValue(cp, tmateIntentFollowValue);
                             count++;
                         }
                     }
@@ -1676,7 +1752,7 @@ namespace CalamityGuildAI8
                         object cp = tmateOfMethod.Invoke(null, new object[] { me, kv.Key });
                         if (cp == null) continue;
                         int curIntent = Convert.ToInt32(tmateIntentField.GetValue(cp));
-                        if (curIntent == 5) // Only restore if still in Boss mode (user didn't manually change it)
+                        if (curIntent == 1 || curIntent == 5) // Restore after boss fight if still in Boss/Follow mode!
                         {
                             object prevObj = Enum.ToObject(tmateIntentEnumType, kv.Value);
                             tmateIntentField.SetValue(cp, prevObj);
