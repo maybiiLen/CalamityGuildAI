@@ -1,6 +1,6 @@
 // Auto-generated from 100% Mono.Cecil-verified modpack_gear_audit.md
 // Covers Vanilla NPC/Tinkerer, CalamityMod NPCs, CalamitySimpleWhipAddon, Clamity & CalamityHunt!
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public static partial class CalamityProgressionDB
     {

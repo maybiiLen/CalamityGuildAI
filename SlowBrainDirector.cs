@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -2291,8 +2291,8 @@ namespace CalamityGuildAI17
             else if (sub == "nav" || sub == "path" || sub == "dijkstra")
             {
                 var members = CompanionBridge.GetAllActiveMembers(me);
-                bool useDijk = GuildAIConfig.Instance == null || (GuildAIConfig.Instance.EnableDijkstraTraversal && !GuildAIConfig.Instance.AllowLegacyGhostTraversal);
-                Main.NewText("[Nav] HPA*/Dijkstra Engine: " + (useDijk ? "ON (Zero-Ghosting Real Physics)" : "OFF (Legacy Ghost)"), new Color(135, 225, 255));
+                bool useDijk = GuildAIConfig.Instance != null && GuildAIConfig.Instance.EnableDijkstraTraversal && !GuildAIConfig.Instance.AllowLegacyGhostTraversal;
+                Main.NewText("[Nav] Traversal Mode: " + (useDijk ? "HPA*/Dijkstra (Real Physics)" : "Fast Ghost + Real Pylon Hops (Zero-Stuck)"), new Color(135, 225, 255));
                 for (int i = 0; i < members.Count; i++)
                 {
                     GuildMember m = members[i];

@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     /// <summary>
     /// Dedicated Full-Time NPC Finder & Rescuer (Sinon by default, fallback Argo/idle scout):
@@ -152,7 +152,7 @@ namespace CalamityGuildAI17
             scoutName = "";
             scoutSlotIndex = -1;
             ClearMission();
-            radarTick = 120;
+            radarTick = -480; // Wait ~8s on world entry so all MoreAIPlayer Phantoms (Sinon, Argo, etc.) finish spawning first!
             petLicenseTick = 600;
             squireSlimeTick = 450;
             touhouInviteTick = 300;
@@ -1254,18 +1254,43 @@ namespace CalamityGuildAI17
                 }
             }
 
-            // Keep our existing dedicated Scout if still active!
+            // v5.0.6 Triple-Booking Guard: if Sinon has finished spawning while someone else was holding temp scout duty,
+            // smoothly hand off NPC Finder duty to Sinon (and detach Sinon from any Co-Op helper role)!
+            if (!string.Equals(scoutName, "Sinon", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int i = 0; i < members.Count; i++)
+                {
+                    GuildMember m = members[i];
+                    if (m.Body != null && m.Body.active && !m.Body.dead &&
+                        string.Equals(m.Name, "Sinon", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool shimmerBusy = GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex);
+                        if (!shimmerBusy)
+                        {
+                            GuildArchitectSystem.Instance?.RemoveHelperFromAllProjects(m.SlotIndex, m.StableId);
+                            return m;
+                        }
+                    }
+                }
+            }
+
+            // Keep our existing dedicated Scout if still active and NOT triple-booked on Shimmer or a solo Build!
             if (!string.IsNullOrEmpty(scoutStableId))
             {
                 for (int i = 0; i < members.Count; i++)
                 {
-                    if (string.Equals(members[i].StableId, scoutStableId, StringComparison.OrdinalIgnoreCase) &&
-                        members[i].Body != null && members[i].Body.active && !members[i].Body.dead)
-                        return members[i];
+                    GuildMember m = members[i];
+                    if (string.Equals(m.StableId, scoutStableId, StringComparison.OrdinalIgnoreCase) &&
+                        m.Body != null && m.Body.active && !m.Body.dead)
+                    {
+                        bool shimmerBusy = GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex);
+                        if (!shimmerBusy)
+                            return m;
+                    }
                 }
             }
 
-            // Preferred dedicated NPC Scout order: Sinon (long-range Recon Sniper!) -> Argo -> Yuuki -> any active companion
+            // Preferred dedicated NPC Scout order: Sinon (long-range Recon Sniper!) -> Argo -> Yuuki -> Yui (never steals primary builders or Shimmer scout!)
             string[] prefNames = new string[] { "Sinon", "Argo", "Yuuki", "Yui" };
             for (int p = 0; p < prefNames.Length; p++)
             {
@@ -1278,6 +1303,9 @@ namespace CalamityGuildAI17
                     {
                         if (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex))
                             continue;
+                        if (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(m.SlotIndex))
+                            continue;
+                        GuildArchitectSystem.Instance?.RemoveHelperFromAllProjects(m.SlotIndex, m.StableId);
                         return m;
                     }
                 }
@@ -1286,8 +1314,13 @@ namespace CalamityGuildAI17
             for (int i = 0; i < members.Count; i++)
             {
                 GuildMember m = members[i];
-                if (m.Body != null && m.Body.active && !m.Body.dead)
-                    return m;
+                if (m.Body == null || !m.Body.active || m.Body.dead)
+                    continue;
+                if (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex))
+                    continue;
+                if (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(m.SlotIndex))
+                    continue;
+                return m;
             }
             return null;
         }

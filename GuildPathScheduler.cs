@@ -8,7 +8,7 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildPathScheduler : ModSystem
     {
@@ -309,7 +309,7 @@ namespace CalamityGuildAI17
                     return;
                 }
 
-                // Refresh Pylon cache every 60 ticks
+                // Refresh Pylon cache every 60 ticks (used by BOTH FastGhost Pylon Hops and HPA*/Dijkstra!)
                 if (graph != null)
                 {
                     if (++pylonRefreshCounter >= 60)
@@ -317,7 +317,26 @@ namespace CalamityGuildAI17
                         pylonRefreshCounter = 0;
                         graph.RefreshPylonCache();
                     }
+                }
 
+                var cfg = GuildAIConfig.Instance;
+                bool useDijkstra = cfg != null && cfg.EnableDijkstraTraversal && !cfg.AllowLegacyGhostTraversal;
+                if (!useDijkstra)
+                {
+                    if (executors.Count > 0)
+                    {
+                        CancelAllSearches();
+                        executors.Clear();
+                    }
+                    AvgNavMsPerTick = 0.0;
+                    AvgMacroMsPerTick = 0.0;
+                    AvgMicroMsPerTick = 0.0;
+                    AvgExecMsPerTick = 0.0;
+                    return;
+                }
+
+                if (graph != null)
+                {
                     // Hard CPU budget: max 2 dirty chunks (4 warmup chunks during initial warmup)
                     int warmupBudget = (worldWarmupTicks < WarmupDurationTicks) ? DirtyChunksWarmupBudget : 0;
                     graph.ProcessDirtyQueue(DirtyChunksNormalBudget, warmupBudget);
@@ -468,7 +487,7 @@ namespace CalamityGuildAI17
                             exec.MacroBlacklist,
                             exec.MacroBlacklistCount);
 
-                        // v5.0.5 FIX: If BeginSearch aborted immediately (startNode < 0 or goalNode < 0),
+                        // v5.0.6 FIX: If BeginSearch aborted immediately (startNode < 0 or goalNode < 0),
                         // notify exec.OnMacroUnreachable() instead of leaving Eugeo/Argo frozen in PlanningMacro forever!
                         if (!mp.IsBusy)
                             exec.OnMacroUnreachable();
@@ -775,11 +794,11 @@ namespace CalamityGuildAI17
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI17: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI18: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -994,11 +1013,11 @@ namespace CalamityGuildAI17
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI17: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI18: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 

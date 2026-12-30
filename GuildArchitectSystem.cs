@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -349,7 +349,7 @@ namespace CalamityGuildAI17
             return assigned;
         }
 
-        private void RemoveHelperFromAllProjects(int slotIndex, string stableId)
+        public void RemoveHelperFromAllProjects(int slotIndex, string stableId)
         {
             for (int pIdx = 0; pIdx < activeProjects.Count; pIdx++)
             {
@@ -449,6 +449,8 @@ namespace CalamityGuildAI17
             for (int i = 0; i < activeProjects.Count; i++)
             {
                 ActiveBuildProject p = activeProjects[i];
+                if (p.Kind == "surface_landscaping" || p.Kind == "base_demolish")
+                    continue;
                 if (minX <= p.BoundsMaxX + pad && maxX >= p.BoundsMinX - pad &&
                     minY <= p.BoundsMaxY + pad && maxY >= p.BoundsMinY - pad)
                 {
@@ -534,7 +536,7 @@ namespace CalamityGuildAI17
             int standX = Math.Clamp(act.X + sideOffset, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
-            // v5.0.5 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
+            // v5.0.6 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
             // anchor the builder on the highest solid/platform floor within 26 tiles BELOW act.Y!
             // With BuilderReachTiles = 32, Klein walks smoothly along ground / Tier 1 / Tier 2 instead of WingFly-bouncing into empty sky!
             if (proj.Kind == "spawn_arena" || proj.Kind == "surface_arena" || proj.Kind == "sky_house")
@@ -4877,18 +4879,22 @@ namespace CalamityGuildAI17
             if (members == null || members.Count == 0)
                 return null;
 
-            // 1. Explicit requested companion name (must not already be building another active project!)
+            // 1. Explicit requested companion name (must not already be building another project, NPC-scouting, or Shimmer-scouting!)
             if (!string.IsNullOrWhiteSpace(requestedName))
             {
                 string q = requestedName.Trim();
                 for (int i = 0; i < members.Count; i++)
                 {
                     GuildMember m = members[i];
+                    bool busyScout = (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex)) ||
+                                     (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex));
                     if (m.Body != null && m.Body.active && !m.Body.dead &&
+                        !busyScout &&
                         !IsMemberAssignedToOtherProject(m, excludeProj) &&
                         (string.Equals(m.Name, q, StringComparison.OrdinalIgnoreCase) ||
                          m.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase)))
                     {
+                        RemoveHelperFromAllProjects(m.SlotIndex, m.StableId);
                         return m;
                     }
                 }
@@ -4947,15 +4953,19 @@ namespace CalamityGuildAI17
             if (members == null || members.Count == 0)
                 return null;
 
-            // Match by StableId first
+            // Match by StableId first (skip if claimed by NPC Finder or Shimmer Scout so zero triple-booking!)
             if (!string.IsNullOrEmpty(proj.AssigneeStableId))
             {
                 for (int i = 0; i < members.Count; i++)
                 {
-                    if (string.Equals(members[i].StableId, proj.AssigneeStableId, StringComparison.OrdinalIgnoreCase) &&
-                        !IsMemberAssignedToOtherProject(members[i], proj))
+                    GuildMember m = members[i];
+                    bool busyScout = (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex)) ||
+                                     (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex));
+                    if (string.Equals(m.StableId, proj.AssigneeStableId, StringComparison.OrdinalIgnoreCase) &&
+                        !busyScout &&
+                        !IsMemberAssignedToOtherProject(m, proj))
                     {
-                        return members[i];
+                        return m;
                     }
                 }
             }
@@ -4965,10 +4975,14 @@ namespace CalamityGuildAI17
             {
                 for (int i = 0; i < members.Count; i++)
                 {
-                    if (string.Equals(members[i].Name, proj.AssigneeName, StringComparison.OrdinalIgnoreCase) &&
-                        !IsMemberAssignedToOtherProject(members[i], proj))
+                    GuildMember m = members[i];
+                    bool busyScout = (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex)) ||
+                                     (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex));
+                    if (string.Equals(m.Name, proj.AssigneeName, StringComparison.OrdinalIgnoreCase) &&
+                        !busyScout &&
+                        !IsMemberAssignedToOtherProject(m, proj))
                     {
-                        return members[i];
+                        return m;
                     }
                 }
             }

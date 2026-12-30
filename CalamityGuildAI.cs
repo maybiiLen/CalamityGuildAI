@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
-    public class CalamityGuildAI17 : Mod
+    public class CalamityGuildAI18 : Mod
     {
     }
 
@@ -24,14 +24,14 @@ namespace CalamityGuildAI17
         [DefaultValue(true)]
         public bool WholeWorldRoam;
 
-        [DefaultValue(true)]
+        [DefaultValue(false)]
         public bool EnableDijkstraTraversal;
 
-        [DefaultValue(false)]
+        [DefaultValue(true)]
         public bool AllowLegacyGhostTraversal;
 
         [Range(8, 80)]
-        [DefaultValue(30)]
+        [DefaultValue(42)]
         [Slider]
         public int ExpeditionSpeed;
 

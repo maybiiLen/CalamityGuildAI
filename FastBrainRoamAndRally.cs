@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -115,6 +115,7 @@ namespace CalamityGuildAI17
             public bool HasTrackedPos;
             public int DwellTicks;
             public int RetargetTicks;
+            public int PylonHopCooldown;
             public bool Arrived;
         }
         private readonly Dictionary<int, ExpeditionState> expeditions = new Dictionary<int, ExpeditionState>();
@@ -384,11 +385,11 @@ namespace CalamityGuildAI17
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI17: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI18: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -587,11 +588,11 @@ namespace CalamityGuildAI17
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI17: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI18: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -793,11 +794,11 @@ namespace CalamityGuildAI17
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI17: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI18: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -1043,7 +1044,7 @@ namespace CalamityGuildAI17
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI17: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI18: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1304,8 +1305,8 @@ namespace CalamityGuildAI17
         private void UpdateWholeWorldExpeditions(Player owner)
         {
             var cfg = GuildAIConfig.Instance;
-            bool useDijkstra = (cfg == null || cfg.EnableDijkstraTraversal) && (cfg == null || !cfg.AllowLegacyGhostTraversal);
-            int rawSpeed = LiveSpeedOverride > 0 ? LiveSpeedOverride : (cfg != null ? cfg.ExpeditionSpeed : 30);
+            bool useDijkstra = cfg != null && cfg.EnableDijkstraTraversal && !cfg.AllowLegacyGhostTraversal;
+            int rawSpeed = LiveSpeedOverride > 0 ? LiveSpeedOverride : (cfg != null ? cfg.ExpeditionSpeed : 42);
             float tilesPerSec = Math.Clamp(rawSpeed, 8, 80);
             float pxPerTick = (tilesPerSec * 16f) / 60f;
 
@@ -1446,8 +1447,8 @@ namespace CalamityGuildAI17
                 if (st.HasTrackedPos && distToOwner < 20f * 16f && Vector2.Distance(p.position, st.TrackedPos) > 100f * 16f)
                     st.HasTrackedPos = false;
 
-                // Pause expedition navigation briefly only if a hostile mob is right on top of the companion near Kirito
-                if (distToOwner < 32f * 16f && HasNearbyHostile(p.Center, 12f * 16f))
+                // Pause free-roam navigation briefly only if a visible hostile mob is right on top of the companion near Kirito (never freezes surface builders!)
+                if (!onLifeSkill && distToOwner < 32f * 16f && HasNearbyHostile(p.Center, 10f * 16f))
                 {
                     st.TrackedPos = p.position;
                     st.HasTrackedPos = true;
@@ -1461,6 +1462,33 @@ namespace CalamityGuildAI17
                 Vector2 curCenter = curPos + new Vector2(p.width * 0.5f, p.height * 0.5f);
                 Vector2 toTarget = st.TargetPos - curCenter;
                 float dist = toTarget.Length();
+
+                if (st.PylonHopCooldown > 0)
+                    st.PylonHopCooldown--;
+
+                // v5.0.6 FastGhost + Real Pylon Hops: if target is > 550 tiles away and an active Pylon slashes travel by >= 400 tiles,
+                // hop cleanly through the Pylon network (zero boss/danger bypass, zero Shimmer landing, 6s cooldown)!
+                if (dist > 550f * 16f && st.PylonHopCooldown <= 0 && !IsBossCombatActive() && !NPC.AnyDanger(false, false))
+                {
+                    if (TryFindShortcutPylon(curCenter, st.TargetPos, dist, out Vector2 pylonDest))
+                    {
+                        curPos = pylonDest;
+                        p.position = curPos;
+                        p.velocity = Vector2.Zero;
+                        p.fallStart = (int)(curPos.Y / 16f);
+                        p.breath = p.breathMax;
+                        st.TrackedPos = curPos;
+                        st.HasTrackedPos = true;
+                        st.PylonHopCooldown = 360;
+                        try
+                        {
+                            for (int d = 0; d < 12; d++)
+                                Dust.NewDust(p.position, p.width, p.height, DustID.MagicMirror);
+                        }
+                        catch { }
+                        continue;
+                    }
+                }
 
                 float arriveDist = onLifeSkill ? (4f * 16f) : (26f * 16f);
                 if (dist <= arriveDist)
@@ -1519,7 +1547,8 @@ namespace CalamityGuildAI17
                         int nTx = Math.Clamp((int)((curCenter.X + stepVec.X) / 16f), 50, Main.maxTilesX - 50);
                         int nTy = Math.Clamp((int)((curCenter.Y + stepVec.Y) / 16f), 50, Main.maxTilesY - 50);
                         Tile ahead = Framing.GetTileSafely(nTx, nTy);
-                        if (ahead.LiquidAmount > 60 && ahead.LiquidType == LiquidID.Lava)
+                        if ((ahead.LiquidAmount > 60 && ahead.LiquidType == LiquidID.Lava) ||
+                            (ahead.LiquidAmount > 16 && ahead.LiquidType == LiquidID.Shimmer))
                             stepVec.Y = -speed;
                     }
 
@@ -1537,6 +1566,48 @@ namespace CalamityGuildAI17
                 p.gfxOffY = 0f;
                 st.TrackedPos = curPos;
                 st.HasTrackedPos = true;
+            }
+        }
+
+        private static bool TryFindShortcutPylon(Vector2 curCenter, Vector2 targetWorld, float curDistPx, out Vector2 landingPos)
+        {
+            landingPos = Vector2.Zero;
+            try
+            {
+                WorldMacroGraph graph = WorldMacroGraph.Instance;
+                if (graph == null || graph.ActivePylonCount < 2 || graph.ActivePylons == null)
+                    return false;
+
+                float bestDist = curDistPx - 400f * 16f;
+                int bestIdx = -1;
+                for (int i = 0; i < graph.ActivePylonCount; i++)
+                {
+                    ActivePylonNode pn = graph.ActivePylons[i];
+                    if (pn.TileX <= 45 || pn.TileY <= 45)
+                        continue;
+                    Vector2 pWorld = new Vector2(pn.TileX * 16f + 8f, (pn.TileY - 2) * 16f);
+                    float dToTarget = Vector2.Distance(pWorld, targetWorld);
+                    if (dToTarget < bestDist)
+                    {
+                        // Never land in Shimmer or Lava
+                        Tile lt = Framing.GetTileSafely(pn.TileX, Math.Max(45, pn.TileY - 1));
+                        if (lt.LiquidAmount > 16 && (lt.LiquidType == LiquidID.Shimmer || lt.LiquidType == LiquidID.Lava))
+                            continue;
+                        bestDist = dToTarget;
+                        bestIdx = i;
+                    }
+                }
+
+                if (bestIdx < 0)
+                    return false;
+
+                ActivePylonNode win = graph.ActivePylons[bestIdx];
+                landingPos = new Vector2(win.TileX * 16f, Math.Max(55, win.TileY - 3) * 16f);
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
 

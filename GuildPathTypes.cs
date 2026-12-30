@@ -1,7 +1,7 @@
 using System;
 using Microsoft.Xna.Framework;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public enum MicroStance : byte
     {

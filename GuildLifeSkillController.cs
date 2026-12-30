@@ -9,7 +9,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildLifeSkillController : ModSystem
     {
@@ -116,11 +116,11 @@ namespace CalamityGuildAI17
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI17: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI18: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: MoreAIPlayer anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: MoreAIPlayer anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -170,11 +170,11 @@ namespace CalamityGuildAI17
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI17: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI18: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI17: Terramate anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI18: Terramate anchor hook skipped: " + ex.Message);
             }
         }
 

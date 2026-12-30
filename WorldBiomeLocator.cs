@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public static class WorldBiomeLocator
     {
@@ -625,9 +625,16 @@ namespace CalamityGuildAI17
             for (int y = startY; y < endY; y++)
             {
                 Tile t = Framing.GetTileSafely(tx, y);
-                if (t.HasTile && (Main.tileSolid[t.TileType] || Main.tileSolidTop[t.TileType]))
+                if (t.HasTile && Main.tileSolid[t.TileType] && !Main.tileSolidTop[t.TileType])
                 {
-                    if (t.TileType == TileID.Cloud || t.TileType == TileID.RainCloud || t.TileType == TileID.Sunplate)
+                    int tt = t.TileType;
+                    // Ignore sky islands, boss arena platforms/campfire pads, and elevated building roofs/walls so we find REAL natural ground!
+                    if (tt == TileID.Cloud || tt == TileID.RainCloud || tt == TileID.Sunplate ||
+                        tt == TileID.Platforms || tt == TileID.PlanterBox || tt == TileID.Bubble ||
+                        tt == TileID.WoodBlock || tt == TileID.GrayBrick || tt == TileID.StoneSlab ||
+                        tt == TileID.MarbleBlock || tt == TileID.RedDynastyShingles || tt == TileID.BlueDynastyShingles)
+                        continue;
+                    if (t.WallType > 0 && Main.wallHouse[t.WallType])
                         continue;
                     return Math.Max(55, y - 3);
                 }

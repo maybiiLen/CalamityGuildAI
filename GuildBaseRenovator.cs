@@ -7,14 +7,14 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildBaseRenovator : ModSystem
     {
         public static GuildBaseRenovator Instance { get; private set; }
 
         private const uint AutoQueueCooldownTicks = 120u;      // 2-second burst cadence so All-Hands builders immediately spin up!
-        private const uint FailedBuildCooldownTicks = 18000u;  // 5-minute retry cooldown per failed project key
+        private const uint FailedBuildCooldownTicks = 1800u;   // 30-second retry cooldown per failed project key (never locks base builds for 5m!)
         private const int MagicStorageShieldRadius = 12;
         private const int StationAndChestShieldRadius = 6;
 
@@ -188,6 +188,7 @@ namespace CalamityGuildAI17
             tag["skyHouseY"] = skyHouseOriginY;
             tag["jungleArenaX"] = jungleArenaOriginX;
             tag["jungleArenaY"] = jungleArenaOriginY;
+            SaveBaseJsonMirror();
         }
 
         public override void LoadWorldData(TagCompound tag)
@@ -233,6 +234,125 @@ namespace CalamityGuildAI17
                 if (tag.ContainsKey("skyHouseY")) skyHouseOriginY = tag.GetInt("skyHouseY");
                 if (tag.ContainsKey("jungleArenaX")) jungleArenaOriginX = tag.GetInt("jungleArenaX");
                 if (tag.ContainsKey("jungleArenaY")) jungleArenaOriginY = tag.GetInt("jungleArenaY");
+            }
+            catch { }
+
+            // Cross-mod version persistence: if this mod slot has fresh empty world data, restore saved base bounds/flags from JSON mirror!
+            if (!AincradCitadelBuilt && !GuildHallBuilt && !TrophyHallBuilt && GuestInnsBuilt == 0)
+                TryLoadBaseJsonMirror();
+        }
+
+        private sealed class BaseCacheDto
+        {
+            public bool AincradCitadelBuilt { get; set; }
+            public bool SurfaceCleanedUp { get; set; }
+            public bool SpawnArenaUpgraded { get; set; }
+            public bool GuildHallBuilt { get; set; }
+            public bool TrophyHallBuilt { get; set; }
+            public bool StarterBoxesDemolished { get; set; }
+            public bool HellevatorBuilt { get; set; }
+            public bool GreenhouseBuilt { get; set; }
+            public bool SkyHouseBuilt { get; set; }
+            public bool JungleArenaBuilt { get; set; }
+            public int GuestInnsBuilt { get; set; }
+            public int CitX { get; set; }
+            public int CitY { get; set; }
+            public int CitW { get; set; }
+            public int CitH { get; set; }
+            public int GhMinX { get; set; }
+            public int GhMaxX { get; set; }
+            public int GhMinY { get; set; }
+            public int GhMaxY { get; set; }
+            public int ThMinX { get; set; }
+            public int ThMaxX { get; set; }
+            public int ThMinY { get; set; }
+            public int ThMaxY { get; set; }
+            public int HellevatorX { get; set; }
+        }
+
+        private static string GetBaseJsonMirrorPath()
+        {
+            string wname = string.IsNullOrWhiteSpace(Main.worldName) ? "default" : Main.worldName.Trim();
+            char[] bad = System.IO.Path.GetInvalidFileNameChars();
+            for (int i = 0; i < bad.Length; i++)
+                wname = wname.Replace(bad[i], '_');
+            wname = wname.Replace(' ', '_');
+            return System.IO.Path.Combine(Main.SavePath, "CalamityGuildBridge", "base_cache_" + wname + ".json");
+        }
+
+        public void SaveBaseJsonMirror()
+        {
+            try
+            {
+                string path = GetBaseJsonMirrorPath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
+                    System.IO.Directory.CreateDirectory(dir);
+                var dto = new BaseCacheDto
+                {
+                    AincradCitadelBuilt = AincradCitadelBuilt,
+                    SurfaceCleanedUp = SurfaceCleanedUp,
+                    SpawnArenaUpgraded = SpawnArenaUpgraded,
+                    GuildHallBuilt = GuildHallBuilt,
+                    TrophyHallBuilt = TrophyHallBuilt,
+                    StarterBoxesDemolished = StarterBoxesDemolished,
+                    HellevatorBuilt = HellevatorBuilt,
+                    GreenhouseBuilt = GreenhouseBuilt,
+                    SkyHouseBuilt = SkyHouseBuilt,
+                    JungleArenaBuilt = JungleArenaBuilt,
+                    GuestInnsBuilt = GuestInnsBuilt,
+                    CitX = citadelBounds.X,
+                    CitY = citadelBounds.Y,
+                    CitW = citadelBounds.Width,
+                    CitH = citadelBounds.Height,
+                    GhMinX = guildHallMinX,
+                    GhMaxX = guildHallMaxX,
+                    GhMinY = guildHallMinY,
+                    GhMaxY = guildHallMaxY,
+                    ThMinX = trophyHallMinX,
+                    ThMaxX = trophyHallMaxX,
+                    ThMinY = trophyHallMinY,
+                    ThMaxY = trophyHallMaxY,
+                    HellevatorX = hellevatorShaftX
+                };
+                System.IO.File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(dto, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+
+        private void TryLoadBaseJsonMirror()
+        {
+            try
+            {
+                string path = GetBaseJsonMirrorPath();
+                if (!System.IO.File.Exists(path))
+                    return;
+                BaseCacheDto dto = System.Text.Json.JsonSerializer.Deserialize<BaseCacheDto>(System.IO.File.ReadAllText(path));
+                if (dto == null)
+                    return;
+                AincradCitadelBuilt = dto.AincradCitadelBuilt;
+                SurfaceCleanedUp = dto.SurfaceCleanedUp;
+                SpawnArenaUpgraded = dto.SpawnArenaUpgraded;
+                GuildHallBuilt = dto.GuildHallBuilt;
+                TrophyHallBuilt = dto.TrophyHallBuilt;
+                StarterBoxesDemolished = dto.StarterBoxesDemolished;
+                HellevatorBuilt = dto.HellevatorBuilt;
+                GreenhouseBuilt = dto.GreenhouseBuilt;
+                SkyHouseBuilt = dto.SkyHouseBuilt;
+                JungleArenaBuilt = dto.JungleArenaBuilt;
+                GuestInnsBuilt = dto.GuestInnsBuilt;
+                if (dto.CitW > 0)
+                    citadelBounds = new Rectangle(dto.CitX, dto.CitY, dto.CitW, dto.CitH);
+                guildHallMinX = dto.GhMinX;
+                guildHallMaxX = dto.GhMaxX;
+                guildHallMinY = dto.GhMinY;
+                guildHallMaxY = dto.GhMaxY;
+                trophyHallMinX = dto.ThMinX;
+                trophyHallMaxX = dto.ThMaxX;
+                trophyHallMinY = dto.ThMinY;
+                trophyHallMaxY = dto.ThMaxY;
+                if (dto.HellevatorX > 0)
+                    hellevatorShaftX = dto.HellevatorX;
             }
             catch { }
         }
@@ -437,7 +557,7 @@ namespace CalamityGuildAI17
                 case TileID.SteampunkBoiler:
                 case TileID.LihzahrdFurnace:
                 case TileID.LunarCraftingStation:
-                case TileID.Tombstones:
+                case TileID.MasterTrophyBase:
                 case TileID.Signs:
                     return true;
             }
@@ -604,9 +724,9 @@ namespace CalamityGuildAI17
             }
             catch { }
 
-            for (int x = x0 - StationAndChestShieldRadius; x <= x1 + StationAndChestShieldRadius; x++)
+            for (int x = x0 - 4; x <= x1 + 4; x++)
             {
-                for (int y = y0 - StationAndChestShieldRadius; y <= y1 + StationAndChestShieldRadius; y++)
+                for (int y = y0 - 4; y <= y1 + 4; y++)
                 {
                     if (IsInsideProtectedGuildStructure(x, y, 2))
                         return false;
@@ -614,10 +734,11 @@ namespace CalamityGuildAI17
                     if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && IsMagicStorageProtected(x, y, MagicStorageShieldRadius))
                         return false;
 
+                    bool inTightPad = x >= x0 - 2 && x <= x1 + 2 && y >= y0 - 2 && y <= y1 + 2;
                     Tile t = Framing.GetTileSafely(x, y);
-                    if (t.WallType > 0 && (Main.wallHouse[t.WallType] || Main.wallDungeon[t.WallType]))
+                    if (inTightPad && t.WallType > 0 && (Main.wallHouse[t.WallType] || Main.wallDungeon[t.WallType]))
                         return false;
-                    if (t.LiquidAmount > 40 && t.LiquidType == LiquidID.Lava)
+                    if (t.LiquidAmount > 40 && (t.LiquidType == LiquidID.Lava || t.LiquidType == LiquidID.Shimmer))
                         return false;
 
                     if (t.HasTile)
@@ -625,12 +746,12 @@ namespace CalamityGuildAI17
                         int tt = t.TileType;
                         if (TileID.Sets.BasicChest[tt] || Main.tileContainer[tt] || WorldGen.IsAContainer(t))
                             return false;
-                        if (IsProtectedCraftingStation(tt, includeWorkBenches: true))
+                        if (IsProtectedCraftingStation(tt, includeWorkBenches: inTightPad))
                             return false;
-                        if (tt == TileID.Tables || tt == TileID.Tables2 || tt == TileID.Chairs ||
+                        if (inTightPad && (tt == TileID.Tables || tt == TileID.Tables2 || tt == TileID.Chairs ||
                             tt == TileID.ClosedDoor || tt == TileID.OpenDoor ||
                             tt == TileID.BlueDungeonBrick || tt == TileID.GreenDungeonBrick ||
-                            tt == TileID.PinkDungeonBrick || tt == TileID.LihzahrdBrick)
+                            tt == TileID.PinkDungeonBrick || tt == TileID.LihzahrdBrick))
                         {
                             return false;
                         }
@@ -982,6 +1103,7 @@ namespace CalamityGuildAI17
                 (pOwner, builderName) =>
                 {
                     GuildHallBuilt = true;
+                    SaveBaseJsonMirror();
                     int moved = RelocateBaseNpcsIntoGuildHall(pOwner);
                     if (ShowChatUpdates())
                     {
@@ -998,13 +1120,13 @@ namespace CalamityGuildAI17
             originX = 0;
             originY = 0;
             int spawnX = Main.spawnTileX;
-            int[] deltaPasses = new int[] { 8, 14 };
+            int[] deltaPasses = new int[] { 12, 22, -1 };
 
             for (int p = 0; p < deltaPasses.Length; p++)
             {
                 int maxDelta = deltaPasses[p];
-                // Search 30..95 tiles left or right of Spawn
-                for (int dist = 32; dist <= 95; dist += 4)
+                // Search 32..240 tiles left or right of Spawn (deep stone foundation piers handle forest hills cleanly!)
+                for (int dist = 32; dist <= 240; dist += 6)
                 {
                     for (int dir = -1; dir <= 1; dir += 2)
                     {
@@ -2544,6 +2666,7 @@ namespace CalamityGuildAI17
                 {
                     if (GuestInnsBuilt < wingIndex)
                         GuestInnsBuilt = wingIndex;
+                    SaveBaseJsonMirror();
                     int moved = RelocateHomelessNpcsIntoRooms(roomCenters);
                     if (ShowChatUpdates())
                     {
@@ -2561,12 +2684,12 @@ namespace CalamityGuildAI17
             originX = 0;
             originY = 0;
             int spawnX = Main.spawnTileX;
-            int[] deltaPasses = new int[] { 10, 18 };
+            int[] deltaPasses = new int[] { 12, 22, -1 };
             int preferDir = (wingIndex % 2 == 1) ? -1 : 1;
 
             for (int p = 0; p < deltaPasses.Length; p++)
             {
-                for (int dist = 46; dist <= 240; dist += 8)
+                for (int dist = 36; dist <= 280; dist += 6)
                 {
                     for (int dStep = 0; dStep < 2; dStep++)
                     {
@@ -2776,6 +2899,7 @@ namespace CalamityGuildAI17
                 (pOwner, builderName) =>
                 {
                     AincradCitadelBuilt = true;
+                    SaveBaseJsonMirror();
                     if (ShowChatUpdates())
                     {
                         Main.NewText(
@@ -2791,11 +2915,11 @@ namespace CalamityGuildAI17
             originX = 0;
             originY = 0;
             int spawnX = Main.spawnTileX;
-            int[] deltaPasses = new int[] { 10, 18 };
+            int[] deltaPasses = new int[] { 12, 22, -1 };
 
             for (int p = 0; p < deltaPasses.Length; p++)
             {
-                for (int dist = 42; dist <= 165; dist += 6)
+                for (int dist = 32; dist <= 240; dist += 6)
                 {
                     for (int dir = 1; dir >= -1; dir -= 2)
                     {
@@ -3134,6 +3258,7 @@ namespace CalamityGuildAI17
                 (o, who) =>
                 {
                     TrophyHallBuilt = true;
+                    SaveBaseJsonMirror();
                     trophyHallMinX = ox;
                     trophyHallMaxX = ox + TrophyHallWidth - 1;
                     trophyHallMinY = oy - TrophyHallHeight;
@@ -3164,11 +3289,11 @@ namespace CalamityGuildAI17
             originX = 0;
             originY = 0;
             int spawnX = Main.spawnTileX;
-            int[] deltaPasses = new int[] { 8, 15 };
+            int[] deltaPasses = new int[] { 12, 22, -1 };
 
             for (int p = 0; p < deltaPasses.Length; p++)
             {
-                for (int dist = 36; dist <= 135; dist += 6)
+                for (int dist = 32; dist <= 240; dist += 6)
                 {
                     for (int dir = -1; dir <= 1; dir += 2)
                     {

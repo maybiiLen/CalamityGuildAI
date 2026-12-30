@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildShimmerSystem : ModSystem
     {
@@ -360,7 +360,7 @@ namespace CalamityGuildAI17
                 }
             }
 
-            string[] preferred = new string[] { "Argo", "Sinon", "Petra", "Yuuki", "Yui" };
+            string[] preferred = new string[] { "Argo", "Yui", "Yuuki", "Sinon" };
             for (int p = 0; p < preferred.Length; p++)
             {
                 for (int i = 0; i < members.Count; i++)
@@ -370,8 +370,11 @@ namespace CalamityGuildAI17
                         continue;
                     if (string.Equals(m.Name, preferred[p], StringComparison.OrdinalIgnoreCase))
                     {
+                        if (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex))
+                            continue;
                         if (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(m.SlotIndex))
                             continue;
+                        GuildArchitectSystem.Instance?.RemoveHelperFromAllProjects(m.SlotIndex, m.StableId);
                         return m;
                     }
                 }
@@ -382,6 +385,8 @@ namespace CalamityGuildAI17
                 GuildMember m = members[i];
                 if (m.Body == null || !m.Body.active || m.Body.dead)
                     continue;
+                if (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex))
+                    continue;
                 if (GuildArchitectSystem.Instance != null && GuildArchitectSystem.Instance.IsMemberBuilding(m.SlotIndex))
                     continue;
                 if (GuildFishingSystem.Instance != null && GuildFishingSystem.Instance.IsMemberFishing(m.SlotIndex))
@@ -389,7 +394,7 @@ namespace CalamityGuildAI17
                 return m;
             }
 
-            return members.Count > 0 ? members[0] : null;
+            return null;
         }
 
         private void TickScoutMission(Player owner, GuildWorldData data, GuildAIConfig cfg)
@@ -423,6 +428,7 @@ namespace CalamityGuildAI17
             PlaceSafeShimmerDock(data.AetherX, data.AetherY);
 
             data.AetherScouted = true;
+            data.SaveJsonMirror();
             string discoverer = string.IsNullOrWhiteSpace(scoutAssigneeName) ? "Argo" : scoutAssigneeName;
             scoutActive = false;
             scoutSlotIndex = -1;

@@ -6,7 +6,7 @@ using Terraria.GameContent;
 using Terraria.ModLoader;
 using Terraria.UI.Chat;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildPathVisualizer : ModSystem
     {

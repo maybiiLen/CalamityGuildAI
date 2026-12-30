@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI17
+namespace CalamityGuildAI18
 {
     public class GuildNavModPlayer : ModPlayer
     {
@@ -511,7 +511,7 @@ namespace CalamityGuildAI17
                 return;
             }
 
-            // Combat / survival yield handoff to Terramate / MoreAIPlayer (v5.0.5: requires real Line-of-Sight + 3s hard Crimson-cave breakout!)
+            // Combat / survival yield handoff to Terramate / MoreAIPlayer (v5.0.6: requires real Line-of-Sight + 3s hard Crimson-cave breakout!)
             if (combatYieldSuppressTicks > 0)
                 combatYieldSuppressTicks--;
 
@@ -1799,7 +1799,7 @@ namespace CalamityGuildAI17
             if (oscTicks >= 120 && oscTicks > score) score = oscTicks;
             if (macroProgressTicks >= 180 && macroProgressTicks > score) score = macroProgressTicks;
 
-            // v5.0.5 SKY-ISLAND BOUNCE GUARD: if trying to climb >45 tiles straight up into open sky with finite Pre-HM wings,
+            // v5.0.6 SKY-ISLAND BOUNCE GUARD: if trying to climb >45 tiles straight up into open sky with finite Pre-HM wings,
             // stop bouncing in place so FastBrainRoamAndRally immediately retargets a reachable destination!
             if (TargetTileY < (int)(Main.worldSurface * 0.56f) && !Profile.HasInfiniteFlight &&
                 curFootTy - TargetTileY > 45 &&
