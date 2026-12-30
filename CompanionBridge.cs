@@ -50,6 +50,7 @@ namespace CalamityGuildAI12
         private static PropertyInfo moreRodProp;
         private static PropertyInfo moreHookProp;
         private static PropertyInfo moreMountProp;
+        private static FieldInfo moreHiddenAccField;
         private static MethodInfo moreCountActiveOwnedBy;
 
         // Terramate reflection
@@ -133,6 +134,7 @@ namespace CalamityGuildAI12
                         moreRodProp = profType.GetProperty("Rod", any);
                         moreHookProp = profType.GetProperty("Hook", any);
                         moreMountProp = profType.GetProperty("Mount", any);
+                        moreHiddenAccField = profType.GetField("hiddenAccessories", any);
                         moreRenameMethod = profType.GetMethod("Rename", any, null, new Type[] { typeof(string) }, null);
                         moreApplyAppearance = profType.GetMethod("ApplyAppearanceTo", any);
                     }
@@ -435,6 +437,42 @@ namespace CalamityGuildAI12
                     moreRefreshAppearance.Invoke(m.PhantomInstance, new object[] { m.Owner, m.RawProfile });
                 if (moreInvalidatePreview != null)
                     moreInvalidatePreview.Invoke(null, new object[] { m.SlotIndex });
+            }
+            catch { }
+        }
+
+        public static void EnsureAccessoriesVisible(GuildMember m)
+        {
+            EnsureResolved();
+            if (m == null)
+                return;
+            try
+            {
+                bool changed = false;
+                if (!m.IsTerramate && m.RawProfile != null && moreHiddenAccField != null)
+                {
+                    int curMask = (int)moreHiddenAccField.GetValue(m.RawProfile);
+                    if (curMask != 0)
+                    {
+                        moreHiddenAccField.SetValue(m.RawProfile, 0);
+                        changed = true;
+                    }
+                }
+                if (m.Body != null)
+                {
+                    if (m.Body.hideVisibleAccessory != null)
+                    {
+                        for (int i = 0; i < m.Body.hideVisibleAccessory.Length; i++)
+                        {
+                            if (m.Body.hideVisibleAccessory[i])
+                                m.Body.hideVisibleAccessory[i] = false;
+                        }
+                    }
+                    for (int i = 0; i < 5; i++)
+                        m.Body.hideMisc[i] = false;
+                }
+                if (changed)
+                    SyncPhantomEquipment(m);
             }
             catch { }
         }
@@ -808,6 +846,8 @@ namespace CalamityGuildAI12
                     {
                         old = acc[rawSlotIndex];
                         acc[rawSlotIndex] = newItem;
+                        if (moreHiddenAccField != null)
+                            moreHiddenAccField.SetValue(m.RawProfile, 0);
                         SyncPhantomEquipment(m);
                     }
                 }

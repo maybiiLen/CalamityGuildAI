@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
@@ -368,11 +371,17 @@ namespace CalamityGuildAI12
                 });
             }
             tag["Towns"] = towns;
+            SaveJsonMirror();
         }
 
         public override void LoadWorldData(TagCompound tag)
         {
             ResetState();
+            if (tag == null || !tag.ContainsKey("Version"))
+            {
+                if (TryLoadJsonMirror())
+                    return;
+            }
             BossKills = tag.ContainsKey("BossKills") ? tag.GetInt("BossKills") : 0;
             SquadExploreActive = !tag.ContainsKey("SquadExplore") || tag.GetBool("SquadExplore");
             AutoFarmEnabled = !tag.ContainsKey("AutoFarm") || tag.GetBool("AutoFarm");
@@ -465,6 +474,246 @@ namespace CalamityGuildAI12
                     }
                 }
                 catch { }
+            }
+        }
+
+        private sealed class WorldCacheDto
+        {
+            public int BossKills { get; set; }
+            public bool SquadExploreActive { get; set; } = true;
+            public bool AutoFarmEnabled { get; set; } = true;
+            public bool AetherFound { get; set; }
+            public bool AetherScouted { get; set; }
+            public int AetherX { get; set; }
+            public int AetherY { get; set; }
+            public bool HellbridgeDone { get; set; }
+            public int HellbridgeLastX { get; set; }
+            public int HellbridgeY { get; set; }
+            public bool ArenaBuilt { get; set; }
+            public int ArenaX { get; set; }
+            public int ArenaY { get; set; }
+            public List<MemberCacheDto> Members { get; set; } = new List<MemberCacheDto>();
+            public List<TownCacheDto> Towns { get; set; } = new List<TownCacheDto>();
+        }
+
+        private sealed class MemberCacheDto
+        {
+            public string StableId { get; set; } = "";
+            public string LastName { get; set; } = "";
+            public string Class { get; set; } = "";
+            public int Archetype { get; set; }
+            public int ReforgeStyle { get; set; }
+            public string GoalId { get; set; } = "";
+            public string HobbyId { get; set; } = "";
+            public int MatsGathered { get; set; }
+            public int GearUpgrades { get; set; }
+            public int ItemsCrafted { get; set; }
+            public int CrystalsUsed { get; set; }
+            public int ItemsReforged { get; set; }
+            public int PetItemType { get; set; }
+            public int LightPetItemType { get; set; }
+            public byte ShimmerUpgradesMask { get; set; }
+            public byte RipperUpgradesMask { get; set; }
+            public int FishCaught { get; set; }
+            public int CratesCaught { get; set; }
+            public int TilesBuilt { get; set; }
+        }
+
+        private sealed class TownCacheDto
+        {
+            public string BiomeKey { get; set; } = "";
+            public int OriginX { get; set; }
+            public int OriginY { get; set; }
+            public int PylonX { get; set; }
+            public int PylonY { get; set; }
+            public bool Completed { get; set; }
+            public bool PylonPlaced { get; set; }
+            public List<int> RoomCentersX { get; set; } = new List<int>();
+            public List<int> RoomCentersY { get; set; } = new List<int>();
+            public List<int> AssignedNpcTypes { get; set; } = new List<int>();
+        }
+
+        private static string GetJsonMirrorPath()
+        {
+            string wname = string.IsNullOrWhiteSpace(Main.worldName) ? "default" : Main.worldName.Trim();
+            char[] bad = Path.GetInvalidFileNameChars();
+            for (int i = 0; i < bad.Length; i++)
+                wname = wname.Replace(bad[i], '_');
+            wname = wname.Replace(' ', '_');
+            string dir = Path.Combine(Main.SavePath, "CalamityGuildBridge");
+            return Path.Combine(dir, "world_cache_" + wname + ".json");
+        }
+
+        public void SaveJsonMirror()
+        {
+            try
+            {
+                string path = GetJsonMirrorPath();
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                var dto = new WorldCacheDto
+                {
+                    BossKills = BossKills,
+                    SquadExploreActive = SquadExploreActive,
+                    AutoFarmEnabled = AutoFarmEnabled,
+                    AetherFound = AetherFound,
+                    AetherScouted = AetherScouted,
+                    AetherX = AetherX,
+                    AetherY = AetherY,
+                    HellbridgeDone = HellbridgeDone,
+                    HellbridgeLastX = HellbridgeLastX,
+                    HellbridgeY = HellbridgeY,
+                    ArenaBuilt = ArenaBuilt,
+                    ArenaX = ArenaX,
+                    ArenaY = ArenaY
+                };
+
+                foreach (var kv in Records)
+                {
+                    MemberRecord r = kv.Value;
+                    dto.Members.Add(new MemberCacheDto
+                    {
+                        StableId = r.StableId ?? kv.Key,
+                        LastName = r.LastName ?? "",
+                        Class = r.Class.ToString(),
+                        Archetype = (int)r.Archetype,
+                        ReforgeStyle = (int)r.ReforgeStyle,
+                        GoalId = r.GoalId ?? "",
+                        HobbyId = r.HobbyId ?? "",
+                        MatsGathered = r.MatsGathered,
+                        GearUpgrades = r.GearUpgrades,
+                        ItemsCrafted = r.ItemsCrafted,
+                        CrystalsUsed = r.CrystalsUsed,
+                        ItemsReforged = r.ItemsReforged,
+                        PetItemType = r.PetItemType,
+                        LightPetItemType = r.LightPetItemType,
+                        ShimmerUpgradesMask = r.ShimmerUpgradesMask,
+                        RipperUpgradesMask = r.RipperUpgradesMask,
+                        FishCaught = r.FishCaught,
+                        CratesCaught = r.CratesCaught,
+                        TilesBuilt = r.TilesBuilt
+                    });
+                }
+
+                for (int i = 0; i < BuiltTowns.Count; i++)
+                {
+                    BuiltTownRecord t = BuiltTowns[i];
+                    dto.Towns.Add(new TownCacheDto
+                    {
+                        BiomeKey = t.BiomeKey ?? "",
+                        OriginX = t.OriginX,
+                        OriginY = t.OriginY,
+                        PylonX = t.PylonX,
+                        PylonY = t.PylonY,
+                        Completed = t.Completed,
+                        PylonPlaced = t.PylonPlaced,
+                        RoomCentersX = new List<int>(t.RoomCentersX),
+                        RoomCentersY = new List<int>(t.RoomCentersY),
+                        AssignedNpcTypes = new List<int>(t.AssignedNpcTypes)
+                    });
+                }
+
+                string json = JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(path, json);
+            }
+            catch { }
+        }
+
+        private bool TryLoadJsonMirror()
+        {
+            try
+            {
+                string path = GetJsonMirrorPath();
+                if (!File.Exists(path))
+                    return false;
+                string json = File.ReadAllText(path);
+                WorldCacheDto dto = JsonSerializer.Deserialize<WorldCacheDto>(json);
+                if (dto == null)
+                    return false;
+
+                BossKills = dto.BossKills;
+                SquadExploreActive = dto.SquadExploreActive;
+                AutoFarmEnabled = dto.AutoFarmEnabled;
+                AetherFound = dto.AetherFound;
+                AetherScouted = dto.AetherScouted;
+                AetherX = dto.AetherX;
+                AetherY = dto.AetherY;
+                HellbridgeDone = dto.HellbridgeDone;
+                HellbridgeLastX = dto.HellbridgeLastX;
+                HellbridgeY = dto.HellbridgeY;
+                ArenaBuilt = dto.ArenaBuilt;
+                ArenaX = dto.ArenaX;
+                ArenaY = dto.ArenaY;
+
+                if (dto.Members != null)
+                {
+                    for (int i = 0; i < dto.Members.Count; i++)
+                    {
+                        MemberCacheDto m = dto.Members[i];
+                        if (m == null || string.IsNullOrEmpty(m.StableId))
+                            continue;
+                        var r = new MemberRecord
+                        {
+                            StableId = m.StableId,
+                            LastName = m.LastName ?? "",
+                            GoalId = m.GoalId ?? "",
+                            HobbyId = m.HobbyId ?? "",
+                            MatsGathered = m.MatsGathered,
+                            GearUpgrades = m.GearUpgrades,
+                            ItemsCrafted = m.ItemsCrafted,
+                            CrystalsUsed = m.CrystalsUsed,
+                            ItemsReforged = m.ItemsReforged,
+                            PetItemType = m.PetItemType,
+                            LightPetItemType = m.LightPetItemType,
+                            ShimmerUpgradesMask = m.ShimmerUpgradesMask,
+                            RipperUpgradesMask = m.RipperUpgradesMask,
+                            FishCaught = m.FishCaught,
+                            CratesCaught = m.CratesCaught,
+                            TilesBuilt = m.TilesBuilt
+                        };
+                        if (TryParseClass(m.Class, out GuildClass parsed))
+                            r.Class = parsed;
+                        else
+                            r.Class = InferDefaultSaoClass(r.LastName, r.StableId);
+                        r.Archetype = m.Archetype > 0 ? (GuildArchetype)m.Archetype : InferDefaultArchetype(r.LastName, r.StableId, r.Class);
+                        r.ReforgeStyle = m.ReforgeStyle > 0 ? (ReforgePersonality)m.ReforgeStyle : InferDefaultReforgeStyle(r.LastName, r.StableId, r.Class);
+                        if (string.IsNullOrEmpty(r.HobbyId))
+                            r.HobbyId = InferDefaultHobby(r.LastName, r.StableId);
+                        Records[r.StableId] = r;
+                    }
+                }
+
+                if (dto.Towns != null)
+                {
+                    for (int i = 0; i < dto.Towns.Count; i++)
+                    {
+                        TownCacheDto t = dto.Towns[i];
+                        if (t == null || string.IsNullOrEmpty(t.BiomeKey))
+                            continue;
+                        var rec = new BuiltTownRecord
+                        {
+                            BiomeKey = t.BiomeKey,
+                            OriginX = t.OriginX,
+                            OriginY = t.OriginY,
+                            PylonX = t.PylonX,
+                            PylonY = t.PylonY,
+                            Completed = t.Completed,
+                            PylonPlaced = t.PylonPlaced
+                        };
+                        if (t.RoomCentersX != null) rec.RoomCentersX.AddRange(t.RoomCentersX);
+                        if (t.RoomCentersY != null) rec.RoomCentersY.AddRange(t.RoomCentersY);
+                        if (t.AssignedNpcTypes != null) rec.AssignedNpcTypes.AddRange(t.AssignedNpcTypes);
+                        BuiltTowns.Add(rec);
+                    }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
     }

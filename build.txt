@@ -1,4 +1,4 @@
-displayName = Calamity Guild AI v4.0.3 (Living SAO World)
+displayName = Calamity Guild AI v4.0.4 (Living SAO World)
 author = Kirito
-version = 4.0.3
+version = 4.0.4
 sortAfter = CalamityMod, CalamitySimpleWhipAddon, Clamity, CalamityHunt, AlchemistNPCLite, Fargowiltas, ImproveGame, MagicStorage, MoreAIPlayer, AICompanion, PalicoCompanion, AnimeOverhaul, ArmorReforge

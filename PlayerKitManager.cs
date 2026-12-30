@@ -107,7 +107,13 @@ namespace CalamityGuildAI12
             for (int i = 0; i < members.Count; i++)
             {
                 GuildMember m = members[i];
-                if (m == null || m.IsTerramate || m.Body == null || !m.Body.active || m.Body.dead || m.Body.ghost)
+                if (m == null || m.Body == null || !m.Body.active || m.Body.dead || m.Body.ghost)
+                    continue;
+
+                // v4.0.4 Un-hide Phantom & Terramate accessories + misc equips so Wings, Boots, Pets & Light Pets visibly render!
+                CompanionBridge.EnsureAccessoriesVisible(m);
+
+                if (m.IsTerramate)
                     continue;
 
                 MemberRecord rec = data.GetOrCreate(m);
@@ -888,31 +894,53 @@ namespace CalamityGuildAI12
                 }
             }
 
-            // Cheap Goblin/Zoologist fallback when member has no hook at all and guild is rich (>25g above reserve)
-            if (curScore == 0 && allowShop && availCopper > reserveCopper + 250000L)
+            // 1. Dynamic recipe craft from Magic Storage when member has NO hook yet (Gem Hooks, Ivy Whip, Grappling Hook!)
+            if (curScore == 0)
             {
-                int[] shopHooks = new int[] { ItemID.GrapplingHook, ItemID.SquirrelHook };
-                for (int i = 0; i < shopHooks.Length; i++)
+                Item crafted = TryCraftMiscFromStorage(heart, counts, m.Owner, IsGrapplingHook, ScoreHook, null);
+                if (crafted != null && !crafted.IsAir)
                 {
-                    int hid = shopHooks[i];
-                    if (shops.CheapestByItem.TryGetValue(hid, out ShopOffer offer) &&
-                        offer.CopperPrice > 0L && offer.CopperPrice <= maxUpgradeCopper &&
-                        availCopper - offer.CopperPrice >= reserveCopper + 200000L)
+                    Item old = CompanionBridge.SetMiscEquip(m, 4, crafted);
+                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] " + m.Name + " crafted grappling hook: " + crafted.Name + "!", KitChatColor);
+                    return 1;
+                }
+            }
+
+            // 2. Scan ALL alive Town NPC shops when member has no hook at all (only +2g buffer above Kirito's reserve!)
+            long hookBuffer = reserveCopper + 20000L;
+            long hookCap = Math.Min(maxUpgradeCopper, 150000L);
+            if (curScore == 0 && allowShop && availCopper > hookBuffer)
+            {
+                ShopOffer bestOffer = null;
+                int bestShopScore = 0;
+                foreach (var kv in shops.CheapestByItem)
+                {
+                    ShopOffer off = kv.Value;
+                    if (off == null || off.CopperPrice <= 0L || off.CopperPrice > hookCap || availCopper - off.CopperPrice < hookBuffer)
+                        continue;
+                    if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || !IsGrapplingHook(sample))
+                        continue;
+                    int sc = ScoreHook(sample);
+                    if (bestOffer == null || sc > bestShopScore || (sc == bestShopScore && off.CopperPrice < bestOffer.CopperPrice))
                     {
-                        if (MagicStorageBridge.TrySpendUnfavoritedCoins(heart, offer.CopperPrice, reserveCopper, m.Owner))
-                        {
-                            availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
-                            Item bought = new Item();
-                            bought.SetDefaults(hid);
-                            if (!bought.IsAir)
-                            {
-                                Item old = CompanionBridge.SetMiscEquip(m, 4, bought);
-                                MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
-                                if (cfg == null || cfg.ShowGuildChatUpdates)
-                                    Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + offer.NpcName + " (" + ReforgeManager.FormatCopper(offer.CopperPrice) + ")!", KitChatColor);
-                                return 1;
-                            }
-                        }
+                        bestOffer = off;
+                        bestShopScore = sc;
+                    }
+                }
+                if (bestOffer != null && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, bestOffer.CopperPrice, reserveCopper, m.Owner))
+                {
+                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                    Item bought = new Item();
+                    bought.SetDefaults(bestOffer.ItemType);
+                    if (!bought.IsAir)
+                    {
+                        Item old = CompanionBridge.SetMiscEquip(m, 4, bought);
+                        MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + bestOffer.NpcName + " (" + ReforgeManager.FormatCopper(bestOffer.CopperPrice) + ")!", KitChatColor);
+                        return 1;
                     }
                 }
             }
@@ -928,7 +956,7 @@ namespace CalamityGuildAI12
             if (cur != null && !cur.IsAir && IsVanityPet(cur))
                 return 0; // Already has a personal pet
 
-            // Gather pets currently used by Kirito and other teammates so everyone gets a distinct buddy!
+            // Gather pets currently used by Kirito and other teammates (prefer distinct first, fall back to spares if needed!)
             var usedPets = new HashSet<int>();
             if (m.Owner != null && m.Owner.miscEquips != null && m.Owner.miscEquips.Length > 0 &&
                 m.Owner.miscEquips[0] != null && !m.Owner.miscEquips[0].IsAir)
@@ -947,74 +975,93 @@ namespace CalamityGuildAI12
             }
 
             bool ownerHasPet = OwnerHasMiscEquip(m.Owner, 0);
-            int bestType = 0;
-            int bestScore = -1;
 
-            foreach (var kv in counts)
+            // Pass 0: Prefer distinct pet not worn by anyone; Pass 1: Allow spare duplicate so NOBODY is left petless!
+            for (int pass = 0; pass < 2; pass++)
             {
-                if (kv.Value <= 0 || usedPets.Contains(kv.Key))
-                    continue;
-                if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || sample.IsAir)
-                    continue;
-                if (!IsVanityPet(sample))
-                    continue;
-                if (!ownerHasPet && kv.Value < 2)
-                    continue;
+                bool requireUnique = (pass == 0);
 
-                int sc = Math.Max(1, sample.rare + 2) * 10 + (sample.value / 10000);
-                if (sc > bestScore)
+                // A. Magic Storage pull
+                int bestType = 0;
+                int bestScore = -1;
+                foreach (var kv in counts)
                 {
-                    bestScore = sc;
-                    bestType = kv.Key;
-                }
-            }
+                    if (kv.Value <= 0)
+                        continue;
+                    if (requireUnique && usedPets.Contains(kv.Key))
+                        continue;
+                    if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || sample.IsAir)
+                        continue;
+                    if (!IsVanityPet(sample))
+                        continue;
+                    if (!ownerHasPet && kv.Value < 2)
+                        continue;
 
-            if (bestType > 0)
-            {
-                Item taken = MagicStorageBridge.WithdrawExact(heart, bestType, 1);
-                if (taken != null && !taken.IsAir)
-                {
-                    counts[bestType] = Math.Max(0, counts[bestType] - 1);
-                    Item old = CompanionBridge.SetMiscEquip(m, 0, taken);
-                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
-                    if (cfg == null || cfg.ShowGuildChatUpdates)
-                        Main.NewText("[Guild] " + m.Name + " adopted a pet companion: " + taken.Name + "!", KitChatColor);
-                    return 1;
-                }
-            }
-
-            // Only buy a Zoologist pet when well above Kirito's gold reserve (>50g buffer)
-            long richBuffer = reserveCopper + 500000L;
-            if (allowShop && availCopper > richBuffer)
-            {
-                ShopOffer bestOffer = null;
-                foreach (var kv in shops.CheapestByItem)
-                {
-                    if (usedPets.Contains(kv.Key))
-                        continue;
-                    ShopOffer off = kv.Value;
-                    if (off == null || off.NpcType != NPCID.BestiaryGirl)
-                        continue;
-                    if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || !IsVanityPet(sample))
-                        continue;
-                    if (off.CopperPrice <= 0L || off.CopperPrice > maxUpgradeCopper || availCopper - off.CopperPrice < richBuffer)
-                        continue;
-                    if (bestOffer == null || off.CopperPrice < bestOffer.CopperPrice)
-                        bestOffer = off;
-                }
-
-                if (bestOffer != null && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, bestOffer.CopperPrice, reserveCopper, m.Owner))
-                {
-                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
-                    Item bought = new Item();
-                    bought.SetDefaults(bestOffer.ItemType);
-                    if (!bought.IsAir)
+                    int sc = ScoreVanityPet(sample);
+                    if (sc > bestScore)
                     {
-                        Item old = CompanionBridge.SetMiscEquip(m, 0, bought);
+                        bestScore = sc;
+                        bestType = kv.Key;
+                    }
+                }
+
+                if (bestType > 0)
+                {
+                    Item taken = MagicStorageBridge.WithdrawExact(heart, bestType, 1);
+                    if (taken != null && !taken.IsAir)
+                    {
+                        counts[bestType] = Math.Max(0, counts[bestType] - 1);
+                        Item old = CompanionBridge.SetMiscEquip(m, 0, taken);
                         MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
                         if (cfg == null || cfg.ShowGuildChatUpdates)
-                            Main.NewText("[Guild] " + m.Name + " adopted " + bought.Name + " from " + bestOffer.NpcName + " (" + ReforgeManager.FormatCopper(bestOffer.CopperPrice) + ")!", KitChatColor);
+                            Main.NewText("[Guild] " + m.Name + " adopted a pet companion: " + taken.Name + "!", KitChatColor);
                         return 1;
+                    }
+                }
+
+                // B. Dynamic recipe craft from Magic Storage materials (0 gold!)
+                Item crafted = TryCraftMiscFromStorage(heart, counts, m.Owner, IsVanityPet, ScoreVanityPet, requireUnique ? usedPets : null);
+                if (crafted != null && !crafted.IsAir)
+                {
+                    Item old = CompanionBridge.SetMiscEquip(m, 0, crafted);
+                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] " + m.Name + " crafted pet companion: " + crafted.Name + "!", KitChatColor);
+                    return 1;
+                }
+
+                // C. Buy cheapest affordable pet from ANY alive Town NPC (+2g buffer above reserve, <=20g cap!)
+                long petBuffer = reserveCopper + 20000L;
+                long petCap = Math.Min(maxUpgradeCopper, 200000L);
+                if (allowShop && availCopper > petBuffer)
+                {
+                    ShopOffer bestOffer = null;
+                    foreach (var kv in shops.CheapestByItem)
+                    {
+                        if (requireUnique && usedPets.Contains(kv.Key))
+                            continue;
+                        ShopOffer off = kv.Value;
+                        if (off == null || off.CopperPrice <= 0L || off.CopperPrice > petCap || availCopper - off.CopperPrice < petBuffer)
+                            continue;
+                        if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || !IsVanityPet(sample))
+                            continue;
+                        if (bestOffer == null || off.CopperPrice < bestOffer.CopperPrice)
+                            bestOffer = off;
+                    }
+
+                    if (bestOffer != null && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, bestOffer.CopperPrice, reserveCopper, m.Owner))
+                    {
+                        availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                        Item bought = new Item();
+                        bought.SetDefaults(bestOffer.ItemType);
+                        if (!bought.IsAir)
+                        {
+                            Item old = CompanionBridge.SetMiscEquip(m, 0, bought);
+                            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                            if (cfg == null || cfg.ShowGuildChatUpdates)
+                                Main.NewText("[Guild] " + m.Name + " adopted " + bought.Name + " from " + bestOffer.NpcName + " (" + ReforgeManager.FormatCopper(bestOffer.CopperPrice) + ")!", KitChatColor);
+                            return 1;
+                        }
                     }
                 }
             }
@@ -1067,26 +1114,53 @@ namespace CalamityGuildAI12
                 }
             }
 
-            long richBuffer = reserveCopper + 500000L;
-            if (curScore == 0 && allowShop && availCopper > richBuffer)
+            // Dynamic recipe craft from Magic Storage (e.g. Calamity Wulfrum / Vanilla Fairy Bell / modded light pets!)
+            if (curScore == 0)
             {
-                if (shops.CheapestByItem.TryGetValue(ItemID.MagicLantern, out ShopOffer offer) &&
-                    offer.CopperPrice > 0L && offer.CopperPrice <= maxUpgradeCopper &&
-                    availCopper - offer.CopperPrice >= richBuffer)
+                Item crafted = TryCraftMiscFromStorage(heart, counts, m.Owner, IsLightPet, ScoreLightPet, null);
+                if (crafted != null && !crafted.IsAir)
                 {
-                    if (MagicStorageBridge.TrySpendUnfavoritedCoins(heart, offer.CopperPrice, reserveCopper, m.Owner))
+                    Item old = CompanionBridge.SetMiscEquip(m, 1, crafted);
+                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] " + m.Name + " crafted light pet: " + crafted.Name + "!", KitChatColor);
+                    return 1;
+                }
+            }
+
+            // Scan ALL alive Town NPC shops for any affordable Light Pet (+2g buffer above reserve, <=20g cap!)
+            long lightBuffer = reserveCopper + 20000L;
+            long lightCap = Math.Min(maxUpgradeCopper, 200000L);
+            if (curScore == 0 && allowShop && availCopper > lightBuffer)
+            {
+                ShopOffer bestOffer = null;
+                int bestShopScore = 0;
+                foreach (var kv in shops.CheapestByItem)
+                {
+                    ShopOffer off = kv.Value;
+                    if (off == null || off.CopperPrice <= 0L || off.CopperPrice > lightCap || availCopper - off.CopperPrice < lightBuffer)
+                        continue;
+                    if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || !IsLightPet(sample))
+                        continue;
+                    int sc = ScoreLightPet(sample);
+                    if (bestOffer == null || sc > bestShopScore || (sc == bestShopScore && off.CopperPrice < bestOffer.CopperPrice))
                     {
-                        availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
-                        Item bought = new Item();
-                        bought.SetDefaults(ItemID.MagicLantern);
-                        if (!bought.IsAir)
-                        {
-                            Item old = CompanionBridge.SetMiscEquip(m, 1, bought);
-                            MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
-                            if (cfg == null || cfg.ShowGuildChatUpdates)
-                                Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + offer.NpcName + " (" + ReforgeManager.FormatCopper(offer.CopperPrice) + ")!", KitChatColor);
-                            return 1;
-                        }
+                        bestOffer = off;
+                        bestShopScore = sc;
+                    }
+                }
+                if (bestOffer != null && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, bestOffer.CopperPrice, reserveCopper, m.Owner))
+                {
+                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                    Item bought = new Item();
+                    bought.SetDefaults(bestOffer.ItemType);
+                    if (!bought.IsAir)
+                    {
+                        Item old = CompanionBridge.SetMiscEquip(m, 1, bought);
+                        MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + bestOffer.NpcName + " (" + ReforgeManager.FormatCopper(bestOffer.CopperPrice) + ")!", KitChatColor);
+                        return 1;
                     }
                 }
             }
@@ -1138,37 +1212,171 @@ namespace CalamityGuildAI12
                 }
             }
 
-            // Optional Zoologist horse saddle if member has no mount at all & guild is wealthy
-            long richBuffer = reserveCopper + 500000L;
-            if (curScore == 0 && allowShop && availCopper > richBuffer)
+            // Dynamic recipe craft from Magic Storage if member has no mount yet
+            if (curScore == 0)
             {
-                int[] horses = new int[] { ItemID.MajesticHorseSaddle, ItemID.PaintedHorseSaddle, ItemID.DarkHorseSaddle };
-                for (int i = 0; i < horses.Length; i++)
+                Item crafted = TryCraftMiscFromStorage(heart, counts, m.Owner, IsEquippableMount, ScoreMount, null);
+                if (crafted != null && !crafted.IsAir)
                 {
-                    int hid = horses[i];
-                    if (shops.CheapestByItem.TryGetValue(hid, out ShopOffer offer) &&
-                        offer.CopperPrice > 0L && offer.CopperPrice <= maxUpgradeCopper &&
-                        availCopper - offer.CopperPrice >= richBuffer)
+                    Item old = CompanionBridge.SetMiscEquip(m, 3, crafted);
+                    MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                    if (cfg == null || cfg.ShowGuildChatUpdates)
+                        Main.NewText("[Guild] " + m.Name + " crafted mount: " + crafted.Name + "!", KitChatColor);
+                    return 1;
+                }
+            }
+
+            // Scan ALL alive Town NPC shops for an affordable mount when member has NONE (+2g buffer, <=20g cap!)
+            long mountBuffer = reserveCopper + 20000L;
+            long mountCap = Math.Min(maxUpgradeCopper, 200000L);
+            if (curScore == 0 && allowShop && availCopper > mountBuffer)
+            {
+                ShopOffer bestOffer = null;
+                int bestShopScore = 0;
+                foreach (var kv in shops.CheapestByItem)
+                {
+                    ShopOffer off = kv.Value;
+                    if (off == null || off.CopperPrice <= 0L || off.CopperPrice > mountCap || availCopper - off.CopperPrice < mountBuffer)
+                        continue;
+                    if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || !IsEquippableMount(sample))
+                        continue;
+                    int sc = ScoreMount(sample);
+                    if (bestOffer == null || sc > bestShopScore || (sc == bestShopScore && off.CopperPrice < bestOffer.CopperPrice))
                     {
-                        if (MagicStorageBridge.TrySpendUnfavoritedCoins(heart, offer.CopperPrice, reserveCopper, m.Owner))
-                        {
-                            availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
-                            Item bought = new Item();
-                            bought.SetDefaults(hid);
-                            if (!bought.IsAir)
-                            {
-                                Item old = CompanionBridge.SetMiscEquip(m, 3, bought);
-                                MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
-                                if (cfg == null || cfg.ShowGuildChatUpdates)
-                                    Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + offer.NpcName + " (" + ReforgeManager.FormatCopper(offer.CopperPrice) + ")!", KitChatColor);
-                                return 1;
-                            }
-                        }
+                        bestOffer = off;
+                        bestShopScore = sc;
+                    }
+                }
+                if (bestOffer != null && MagicStorageBridge.TrySpendUnfavoritedCoins(heart, bestOffer.CopperPrice, reserveCopper, m.Owner))
+                {
+                    availCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
+                    Item bought = new Item();
+                    bought.SetDefaults(bestOffer.ItemType);
+                    if (!bought.IsAir)
+                    {
+                        Item old = CompanionBridge.SetMiscEquip(m, 3, bought);
+                        MagicStorageBridge.DepositOrDrop(heart, old, m.Owner);
+                        if (cfg == null || cfg.ShowGuildChatUpdates)
+                            Main.NewText("[Guild] " + m.Name + " bought " + bought.Name + " from " + bestOffer.NpcName + " (" + ReforgeManager.FormatCopper(bestOffer.CopperPrice) + ")!", KitChatColor);
+                        return 1;
                     }
                 }
             }
 
             return 0;
+        }
+
+        private static int ScoreVanityPet(Item sample)
+        {
+            if (sample == null || sample.IsAir)
+                return 0;
+            return Math.Max(1, sample.rare + 2) * 10 + (sample.value / 10000);
+        }
+
+        /// <summary>
+        /// Dynamically scans live Main.recipe[] (Vanilla + Calamity + all installed mods) to craft a missing
+        /// Grappling Hook, Pet, Light Pet, or Mount straight from spare Magic Storage materials (0 gold!).
+        /// Never consumes equippable gear, boss bags, permanent upgrades, or last remaining material reserves.
+        /// </summary>
+        private static Item TryCraftMiscFromStorage(
+            TileEntity heart, Dictionary<int, int> counts, Player owner,
+            Func<Item, bool> predicate, Func<Item, int> scorer, HashSet<int> excludedResultTypes)
+        {
+            if (heart == null || counts == null || Main.recipe == null)
+                return null;
+
+            try
+            {
+                Recipe bestRecipe = null;
+                int bestScore = int.MinValue;
+
+                for (int r = 0; r < Recipe.numRecipes && r < Main.recipe.Length; r++)
+                {
+                    Recipe rec = Main.recipe[r];
+                    if (rec == null || rec.Disabled || rec.createItem == null || rec.createItem.IsAir || rec.createItem.stack != 1)
+                        continue;
+                    if (rec.requiredItem == null || rec.requiredItem.Count == 0)
+                        continue;
+                    if (excludedResultTypes != null && excludedResultTypes.Contains(rec.createItem.type))
+                        continue;
+                    if (!predicate(rec.createItem))
+                        continue;
+
+                    // Verify every required ingredient is available in Magic Storage with healthy reserve left over
+                    bool canCraft = true;
+                    for (int k = 0; k < rec.requiredItem.Count; k++)
+                    {
+                        Item ing = rec.requiredItem[k];
+                        if (ing == null || ing.IsAir || ing.type <= 0 || ing.stack <= 0)
+                            continue;
+                        // Never consume non-stackable gear/equips/rare uniques to craft a vanity/misc item
+                        if (ing.maxStack == 1 && (ing.accessory || ing.damage > 0 || ing.defense > 0 || ing.pick > 0))
+                        {
+                            canCraft = false;
+                            break;
+                        }
+                        if (!counts.TryGetValue(ing.type, out int avail))
+                        {
+                            canCraft = false;
+                            break;
+                        }
+                        int reserve = ing.maxStack > 1 ? Math.Min(10, Math.Max(3, ing.stack)) : 1;
+                        if (avail < ing.stack + reserve)
+                        {
+                            canCraft = false;
+                            break;
+                        }
+                    }
+
+                    if (!canCraft)
+                        continue;
+
+                    int sc = scorer(rec.createItem);
+                    if (sc > bestScore)
+                    {
+                        bestScore = sc;
+                        bestRecipe = rec;
+                    }
+                }
+
+                if (bestRecipe == null)
+                    return null;
+
+                // Withdraw exact ingredients with atomic rollback if any single withdrawal fails
+                var withdrawn = new List<Item>(bestRecipe.requiredItem.Count);
+                for (int k = 0; k < bestRecipe.requiredItem.Count; k++)
+                {
+                    Item ing = bestRecipe.requiredItem[k];
+                    if (ing == null || ing.IsAir || ing.type <= 0 || ing.stack <= 0)
+                        continue;
+                    Item w = MagicStorageBridge.WithdrawExact(heart, ing.type, ing.stack, preferUnprefixed: true);
+                    if (w == null || w.IsAir || w.stack < ing.stack)
+                    {
+                        if (w != null && !w.IsAir)
+                            MagicStorageBridge.DepositOrDrop(heart, w, owner);
+                        for (int u = 0; u < withdrawn.Count; u++)
+                            MagicStorageBridge.DepositOrDrop(heart, withdrawn[u], owner);
+                        return null;
+                    }
+                    withdrawn.Add(w);
+                }
+
+                for (int u = 0; u < withdrawn.Count; u++)
+                {
+                    int t = withdrawn[u].type;
+                    if (counts.TryGetValue(t, out int prev))
+                        counts[t] = Math.Max(0, prev - withdrawn[u].stack);
+                }
+
+                Item created = new Item();
+                created.SetDefaults(bestRecipe.createItem.type);
+                created.stack = 1;
+                return created.IsAir ? null : created;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static bool IsGrapplingHook(Item it)

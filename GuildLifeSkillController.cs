@@ -156,8 +156,8 @@ namespace CalamityGuildAI12
                     ILLabel runOrig = c.DefineLabel();
                     if (hasOutputParam && il.Method != null && il.Method.Parameters.Count >= 9)
                     {
-                        c.Emit(OpCodes.Ldarg_1);                       // Player body
-                        c.Emit(OpCodes.Ldarg, il.Method.Parameters[8]); // ControlOutput output
+                        c.Emit(OpCodes.Ldarg_1);          // Player body (arg 0 is 'this')
+                        c.Emit(OpCodes.Ldarg_S, (byte)9); // ControlOutput output (9th explicit param = IL arg 9)
                         c.EmitDelegate<Func<Player, object, bool>>(ShouldSuppressTerramateTickWithOutput);
                     }
                     else
@@ -249,8 +249,12 @@ namespace CalamityGuildAI12
                 if (HasNearbyHostile(body.Center, 128f))
                     return false;
 
-                if (output != null && tmateOutputResetMethod != null)
+                if (output != null && tmateOutputResetMethod != null &&
+                    tmateOutputResetMethod.DeclaringType != null &&
+                    tmateOutputResetMethod.DeclaringType.IsInstanceOfType(output))
+                {
                     tmateOutputResetMethod.Invoke(output, null);
+                }
 
                 body.controlLeft = false;
                 body.controlRight = false;

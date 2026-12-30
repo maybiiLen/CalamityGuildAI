@@ -129,6 +129,7 @@ namespace CalamityGuildAI12
         private ActiveBuildProject activeProject;
         private int actionTickCounter;
         private int transitStallTicks;
+        private int pylonBackfillTick;
         private readonly Dictionary<string, uint> autoFailCooldownUntil = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
         public bool HasActiveProject => activeProject != null;
@@ -188,6 +189,7 @@ namespace CalamityGuildAI12
             activeProject = null;
             actionTickCounter = 0;
             transitStallTicks = 0;
+            pylonBackfillTick = 300;
             autoFailCooldownUntil.Clear();
         }
 
@@ -313,6 +315,14 @@ namespace CalamityGuildAI12
         {
             if (Main.gameMenu || Main.dedServ || Main.netMode != 0)
                 return;
+
+            // v4.0.4 Periodic Pylon backfill for already-completed Biome Towns once the guild bank can afford them!
+            if (++pylonBackfillTick >= 900)
+            {
+                pylonBackfillTick = 0;
+                TryBackfillCompletedTownPylons();
+            }
+
             if (activeProject == null)
                 return;
 
@@ -401,6 +411,29 @@ namespace CalamityGuildAI12
 
                 if (activeProject.ActionIndex >= activeProject.Actions.Count)
                     FinalizeActiveProject(owner, builder);
+            }
+            catch { }
+        }
+
+        private void TryBackfillCompletedTownPylons()
+        {
+            try
+            {
+                if (FastBrainRoamAndRally.IsBossCombatActive())
+                    return;
+                GuildWorldData data = GuildWorldData.Instance;
+                Player owner = Main.LocalPlayer;
+                if (data == null || owner == null || !owner.active || data.BuiltTowns.Count == 0)
+                    return;
+
+                for (int i = 0; i < data.BuiltTowns.Count; i++)
+                {
+                    BuiltTownRecord t = data.BuiltTowns[i];
+                    if (t == null || !t.Completed || t.PylonPlaced || string.IsNullOrEmpty(t.BiomeKey))
+                        continue;
+                    if (TryInstallTownPylon(owner, t.BiomeKey))
+                        return; // Install 1 per cycle cleanly
+                }
             }
             catch { }
         }

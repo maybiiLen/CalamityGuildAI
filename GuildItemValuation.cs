@@ -34,6 +34,10 @@ namespace CalamityGuildAI12
         public int MinPickPower = 100;
         public int MinAxePower = 50;
         public int MinHammerPower = 50;
+        public int MissingPetCount;
+        public int MissingLightPetCount;
+        public int MissingMountCount;
+        public int MissingHookCount;
         public int TotalMembers;
     }
 
@@ -255,6 +259,15 @@ namespace CalamityGuildAI12
 
                 int pk = CompanionBridge.GetPickaxePower(m);
                 if (pk > 0 && pk < minPick) minPick = pk;
+
+                Item mPet = CompanionBridge.GetMiscEquip(m, 0);
+                if (mPet == null || mPet.IsAir) snap.MissingPetCount++;
+                Item mLight = CompanionBridge.GetMiscEquip(m, 1);
+                if (mLight == null || mLight.IsAir) snap.MissingLightPetCount++;
+                Item mMount = CompanionBridge.GetMiscEquip(m, 3);
+                if (mMount == null || mMount.IsAir) snap.MissingMountCount++;
+                Item mHook = CompanionBridge.GetMiscEquip(m, 4);
+                if (mHook == null || mHook.IsAir) snap.MissingHookCount++;
             }
 
             // Include Kirito as Melee leader baseline so we never sell upgrades Kirito himself might use!
@@ -512,7 +525,9 @@ namespace CalamityGuildAI12
             int type = it.type;
 
             // 1. Collectibles (Vanity Masks/Outfits, Boss Trophies, Banners, Paintings, Pets, Light Pets, Mounts, Hooks)
-            bool isPet = it.shoot > 0 && it.shoot < Main.projPet.Length && Main.projPet[it.shoot];
+            bool isVanityPet = it.shoot > 0 && it.buffType > 0 && it.buffType < Main.vanityPet.Length && Main.vanityPet[it.buffType];
+            bool isLightPet = it.shoot > 0 && it.buffType > 0 && it.buffType < Main.lightPet.Length && Main.lightPet[it.buffType];
+            bool isPet = isVanityPet || isLightPet || (it.shoot > 0 && it.shoot < Main.projPet.Length && Main.projPet[it.shoot]);
             bool isMount = it.mountType >= 0;
             bool isHook = it.shoot > 0 && it.shoot < Main.projHook.Length && Main.projHook[it.shoot];
             bool isTrophyOrBanner = IsTrophyBannerOrPainting(it);
@@ -520,8 +535,17 @@ namespace CalamityGuildAI12
 
             if (isVanity || isTrophyOrBanner || isPet || isMount || isHook)
             {
-                int maxKeep = (isPet || isMount || isHook) ? 2 : 1;
-                res.KeepWeight = 20;
+                int maxKeep = 1;
+                if (isLightPet)
+                    maxKeep = Math.Max(2, (snap != null ? snap.MissingLightPetCount : 0) + 1);
+                else if (isPet)
+                    maxKeep = Math.Max(2, (snap != null ? snap.MissingPetCount : 0) + 1);
+                else if (isMount)
+                    maxKeep = Math.Max(2, (snap != null ? snap.MissingMountCount : 0) + 1);
+                else if (isHook)
+                    maxKeep = Math.Max(2, (snap != null ? snap.MissingHookCount : 0) + 1);
+
+                res.KeepWeight = (isPet || isMount || isHook) && maxKeep > 2 ? 90 : 20;
                 res.MaxKeepCopies = maxKeep;
                 int excess = incomingMode
                     ? (existingStorageCount >= maxKeep ? 1 : 0)
