@@ -1,0 +1,71 @@
+{
+  "albumDir": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album",
+  "count": 4,
+  "trashCount": 0,
+  "items": [
+    {
+      "fileName": "2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png",
+      "url": "./album/2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png",
+      "timestampUtc": "2026-12-30T05:07:14.5365101Z",
+      "mtime": 1798607234.2024238,
+      "sizeKb": 237.5,
+      "photographer": "Yui",
+      "eventType": "Candid",
+      "caption": "Leafa — Clearing Dungeon Bones",
+      "rawCaption": "Leafa_Clearing Dungeon Bones",
+      "worldName": "Sword Art Online",
+      "tileX": 3911,
+      "tileY": 463,
+      "favorite": false,
+      "note": ""
+    },
+    {
+      "fileName": "2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png",
+      "url": "./album/2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png",
+      "timestampUtc": "2026-12-30T04:59:20.1262900Z",
+      "mtime": 1798606759.8500216,
+      "sizeKb": 244.4,
+      "photographer": "Yui",
+      "eventType": "Candid",
+      "caption": "Argo — Scouting Aether Shimmer",
+      "rawCaption": "Argo_Scouting Aether Shimmer",
+      "worldName": "Sword Art Online",
+      "tileX": 4141,
+      "tileY": 511,
+      "favorite": false,
+      "note": ""
+    },
+    {
+      "fileName": "2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
+      "url": "./album/2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
+      "timestampUtc": "2026-12-30T04:53:41.2907579Z",
+      "mtime": 1798606420.9059873,
+      "sizeKb": 256.4,
+      "photographer": "Yui",
+      "eventType": "BuildComplete",
+      "caption": "Desert Sandstone Oasis Villa (2R)",
+      "rawCaption": "Desert Sandstone Oasis Villa (2R)",
+      "worldName": "Sword Art Online",
+      "tileX": 4978,
+      "tileY": 490,
+      "favorite": false,
+      "note": ""
+    },
+    {
+      "fileName": "2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png",
+      "url": "./album/2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png",
+      "timestampUtc": "2026-12-30T04:48:30.3513360Z",
+      "mtime": 1798606109.9819512,
+      "sizeKb": 262.2,
+      "photographer": "Yui",
+      "eventType": "Candid",
+      "caption": "Leafa — Clearing Dungeon Bones",
+      "rawCaption": "Leafa_Clearing Dungeon Bones",
+      "worldName": "Sword Art Online",
+      "tileX": 4153,
+      "tileY": 514,
+      "favorite": false,
+      "note": ""
+    }
+  ]
+}

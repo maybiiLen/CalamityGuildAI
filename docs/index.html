@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aincrad Live // SAO × Calamity Guild Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="./logo.png" alt="SAO Guild Logo" class="brand-logo" onerror="this.style.display='none'" />
+      <div>
+        <div class="brand-kicker">SWORD ART ONLINE × CALAMITY INFERNUM</div>
+        <h1 class="brand-title">AINCRAD <span class="accent-gold">GUILD PORTAL</span></h1>
+      </div>
+    </div>
+
+    <div class="telemetry-strip" id="telemetryStrip">
+      <div class="pill pill-live"><span class="pulse-dot"></span><span id="liveStatus">CONNECTING</span></div>
+      <div class="pill"><span class="pill-label">STAGE</span><span id="stageVal">—</span></div>
+      <div class="pill"><span class="pill-label">TPS</span><span id="tpsVal">—</span></div>
+      <div class="pill"><span class="pill-label">NAV</span><span id="navMsVal">—</span></div>
+      <div class="pill"><span class="pill-label">BANK</span><span id="goldVal">—</span></div>
+      <div class="pill"><span class="pill-label">PYLONS</span><span id="pylonVal">—</span></div>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <div class="tab-group">
+      <button class="tab active" data-tab="album">
+        <span class="tab-icon">📸</span> Guild Album <span class="badge" id="albumCountBadge">0</span>
+      </button>
+      <button class="tab" data-tab="radar">
+        <span class="tab-icon">🗺️</span> Live World Radar &amp; Builds
+      </button>
+      <button class="tab" data-tab="roster">
+        <span class="tab-icon">⚔️</span> 12-Player Raid Roster
+      </button>
+    </div>
+
+    <div class="nav-actions">
+      <button class="btn btn-ghost" id="btnExportStatic" title="Export pure static dist/ bundle for Mac mini or GitHub Pages (0 MB RAM)">
+        ⬇ Static Export
+      </button>
+      <button class="btn btn-ghost" id="btnRefreshNow" title="Refresh live state & album now">
+        ↻ Sync
+      </button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: GUILD PHOTO ALBUM & CLEANER -->
+    <section id="tab-album" class="tab-panel active">
+      <div class="album-toolbar">
+        <div class="filter-pills" id="albumFilters">
+          <button class="filter-pill active" data-filter="all">All Shots</button>
+          <button class="filter-pill" data-filter="favorite">★ Favorites</button>
+          <button class="filter-pill" data-filter="BuildComplete">🏰 Completed Builds</button>
+          <button class="filter-pill" data-filter="BossVictory">💀 Boss Kills</button>
+          <button class="filter-pill" data-filter="Candid">📷 Candid</button>
+        </div>
+
+        <div class="cleaner-controls">
+          <label class="toggle-chip" title="Toggle crisp Terraria pixel scaling">
+            <input type="checkbox" id="chkPixelMode" />
+            <span>Crisp Pixels</span>
+          </label>
+          <button class="btn btn-outline" id="btnCleanMode">🧹 Clean Mode</button>
+          <button class="btn btn-danger hidden" id="btnBulkDelete">🗑️ Trash Selected (<span id="selectedCount">0</span>)</button>
+          <button class="btn btn-ghost hidden" id="btnRestoreTrash">↩ Restore Trash (<span id="trashCount">0</span>)</button>
+        </div>
+      </div>
+
+      <div id="heroShotContainer" class="hero-card hidden"></div>
+      <div id="albumGrid" class="album-grid"></div>
+      <div id="albumEmpty" class="empty-state hidden">
+        <div class="empty-icon">📷</div>
+        <h3>No matching Guild Album photos yet</h3>
+        <p>Yui &amp; Argo automatically snap UI-free shots on finished builds, boss kills, and candid world moments.</p>
+      </div>
+    </section>
+
+    <!-- TAB 2: LIVE WORLD RADAR & CONCURRENT BUILDS -->
+    <section id="tab-radar" class="tab-panel">
+      <div class="radar-layout">
+        <div class="panel radar-card">
+          <div class="panel-header">
+            <div>
+              <h2>Live World Radar <span class="mono-sub" id="worldDimLabel">8400 × 2400</span></h2>
+              <p class="subtext">Real-time coordinates of Kirito, all 11 AI guildmates, active Pylons, Aether Shimmer, and live Dijkstra destinations.</p>
+            </div>
+            <div class="radar-legend">
+              <span><i class="dot dot-kirito"></i>Kirito</span>
+              <span><i class="dot dot-ai"></i>AI Squad</span>
+              <span><i class="dot dot-pylon"></i>Pylon</span>
+              <span><i class="dot dot-shimmer"></i>Shimmer</span>
+              <span><i class="dot dot-build"></i>Build</span>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="worldCanvas" width="1120" height="360"></canvas>
+            <div id="radarTooltip" class="radar-tooltip hidden"></div>
+          </div>
+        </div>
+
+        <div class="builds-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Active Living World Projects</h2>
+              <span class="mono-sub" id="projectCountLabel">0 active</span>
+            </div>
+            <div id="projectsList" class="projects-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Pylon Network &amp; World Intel</h2>
+              <span class="mono-sub" id="npcCountLabel">—</span>
+            </div>
+            <div id="worldIntelBox" class="intel-box"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 12-PLAYER RAID ROSTER -->
+    <section id="tab-roster" class="tab-panel">
+      <div class="panel-header roster-head">
+        <div>
+          <h2>12-Player SAO Calamity Raid Party</h2>
+          <p class="subtext">Live equipment, Dijkstra physics status, Pylon hops, and autonomous construction totals.</p>
+        </div>
+        <div id="storageSummary" class="mono-sub"></div>
+      </div>
+      <div id="rosterGrid" class="roster-grid"></div>
+    </section>
+  </main>
+
+  <!-- FULLSCREEN LIGHTBOX MODAL -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox-dialog">
+      <button class="lb-close" id="lbClose" title="Close (Esc)">✕</button>
+      <button class="lb-nav lb-prev" id="lbPrev" title="Previous (←)">‹</button>
+      <button class="lb-nav lb-next" id="lbNext" title="Next (→)">›</button>
+
+      <div class="lb-media-wrap">
+        <img id="lbImage" src="" alt="" />
+      </div>
+
+      <div class="lb-footer">
+        <div class="lb-meta">
+          <div class="lb-badges" id="lbBadges"></div>
+          <div class="lb-caption-row">
+            <h3 id="lbCaption"></h3>
+            <button class="btn-icon" id="lbEditCaption" title="Rename caption">✏️</button>
+          </div>
+          <div class="lb-sub" id="lbSub"></div>
+        </div>
+        <div class="lb-actions">
+          <button class="btn btn-outline" id="lbFavBtn">★ Favorite</button>
+          <a class="btn btn-outline" id="lbDownload" download>⬇ PNG</a>
+          <button class="btn btn-danger" id="lbDeleteBtn">🗑️ Trash</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
