@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Mono.Cecil.Cil;
@@ -7,18 +8,29 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildPathScheduler : ModSystem
     {
         public static GuildPathScheduler Instance { get; private set; }
 
         private const int MaxActiveCompanions = 12;
-        private const int MacroBudgetPerTick = 64;
-        private const int MicroBudgetPerTick = 96;
+        private const int MacroBudgetPerTick = 80;
+        private const int MicroBudgetPerTick = 64;
         private const int DirtyChunksNormalBudget = 1;
         private const int DirtyChunksWarmupBudget = 2;
         private const int WarmupDurationTicks = 240;
+
+        // Zero-GC live millisecond profiler (exported into state.json perf block!)
+        public static double AvgNavMsPerTick { get; private set; }
+        public static double AvgMacroMsPerTick { get; private set; }
+        public static double AvgMicroMsPerTick { get; private set; }
+        public static double AvgExecMsPerTick { get; private set; }
+        private static long profNavTicks;
+        private static long profMacroTicks;
+        private static long profMicroTicks;
+        private static long profExecTicks;
+        private static int profSampleCount;
 
         // Shared zero-GC pathfinder pools
         private readonly MacroPathfinder macroPathfinder = new MacroPathfinder();
@@ -304,6 +316,7 @@ namespace CalamityGuildAI13
                 worldWarmupTicks++;
                 int nowTick = (int)(Main.GameUpdateCount & 0x7FFFFFFF);
 
+                long tStart = Stopwatch.GetTimestamp();
                 // Tick all active GuildPathExecutors
                 SnapshotActiveSlots();
                 for (int i = 0; i < slotSnapshot.Count; i++)
@@ -323,12 +336,33 @@ namespace CalamityGuildAI13
                     bool externalYield = tmateYieldCache[sl] || IsPhantomYieldingToCombat(sl);
                     exec.UpdateTick(body, nowTick, externalYield);
                 }
+                long tAfterExec = Stopwatch.GetTimestamp();
 
-                // Step shared MacroPathfinder (hard budget: max 200 expansions/tick)
+                // Step shared MacroPathfinder
                 StepMacroPool(nowTick);
+                long tAfterMacro = Stopwatch.GetTimestamp();
 
-                // Step 2 pooled MicroPathfinders (hard combined budget: max 250 expansions/tick)
+                // Step 2 pooled MicroPathfinders
                 StepMicroPool(nowTick);
+                long tEnd = Stopwatch.GetTimestamp();
+
+                profExecTicks += (tAfterExec - tStart);
+                profMacroTicks += (tAfterMacro - tAfterExec);
+                profMicroTicks += (tEnd - tAfterMacro);
+                profNavTicks += (tEnd - tStart);
+                if (++profSampleCount >= 60)
+                {
+                    double inv = 1000.0 / (Stopwatch.Frequency * profSampleCount);
+                    AvgExecMsPerTick = Math.Round(profExecTicks * inv, 3);
+                    AvgMacroMsPerTick = Math.Round(profMacroTicks * inv, 3);
+                    AvgMicroMsPerTick = Math.Round(profMicroTicks * inv, 3);
+                    AvgNavMsPerTick = Math.Round(profNavTicks * inv, 3);
+                    profExecTicks = 0;
+                    profMacroTicks = 0;
+                    profMicroTicks = 0;
+                    profNavTicks = 0;
+                    profSampleCount = 0;
+                }
             }
             catch { }
         }
@@ -457,7 +491,7 @@ namespace CalamityGuildAI13
                         if (body == null || !body.active || body.dead)
                             continue;
 
-                        int startTx = Math.Clamp((int)(body.Center.X / 16f), 46, Main.maxTilesX - 47);
+                        int startTx = Math.Clamp((int)((body.Center.X - 8f) / 16f), 46, Main.maxTilesX - 47);
                         int startTy = Math.Clamp((int)((body.Bottom.Y - 2f) / 16f), 46, Main.maxTilesY - 47);
                         int goalTx = exec.PendingMicroGoalX > 0 ? exec.PendingMicroGoalX : exec.TargetTileX;
                         int goalTy = exec.PendingMicroGoalY > 0 ? exec.PendingMicroGoalY : exec.TargetTileY;
@@ -652,11 +686,11 @@ namespace CalamityGuildAI13
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI13: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI14: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -871,11 +905,11 @@ namespace CalamityGuildAI13
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI13: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI14: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -938,6 +972,12 @@ namespace CalamityGuildAI13
                 return false;
             if (CompanionBridge.IsTerramateSlot(slotIndex))
                 return false;
+            if (slotIndex < 0 || slotIndex >= Main.maxPlayers)
+                return false;
+
+            Player body = Main.player[slotIndex];
+            if (body == null || !body.active || body.dead)
+                return false;
 
             try
             {
@@ -948,10 +988,13 @@ namespace CalamityGuildAI13
                 if (brain == null)
                     return false;
 
+                // v5.0.2 FIX (kills Argo permanent YieldedToCombat freeze!):
+                // Only yield for AttackState >= 4 when an actual hostile enemy is within 14 tiles (224px),
+                // NEVER for idle Rogue stealth waiting or mobs locked behind walls 40 tiles underground!
                 if (moreAttackStateProp != null)
                 {
                     int attackState = Convert.ToInt32(moreAttackStateProp.GetValue(brain));
-                    if (attackState >= 4) // Approaching(4)..Attacking(9)
+                    if (attackState >= 4 && HasNearbyRealHostile(body.Center, 224f))
                         return true;
                 }
 
@@ -959,11 +1002,25 @@ namespace CalamityGuildAI13
                 {
                     float risk = Convert.ToSingle(moreAvoidanceRiskProp.GetValue(brain));
                     int threats = Convert.ToInt32(moreVisibleThreatsProp.GetValue(brain));
-                    if (risk >= 18f && threats > 0)
+                    if (risk >= 22f && threats > 0)
                         return true;
                 }
             }
             catch { }
+            return false;
+        }
+
+        private static bool HasNearbyRealHostile(Vector2 center, float radiusPx)
+        {
+            float r2 = radiusPx * radiusPx;
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC n = Main.npc[i];
+                if (n == null || !n.active || n.friendly || n.townNPC || n.CountsAsACritter || n.dontTakeDamage || n.lifeMax <= 5)
+                    continue;
+                if (Vector2.DistanceSquared(center, n.Center) <= r2)
+                    return true;
+            }
             return false;
         }
     }

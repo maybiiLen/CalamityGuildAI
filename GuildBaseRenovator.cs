@@ -7,7 +7,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildBaseRenovator : ModSystem
     {

@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildMacroDirtyTile : GlobalTile
     {
@@ -492,7 +492,7 @@ namespace CalamityGuildAI13
                 if (!TeleportPylonsSystem.DoesPositionHaveEnoughNPCs(2, pos))
                     continue;
 
-                // Standing foot tile right in front of the 3x4 pylon
+                // Standing foot tile right in front of the 3x4 pylon (widened scan handles platform/rooftop pylons!)
                 int standX = px + 1;
                 int standY = py + 3;
                 if (standY >= Main.maxTilesY - 3)
@@ -501,11 +501,10 @@ namespace CalamityGuildAI13
                 int nodeId = FindStartOrGoalMacroNode(standX, standY, 0);
                 if (nodeId < 0 || (nodeId & 3) == 3)
                 {
-                    // Try adjacent tiles around the pylon base for an Open Component
                     int found = -1;
-                    for (int dy = 3; dy >= -1 && found < 0; dy--)
+                    for (int dy = 4; dy >= -4 && found < 0; dy--)
                     {
-                        for (int dx = -2; dx <= 4 && found < 0; dx++)
+                        for (int dx = -4; dx <= 6 && found < 0; dx++)
                         {
                             int cand = FindStartOrGoalMacroNode(px + dx, py + dy, 0);
                             if (cand >= 0 && (cand & 3) < 3)

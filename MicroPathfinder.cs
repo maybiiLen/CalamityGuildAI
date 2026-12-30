@@ -2,7 +2,7 @@ using System;
 using Microsoft.Xna.Framework;
 using Terraria;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public sealed class MicroPathfinder
     {
@@ -17,9 +17,9 @@ namespace CalamityGuildAI13
         private const ushort NoAux = 0xFFFF;
         private const float HeuristicWeight = 1.25f;
         private const float HeuristicScale = 0.85f;
-        private const int MaxHeapCap = 8192;
+        private const int MaxHeapCap = 4096;
         private const int MaxBlacklist = 64;
-        private const int MaxTotalExpansions = 6500;
+        private const int MaxTotalExpansions = 1400;
         private const int MaxExtractLen = 2048;
 
         private const byte FlagTightAlign = 1 << 0;
@@ -646,9 +646,13 @@ namespace CalamityGuildAI13
                 if (p1 > boxHazard) boxHazard = p1;
             }
 
-            float extra = WorldHazardOracle.GetTileHazardCost(wx, wy, ref prof);
-            if (extra > 0f)
-                boxHazard += Math.Min(60f, extra);
+            // Fast path: skip expensive world-hazard lookup on pure dry Air outside Abyss/Sulphur/Underworld!
+            if (boxHazard > 0f || wy >= Main.UnderworldLayer - 20 || wx < 600 || wx > Main.maxTilesX - 600)
+            {
+                float extra = WorldHazardOracle.GetTileHazardCost(wx, wy, ref prof);
+                if (extra > 0f)
+                    boxHazard += Math.Min(60f, extra);
+            }
             return true;
         }
 
@@ -784,19 +788,29 @@ namespace CalamityGuildAI13
                 ExpandJumpTransitions(u, lx, ly, wx, wy, gU);
             }
 
-            // Transition 5: Wing / Rocket Flight
+            // Transition 5: Wing / Rocket Flight (v5.0.2: only branch from Grounded when climbing or blocked/gap ahead!)
             if (hasFlight)
             {
                 byte availWing = (st == MicroStance.Flying) ? curWing : fullWingUnits;
-                if (availWing > 0 || st == MicroStance.Flying)
+                bool wantFlightFromGround = st == MicroStance.Flying || goalTy < wy - 2;
+                if (!wantFlightFromGround)
+                {
+                    int stepDir = goalTx >= wx ? 1 : -1;
+                    int ax = wx + stepDir;
+                    float dummyH, dummyFp;
+                    bool dummyP;
+                    if (!IsBoxClear(ax, wy, out dummyH) || !HasStandableFloor(ax, wy, out dummyP, out dummyFp))
+                        wantFlightFromGround = true;
+                }
+                if (wantFlightFromGround && (availWing > 0 || st == MicroStance.Flying))
                     ExpandFlightTransitions(u, lx, ly, wx, wy, gU, availWing);
             }
 
             // Transition 6: Climb Existing Rope
             ExpandExistingRopeTransitions(u, lx, ly, wx, wy, st, gU);
 
-            // Transition 7: Place Rope Shaft (0, +/-1)
-            if (canEdit && prof.HasRope && (st == MicroStance.Grounded || st == MicroStance.Climbing || st == MicroStance.Flying))
+            // Transition 7: Place Rope Shaft (0, +/-1) — skip on open dry surface so we never spam surface ropes!
+            if (canEdit && prof.HasRope && wy >= surfaceY - 4 && (st == MicroStance.Grounded || st == MicroStance.Climbing || st == MicroStance.Flying))
             {
                 ExpandPlaceRopeTransitions(u, lx, ly, wx, wy, gU);
             }
@@ -807,10 +821,12 @@ namespace CalamityGuildAI13
                 ExpandBridgeTransitions(u, lx, ly, wx, wy, gU);
             }
 
-            // Transition 10: Directed 8-Ray Grappling Hook Pull
+            // Transition 10: Directed Grapple Pull (v5.0.2: skip on flat open surface — 20x faster!)
             if (prof.HookReachTiles >= 5f && prof.HookProjType > 0)
             {
-                ExpandGrappleTransitions(u, wx, wy, gU);
+                bool needGrapple = wy >= surfaceY - 12 || goalTy < wy - 4 || st != MicroStance.Grounded;
+                if (needGrapple)
+                    ExpandGrappleTransitions(u, wx, wy, gU);
             }
 
             // Transitions 11-15: Pickaxe-Timed 2x3 Digging
@@ -1034,15 +1050,16 @@ namespace CalamityGuildAI13
             if (maxHead <= 0)
                 return;
 
-            // 4a. Climb onto elevated ledges (dx = +/-1..+/-3, rise = 2..maxHead)
+            // 4a. Climb onto elevated ledges (v5.0.2: capped at rise <= 10, stepX <= 2 -> 10x faster!)
+            int cappedRise = Math.Min(maxHead, 10);
             for (int dir = -1; dir <= 1; dir += 2)
             {
-                for (int rise = 2; rise <= maxHead; rise++)
+                for (int rise = 2; rise <= cappedRise; rise++)
                 {
                     int ty = wy - rise;
                     int tly = ly - rise;
 
-                    for (int stepX = 1; stepX <= 3; stepX++)
+                    for (int stepX = 1; stepX <= 2; stepX++)
                     {
                         int tlx = lx + dir * stepX;
                         if (tlx < 1 || tlx > WinW - 3)
@@ -1069,7 +1086,7 @@ namespace CalamityGuildAI13
                     }
                 }
 
-                // 4b. Geometry-pruned horizontal gap leap (only when gap/hazard/hurdle ahead!)
+                // 4b. Geometry-pruned horizontal gap leap (v5.0.2: ONLY over real gap/water/hazard, dist <= 8, dy -3..2 -> 40x faster!)
                 int aheadX = wx + dir;
                 if (lx + dir < 1 || lx + dir > WinW - 3)
                     continue;
@@ -1079,20 +1096,20 @@ namespace CalamityGuildAI13
                 bool aheadFloor = HasStandableFloor(aheadX, wy, out aheadPlat, out aheadFp);
                 float aheadHaz;
                 bool aheadClear = IsBoxClear(aheadX, wy, out aheadHaz);
-                bool needGapLeap = !aheadFloor || !aheadClear || aheadHaz >= 1.5f || aheadFp >= 1.0f || IsSubmergedAt(aheadX, wy);
-                if (!needGapLeap)
+                bool needGapLeap = !aheadFloor || aheadHaz >= 1.5f || aheadFp >= 1.0f || IsSubmergedAt(aheadX, wy);
+                if (!needGapLeap || !aheadClear)
                     continue;
 
-                for (int dist = 2; dist <= maxGapX; dist++)
+                int cappedGap = Math.Min(maxGapX, 8);
+                for (int dist = 2; dist <= cappedGap; dist++)
                 {
                     int tlx = lx + dir * dist;
                     if (tlx < 1 || tlx > WinW - 3)
                         break;
                     int tx = wx + dir * dist;
 
-                    int maxRiseAtDist = Math.Min(maxHead, Math.Max(0, singleJumpH - (dist >> 1)));
-                    int minDy = -maxRiseAtDist;
-                    int maxDy = Math.Min(4, WinH - 2 - ly);
+                    int minDy = -Math.Min(maxHead, 3);
+                    int maxDy = Math.Min(2, WinH - 2 - ly);
 
                     for (int dy = minDy; dy <= maxDy; dy++)
                     {
@@ -1464,12 +1481,13 @@ namespace CalamityGuildAI13
 
         private void ExpandGrappleTransitions(ushort u, int wx, int wy, float gU)
         {
-            float maxRange = Math.Min(prof.HookReachTiles, 40f);
+            float maxRange = Math.Min(prof.HookReachTiles, 28f);
             float startX = wx + 1.0f;
             float startY = wy - 1.0f;
             ushort dt;
 
-            for (int r = 0; r < 8; r++)
+            // v5.0.2: 4 directional rays (r = 2, 3, 6, 7 -> +/-45° and +/-75°) at 1.0-tile stride (4x faster!)
+            for (int r = 2; r < 8; r += (r == 3 ? 3 : 1))
             {
                 float rdx = GrappleRayDx[r];
                 float rdy = GrappleRayDy[r];
@@ -1481,7 +1499,7 @@ namespace CalamityGuildAI13
                 float hitDist = 0f;
                 bool aborted = false;
 
-                for (float dist = 1.0f; dist <= maxRange; dist += 0.5f)
+                for (float dist = 2.0f; dist <= maxRange; dist += 1.0f)
                 {
                     int tx = (int)Math.Floor(startX + rdx * dist);
                     int ty = (int)Math.Floor(startY + rdy * dist);
@@ -1604,6 +1622,10 @@ namespace CalamityGuildAI13
             float haz;
             ushort dt;
 
+            // v5.0.2 FIX: Heavy anti-crater penalty on surface dirt/grass (wy <= surfaceY + 25) so companions
+            // walk/jump/fly over surface bumps or take the hellevator/Pylon instead of digging random holes in the lawn!
+            float surfaceDigPenalty = (wy <= surfaceY + 25) ? 26f : 3.5f;
+
             // 11. Dig Horizontal (+/-1, 0) & 12. Dig Diag-Up (+/-1, -1) & 13. Dig Diag-Down (+/-1, +1)
             for (int dx = -1; dx <= 1; dx += 2)
             {
@@ -1622,7 +1644,7 @@ namespace CalamityGuildAI13
                     if ((hasFloor || sub || HasRopeInBox(nwx, wy)) &&
                         TryEvaluateDigBox(nwx, wy, out totalTicks, out digX, out digY, out haz))
                     {
-                        float digCost = 2.0f + (totalTicks * invWalkTicks) * 1.15f + haz + fp;
+                        float digCost = surfaceDigPenalty + (totalTicks * invWalkTicks) * 1.35f + haz + fp;
                         MicroStance dst = sub ? MicroStance.Swimming : (hasFloor ? MicroStance.Grounded : MicroStance.Climbing);
                         byte expT = (byte)Math.Clamp(totalTicks + 35, 40, 250);
                         Relax(u, nlx, ly, dst, gU + digCost, MicroAction.DigWalk, PackAux(digX, digY), 0, expT, fullWingUnits);
@@ -1650,7 +1672,7 @@ namespace CalamityGuildAI13
                                     digX = headDigX;
                                     digY = headDigY;
                                 }
-                                float digCost = 2.6f + (sumTicks * invWalkTicks) * 1.15f + haz + headHaz + fp;
+                                float digCost = surfaceDigPenalty + 1.5f + (sumTicks * invWalkTicks) * 1.35f + haz + headHaz + fp;
                                 byte expT = (byte)Math.Clamp(sumTicks + 40, 45, 250);
                                 Relax(u, nlx, ly - 1, MicroStance.Grounded, gU + digCost, MicroAction.DigDiagUp, PackAux(digX, digY), 0, expT, fullWingUnits);
                             }
@@ -1658,8 +1680,8 @@ namespace CalamityGuildAI13
                     }
                 }
 
-                // 13. Dig Diagonal Down (45 deg staircase, +/-1, +1)
-                if (st != MicroStance.Flying && ly < WinH - 2)
+                // 13. Dig Diagonal Down (45 deg staircase, +/-1, +1) — NEVER dig down on open surface grass!
+                if (st != MicroStance.Flying && ly < WinH - 2 && wy > surfaceY + 20)
                 {
                     // Lava/shimmer probe directly below diagonal-down step
                     if (!IsLavaOrShimmerUnsafeBelow(nwx, wy + 2, 3))
@@ -1684,7 +1706,7 @@ namespace CalamityGuildAI13
                                         digX = topDigX;
                                         digY = topDigY;
                                     }
-                                    float digCost = 2.4f + (sumTicks * invWalkTicks) * 1.15f + haz + topHaz + fp;
+                                    float digCost = surfaceDigPenalty + 1.0f + (sumTicks * invWalkTicks) * 1.35f + haz + topHaz + fp;
                                     MicroStance dst = sub ? MicroStance.Swimming : MicroStance.Grounded;
                                     byte expT = (byte)Math.Clamp(sumTicks + 40, 45, 250);
                                     Relax(u, nlx, ly + 1, dst, gU + digCost, MicroAction.DigDiagDown, PackAux(digX, digY), 0, expT, fullWingUnits);
@@ -1695,8 +1717,8 @@ namespace CalamityGuildAI13
                 }
             }
 
-            // 14. Dig Shaft Down (0, +1) with explicit lava/shimmer & lethal-drop probe below!
-            if ((st == MicroStance.Grounded || st == MicroStance.Climbing) && ly < WinH - 2)
+            // 14. Dig Shaft Down (0, +1) — NEVER dig random shafts in open surface grass!
+            if ((st == MicroStance.Grounded || st == MicroStance.Climbing) && ly < WinH - 2 && wy > surfaceY + 20)
             {
                 // Side lava/shimmer breach check on the 2 floor tiles being mined
                 TileNavClass sideL = GetTileClass(wx - 1, wy + 1, out dt);

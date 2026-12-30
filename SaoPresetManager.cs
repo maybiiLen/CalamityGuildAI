@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public static class SaoPresetManager
     {
@@ -200,6 +200,52 @@ namespace CalamityGuildAI13
                 FallbackLegs = ItemID.FamiliarPants,
                 CapeId = ItemID.CrimsonCloak,
                 DyeId = 0
+            },
+            // 8. Klein (Fuurinkazan Leader — Melee Frontline & Fortifier)
+            new SaoCharDef
+            {
+                Name = "Klein",
+                Class = GuildClass.Melee,
+                Archetype = GuildArchetype.SylphBruiser,
+                ReforgeStyle = ReforgePersonality.HybridBruiser,
+                HobbyId = "fortifier",
+                SkinVariant = 0,
+                Hair = 15,
+                HairColor = new Color(185, 52, 42),
+                SkinColor = new Color(252, 220, 194),
+                EyeColor = new Color(95, 52, 34),
+                ShirtColor = new Color(165, 34, 34),
+                UnderShirtColor = new Color(45, 42, 48),
+                PantsColor = new Color(40, 38, 46),
+                ShoeColor = new Color(72, 48, 36),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = ItemID.RedCape,
+                DyeId = 0
+            },
+            // 9. Lisbeth (Master Blacksmith — Battle Mage & Co-Architect)
+            new SaoCharDef
+            {
+                Name = "Lisbeth",
+                Class = GuildClass.Mage,
+                Archetype = GuildArchetype.BattleMage,
+                ReforgeStyle = ReforgePersonality.TankSupport,
+                HobbyId = "architect",
+                SkinVariant = 9,
+                Hair = 29,
+                HairColor = new Color(235, 138, 168),
+                SkinColor = new Color(255, 226, 206),
+                EyeColor = new Color(205, 92, 128),
+                ShirtColor = new Color(205, 62, 108),
+                UnderShirtColor = new Color(248, 242, 245),
+                PantsColor = new Color(185, 48, 86),
+                ShoeColor = new Color(115, 58, 52),
+                FallbackHead = ItemID.FamiliarWig,
+                FallbackBody = ItemID.FamiliarShirt,
+                FallbackLegs = ItemID.FamiliarPants,
+                CapeId = 0,
+                DyeId = 0
             }
         };
 
@@ -263,12 +309,37 @@ namespace CalamityGuildAI13
                         rec.ReforgeStyle = def.ReforgeStyle;
                         rec.HobbyId = def.HobbyId;
                     }
-                    ApplyPhantomAppearanceAndVanity(m, def);
+                    if (!HasCustomVanityEquipped(m))
+                        ApplyPhantomAppearanceAndVanity(m, def);
                     summary.Add(def.Name + "=" + def.Class);
                 }
             }
 
             return string.Join(", ", summary);
+        }
+
+        private static bool HasCustomVanityEquipped(GuildMember m)
+        {
+            if (m == null || m.Body == null || m.Body.armor == null)
+                return false;
+            try
+            {
+                // Vanity armor slots are [10..12] (and vanity accessories [13..19]).
+                // NEVER overwrite player-purchased modded / non-Familiar vanity outfits!
+                for (int i = 10; i <= 12 && i < m.Body.armor.Length; i++)
+                {
+                    Item it = m.Body.armor[i];
+                    if (it != null && !it.IsAir &&
+                        it.type != ItemID.FamiliarWig &&
+                        it.type != ItemID.FamiliarShirt &&
+                        it.type != ItemID.FamiliarPants)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void ApplyPhantomAppearanceAndVanity(GuildMember m, SaoCharDef def)

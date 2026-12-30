@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildNavModPlayer : ModPlayer
     {
@@ -145,9 +145,12 @@ namespace CalamityGuildAI13
         private int tier2ActionCooldown;
         private int tier3ActionCooldown;
 
-        // Combat yield tracking
+        // Combat yield tracking (with 4s deadlock watchdog so Rogue stealth / cave mobs never freeze nav!)
         public bool YieldedToCombat;
         public int CombatYieldHoldTicks;
+        private int combatYieldStallTicks;
+        private int combatYieldSuppressTicks;
+        private Vector2 combatYieldAnchor;
 
         // Telemetry counters
         public int PylonHops;
@@ -428,11 +431,15 @@ namespace CalamityGuildAI13
                 return;
             }
 
-            // Combat / survival yield handoff to Terramate / MoreAIPlayer
-            bool nearHostile = HasNearbyHostile(p.Center, 128f);
-            if (externalCombatYield || nearHostile)
+            // Combat / survival yield handoff to Terramate / MoreAIPlayer (with 4s stall watchdog!)
+            if (combatYieldSuppressTicks > 0)
+                combatYieldSuppressTicks--;
+
+            bool nearHostile = HasNearbyHostile(p.Center, 144f);
+            bool allowYield = combatYieldSuppressTicks <= 0 || nearHostile;
+            if (allowYield && (externalCombatYield || nearHostile))
             {
-                CombatYieldHoldTicks = externalCombatYield ? 12 : 6;
+                CombatYieldHoldTicks = externalCombatYield ? 10 : 6;
             }
             else if (CombatYieldHoldTicks > 0)
             {
@@ -441,11 +448,37 @@ namespace CalamityGuildAI13
 
             if (CombatYieldHoldTicks > 0)
             {
-                YieldedToCombat = true;
-                ClearControlFrame();
-                if (Status != NavStatus.Arrived)
-                    Status = NavStatus.YieldedToCombat;
-                return;
+                if (combatYieldAnchor == Vector2.Zero || Vector2.DistanceSquared(p.Center, combatYieldAnchor) > 28f * 28f)
+                {
+                    combatYieldAnchor = p.Center;
+                    combatYieldStallTicks = 0;
+                }
+                else
+                {
+                    combatYieldStallTicks++;
+                }
+
+                // If standing frozen in YieldedToCombat for > 3.5s with no hostile right on top of us, break out!
+                if (!nearHostile && combatYieldStallTicks >= 210)
+                {
+                    CombatYieldHoldTicks = 0;
+                    combatYieldStallTicks = 0;
+                    combatYieldSuppressTicks = 210;
+                    YieldedToCombat = false;
+                }
+                else
+                {
+                    YieldedToCombat = true;
+                    ClearControlFrame();
+                    if (Status != NavStatus.Arrived)
+                        Status = NavStatus.YieldedToCombat;
+                    return;
+                }
+            }
+            else
+            {
+                combatYieldStallTicks = 0;
+                combatYieldAnchor = Vector2.Zero;
             }
 
             if (YieldedToCombat)
@@ -455,7 +488,8 @@ namespace CalamityGuildAI13
                     Status = MicroPathLength > 0 ? NavStatus.Moving : NavStatus.PlanningMicro;
             }
 
-            int curFootTx = Math.Clamp((int)(p.Center.X / 16f), 46, Main.maxTilesX - 47);
+            // Center 2-tile-wide MicroPathfinder box [wx, wx+1] accurately on p.Center.X = (wx + 1) * 16f!
+            int curFootTx = Math.Clamp((int)((p.Center.X - 8f) / 16f), 46, Main.maxTilesX - 47);
             int curFootTy = Math.Clamp((int)((p.Bottom.Y - 2f) / 16f), 46, Main.maxTilesY - 47);
 
             // Check goal arrival
@@ -523,7 +557,11 @@ namespace CalamityGuildAI13
                 Status = NavStatus.PlanningMacro;
             }
 
-            if (MicroPathLength == 0 && !NeedsMicroPlan && microReplanCooldown <= 0)
+            // v5.0.2 FIX: When waiting for a long-distance Macro route (dist > 48t), DO NOT launch a blind
+            // diagonal Micro A* straight down into Spawn's front yard dirt! Wait cleanly for MacroPathfinder
+            // (which routes via Forest Pylon / Hellevator / open caves in < 1s)!
+            bool waitingForMacroRoute = MacroPathLength == 0 && NeedsMacroPlan && distToGoal > 768f;
+            if (!waitingForMacroRoute && MicroPathLength == 0 && !NeedsMicroPlan && microReplanCooldown <= 0)
             {
                 ComputeMicroSubgoal(curFootTx, curFootTy, out PendingMicroGoalX, out PendingMicroGoalY);
                 NeedsMicroPlan = true;
@@ -531,11 +569,11 @@ namespace CalamityGuildAI13
                     Status = NavStatus.PlanningMicro;
             }
 
-            // Run 4-tier non-ghosting stuck detector (paused during anchored jobs, CC, mining, combat)
+            // Run 4-tier non-ghosting stuck detector (paused during anchored jobs, macro planning, CC, mining, combat)
             bool isAnchoredLifeSkill = GuildLifeSkillController.Instance != null &&
                                        GuildLifeSkillController.Instance.TryGetLifeSkillDestination(SlotIndex, out _, out bool anchored) &&
                                        anchored;
-            bool pauseStuck = isAnchoredLifeSkill || p.shimmering || p.stoned || p.frozen || pickActiveTicks > 0 || recallChannelTicks > 0;
+            bool pauseStuck = isAnchoredLifeSkill || waitingForMacroRoute || p.shimmering || p.stoned || p.frozen || pickActiveTicks > 0 || recallChannelTicks > 0;
             if (!pauseStuck)
                 UpdateStuckLadder(p, curFootTx, curFootTy, nowTick);
 
@@ -546,10 +584,18 @@ namespace CalamityGuildAI13
                 return;
             }
 
-            // Execute active MicroStep (or gentle fallback steer toward subgoal while waiting 1-3t for A*)
+            // Execute active MicroStep (or gentle approach toward nearest Pylon/surface while Macro computes)
             if (MicroPathLength > 0 && MicroCursor < MicroPathLength)
             {
                 ExecuteCurrentMicroStep(p, curFootTx, curFootTy, nowTick);
+            }
+            else if (waitingForMacroRoute)
+            {
+                // While waiting 0.3-1s for Macro Dijkstra, if a Pylon is nearby walk gently toward it; otherwise hold clean!
+                if (TryFindMatchingActivePylon(curFootTx, curFootTy, 45, out ActivePylonNode nearPylon))
+                    ExecuteFallbackApproach(p, curFootTx, curFootTy, nearPylon.TileX, nearPylon.TileY);
+                else
+                    ClearControlFrame();
             }
             else
             {
@@ -856,7 +902,7 @@ namespace CalamityGuildAI13
             float dy = targetBottomY - p.Bottom.Y;
             bool tight = (step.Flags & 1) != 0;
 
-            bool grounded = Math.Abs(p.velocity.Y) < 0.05f && !p.pulley;
+            bool grounded = IsPlayerGrounded(p);
 
             // Horizontal hysteresis (<4px stop, >10px start)
             if (Math.Abs(dx) < 4f)
@@ -944,11 +990,12 @@ namespace CalamityGuildAI13
                     return;
                 }
 
-                bool needClimb = p.Bottom.Y > targetBottomY + 8f;
-                bool featherHover = p.velocity.Y > 1.5f && p.Bottom.Y > targetBottomY - 8f;
-                if (needClimb || featherHover)
+                // v5.0.2 FIX: Smooth wing takeoff & 24px vertical hysteresis band (kills rapid WingFly bounce!)
+                bool takingOff = p.jump > 0 && p.Bottom.Y > targetBottomY - 12f;
+                bool needClimb = p.Bottom.Y > targetBottomY + 6f;
+                bool featherHover = p.velocity.Y > 0.35f && p.Bottom.Y > targetBottomY - 14f;
+                if (takingOff || needClimb || featherHover)
                 {
-                    // 1-tick jump release edge when initiating takeoff from ground
                     if (grounded && jumpHeldLastTick)
                     {
                         WantJump = false;
@@ -995,7 +1042,8 @@ namespace CalamityGuildAI13
                             WantJump = true;
                         }
                     }
-                    else if (p.Bottom.Y > targetBottomY + 6f && (p.velocity.Y < 0f || p.wingTime > 0f || p.rocketTime > 0))
+                    else if ((p.Bottom.Y > targetBottomY - 8f || (p.Bottom.Y > targetBottomY - 14f && Math.Abs(dx) > 10f)) &&
+                             (p.velocity.Y < 0f || p.wingTime > 0f || p.rocketTime > 0))
                     {
                         WantJump = true;
                     }
@@ -1011,9 +1059,9 @@ namespace CalamityGuildAI13
                 }
             }
 
-            // Step completion check
-            float tolX = tight ? 10f : 16f;
-            float tolY = tight ? 14f : 24f;
+            // Step completion check (slightly wider envelope during WingFly so mid-air gliding never oscillates!)
+            float tolX = tight ? 10f : (step.Action == MicroAction.WingFly ? 24f : 18f);
+            float tolY = tight ? 14f : (step.Action == MicroAction.WingFly ? 28f : 24f);
             if (Math.Abs(dx) <= tolX && Math.Abs(dy) <= tolY)
             {
                 AdvanceMicroStep(p);
@@ -1717,8 +1765,11 @@ namespace CalamityGuildAI13
                 }
             }
 
-            // 2. Place 1-3 safe real Platforms / Rope / Stone bridge blocks (NEVER in boss combat!)
-            if (Profile.AllowTerrainEdit && !FastBrainRoamAndRally.IsBossCombatActive())
+            // 2. Place 1-3 safe real Platforms / Rope / Stone bridge blocks (NEVER in boss combat, NEVER clutter open surface!)
+            bool onOpenSurface = curFootTy < (int)Main.worldSurface + 12 &&
+                                 !IsSolidBlockingAt(curFootTx, curFootTy - 4) &&
+                                 !IsSolidBlockingAt(curFootTx, curFootTy - 6);
+            if (!onOpenSurface && Profile.AllowTerrainEdit && !FastBrainRoamAndRally.IsBossCombatActive())
             {
                 if (needUp)
                 {
@@ -1778,8 +1829,11 @@ namespace CalamityGuildAI13
 
             int goalDir = TargetWorld.X >= p.Center.X ? 1 : -1;
 
-            // Validate & real-pickaxe mine surgical 2x3 escape notch (ONLY via CanSafelyMineTile!)
-            if (Profile.AllowTerrainEdit && Profile.PickPower > 0 && !FastBrainRoamAndRally.IsBossCombatActive())
+            // Validate & real-pickaxe mine surgical 2x3 escape notch (ONLY underground/walled-in — NEVER dig holes in open surface grass!)
+            bool onOpenSurface = curFootTy < (int)Main.worldSurface + 16 &&
+                                 !IsSolidBlockingAt(curFootTx, curFootTy - 4) &&
+                                 !IsSolidBlockingAt(curFootTx, curFootTy - 6);
+            if (!onOpenSurface && Profile.AllowTerrainEdit && Profile.PickPower > 0 && !FastBrainRoamAndRally.IsBossCombatActive())
             {
                 int notchBaseX = curFootTx + (goalDir > 0 ? 2 : -1);
                 int notchBaseY = curFootTy;
@@ -1811,23 +1865,73 @@ namespace CalamityGuildAI13
         private void BeginTier4Recovery(Player p, int curFootTx, int curFootTy, int nowTick)
         {
             // NEVER use Rod of Discord in Abyss! Only authentic Pylon or Magic Mirror / Recall Potion!
-            // 1. If standing near an active valid Pylon and not in danger, jump via Pylon toward Spawn/target Pylon
+            bool emergencyHazard = CheckEmergencyRecallNeeded(p, curFootTx, curFootTy);
+
+            // 1. If standing near an active valid Pylon and not in danger, jump via Pylon toward target (or Spawn)!
             if (!FastBrainRoamAndRally.IsBossCombatActive() && !NPC.AnyDanger(false, false) &&
-                TryFindMatchingActivePylon(curFootTx, curFootTy, 12, out ActivePylonNode srcPylon))
+                TryFindMatchingActivePylon(curFootTx, curFootTy, 24, out ActivePylonNode srcPylon))
             {
-                if (TryFindMatchingActivePylon(Main.spawnTileX, Main.spawnTileY, 300, out ActivePylonNode spawnPylon) &&
-                    (spawnPylon.TileX != srcPylon.TileX || spawnPylon.TileY != srcPylon.TileY))
+                // Prefer hopping straight to the active Pylon closest to our destination!
+                ActivePylonNode destPylon = default(ActivePylonNode);
+                bool hasDest = TryFindMatchingActivePylon(TargetTileX, TargetTileY, 3000, out destPylon) &&
+                               (destPylon.TileX != srcPylon.TileX || destPylon.TileY != srcPylon.TileY);
+                if (!hasDest)
                 {
-                    if (TryExecutePylonTeleport(p, srcPylon.TileX, srcPylon.TileY, spawnPylon.TileX, spawnPylon.TileY, spawnPylon.PylonTypeInt))
+                    hasDest = TryFindMatchingActivePylon(Main.spawnTileX, Main.spawnTileY, 300, out destPylon) &&
+                              (destPylon.TileX != srcPylon.TileX || destPylon.TileY != srcPylon.TileY);
+                }
+
+                if (hasDest && TryExecutePylonTeleport(p, srcPylon.TileX, srcPylon.TileY, destPylon.TileX, destPylon.TileY, destPylon.PylonTypeInt))
+                {
+                    if (MacroPathLength > 0 && MacroCursor < MacroPathLength)
+                        AddMacroBlacklist(MacroPath[MacroCursor], nowTick + 18000);
+                    MacroPathLength = 0;
+                    MicroPathLength = 0;
+                    NeedsMacroPlan = true;
+                    Status = NavStatus.PlanningMacro;
+                    return;
+                }
+            }
+
+            // v5.0.2 FIX: NEVER waste a Mirror Recall when already at Spawn (<110t), near destination (<90t),
+            // or actively building at a site (kills Asuna/Eugeo 13x Spawn recall loops & mid-build recalls!).
+            if (!emergencyHazard)
+            {
+                float distToSpawnTiles = Vector2.Distance(p.Center, new Vector2(Main.spawnTileX * 16f, Main.spawnTileY * 16f)) / 16f;
+                float distToGoalTiles = Vector2.Distance(p.Center, TargetWorld) / 16f;
+                bool nearBuildSite = distToGoalTiles < 95f &&
+                                     GuildArchitectSystem.Instance != null &&
+                                     GuildArchitectSystem.Instance.IsMemberBuilding(SlotIndex);
+
+                if (distToSpawnTiles < 110f || distToGoalTiles < 85f || nearBuildSite)
+                {
+                    if (MicroPathLength > 0 && MicroCursor < MicroPathLength)
                     {
-                        if (MacroPathLength > 0 && MacroCursor < MacroPathLength)
-                            AddMacroBlacklist(MacroPath[MacroCursor], nowTick + 18000);
+                        MicroStep curStep = MicroPath[MicroCursor];
+                        AddEdgeBlacklist(MicroPathfinder.PackBlacklistEdge(curStep.TargetX, curStep.TargetY, curStep.Action), nowTick + 3600);
+                    }
+                    if (MacroPathLength > 0 && MacroCursor < MacroPathLength)
+                        AddMacroBlacklist(MacroPath[MacroCursor], nowTick + 3600);
+
+                    ResetStuckState();
+                    MicroPathLength = 0;
+                    MicroCursor = 0;
+                    if (distToGoalTiles > 48f)
+                    {
                         MacroPathLength = 0;
-                        MicroPathLength = 0;
+                        MacroCursor = 0;
                         NeedsMacroPlan = true;
                         Status = NavStatus.PlanningMacro;
-                        return;
                     }
+                    else
+                    {
+                        NeedsMicroPlan = true;
+                        Status = NavStatus.PlanningMicro;
+                    }
+                    // Give a crisp real jump + step away from wall/overhang
+                    overhangBackstepDir = TargetWorld.X >= p.Center.X ? 1 : -1;
+                    overhangBackstepTicks = 16;
+                    return;
                 }
             }
 
@@ -1856,6 +1960,16 @@ namespace CalamityGuildAI13
                 return true;
 
             return false;
+        }
+
+        private static bool IsPlayerGrounded(Player p)
+        {
+            if (p == null || p.pulley || Math.Abs(p.velocity.Y) >= 0.05f)
+                return false;
+            int fy = Math.Clamp((int)((p.Bottom.Y + 2f) / 16f), 4, Main.maxTilesY - 5);
+            int lx = Math.Clamp((int)((p.Left.X + 2f) / 16f), 4, Main.maxTilesX - 5);
+            int rx = Math.Clamp((int)((p.Right.X - 2f) / 16f), 4, Main.maxTilesX - 5);
+            return GuildTileSafety.IsStandableTile(lx, fy) || GuildTileSafety.IsStandableTile(rx, fy);
         }
 
         private static bool IsSolidBlockingAt(int tx, int ty)

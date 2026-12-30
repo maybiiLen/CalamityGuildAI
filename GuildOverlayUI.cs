@@ -12,7 +12,7 @@ using Terraria.Map;
 using Terraria.ModLoader;
 using Terraria.UI;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildOverlayUI : ModSystem
     {

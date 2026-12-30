@@ -11,7 +11,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class AntigravityBridge : ModSystem
     {
@@ -28,6 +28,8 @@ namespace CalamityGuildAI13
         private int exportTick;
         private int pollTick;
         private volatile bool exportInFlight;
+        private DateTime lastExportUtc = DateTime.MinValue;
+        private double lastMeasuredTps = 60.0;
         private DateTime lastOrdersWriteUtc = DateTime.MinValue;
         private string lastAppliedOrderId = "";
         private int antigravityOverrideTicks;
@@ -687,11 +689,42 @@ namespace CalamityGuildAI13
                     }
                 }
 
+                DateTime nowUtc = DateTime.UtcNow;
+                if (lastExportUtc != DateTime.MinValue)
+                {
+                    double dtSec = (nowUtc - lastExportUtc).TotalSeconds;
+                    if (dtSec > 0.5 && dtSec < 120.0)
+                        lastMeasuredTps = Math.Round(Math.Clamp(600.0 / dtSec, 1.0, 60.0), 1);
+                }
+                lastExportUtc = nowUtc;
+
+                var graphPylonList = new List<object>();
+                WorldMacroGraph wmg = WorldMacroGraph.Instance;
+                if (wmg != null && wmg.ActivePylons != null)
+                {
+                    int pc = Math.Min(wmg.ActivePylonCount, wmg.ActivePylons.Length);
+                    for (int pi2 = 0; pi2 < pc; pi2++)
+                    {
+                        if (wmg.ActivePylons[pi2].Valid)
+                            graphPylonList.Add(new { x = wmg.ActivePylons[pi2].TileX, y = wmg.ActivePylons[pi2].TileY, type = wmg.ActivePylons[pi2].PylonTypeInt });
+                    }
+                }
+
                 var payload = new
                 {
                     schemaVersion = 5,
-                    timestampUtc = DateTime.UtcNow.ToString("o"),
+                    timestampUtc = nowUtc.ToString("o"),
                     modVersion = (Mod != null && Mod.Version != null) ? Mod.Version.ToString() : "4.0.0",
+                    perf = new
+                    {
+                        tpsEst = lastMeasuredTps,
+                        navMs = GuildPathScheduler.AvgNavMsPerTick,
+                        execMs = GuildPathScheduler.AvgExecMsPerTick,
+                        macroMs = GuildPathScheduler.AvgMacroMsPerTick,
+                        microMs = GuildPathScheduler.AvgMicroMsPerTick,
+                        graphPylons = graphPylonList.Count,
+                        pylonCoords = graphPylonList
+                    },
                     worldName = Main.worldName,
                     stage = stage.ToString(),
                     stageSummary = CalamityProgressionDB.GetStageSummary(),

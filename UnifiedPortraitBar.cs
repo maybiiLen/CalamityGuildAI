@@ -10,7 +10,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class UnifiedPortraitBar : ModSystem
     {
@@ -130,7 +130,7 @@ namespace CalamityGuildAI13
                 if (drawCore != null)
                 {
                     MonoModHooks.Add(drawCore, (Action<OrigDrawQuickBar>)DetourDrawQuickBar);
-                    Mod.Logger.Info("CalamityGuildAI13: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
+                    Mod.Logger.Info("CalamityGuildAI14: Hooked MoreAIPlayer QuickAccessBar for Unified 9-Portrait Bar + Minimal Action Strip.");
                 }
 
                 // Wrap MoreAIPlayer's DrawQuickPreviews in full-bright mode so Phantoms NEVER turn pitch-black underground!
@@ -138,12 +138,12 @@ namespace CalamityGuildAI13
                 if (drawPreviews != null && drawPreviews.GetParameters().Length == 1)
                 {
                     MonoModHooks.Add(drawPreviews, (Action<OrigDrawQuickPreviews, object>)DetourDrawQuickPreviews);
-                    Mod.Logger.Info("CalamityGuildAI13: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
+                    Mod.Logger.Info("CalamityGuildAI14: Hooked MoreAIPlayer DrawQuickPreviews for full-bright underground portraits.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: QuickAccessBar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: QuickAccessBar hook skipped: " + ex.Message);
             }
         }
 
@@ -188,12 +188,12 @@ namespace CalamityGuildAI13
                     if (sbUpd != null)
                         MonoModHooks.Add(sbUpd, (Action<OrigSidebarUpdate, object, GameTime>)DetourSidebarUpdate);
 
-                    Mod.Logger.Info("CalamityGuildAI13: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
+                    Mod.Logger.Info("CalamityGuildAI14: Hooked Terramate CompanionSidebar into Unified Full-Bright 9-Portrait Bar.");
                 }
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: Terramate sidebar hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: Terramate sidebar hook skipped: " + ex.Message);
             }
         }
 

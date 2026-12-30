@@ -8,13 +8,13 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildTileSafety : ModSystem
     {
         private const int FootprintRefreshIntervalTicks = 30;
         private const int SpawnStationRefreshIntervalTicks = 120;
-        private const int BaseSpawnProtectRadius = 40;
+        private const int BaseSpawnProtectRadius = 58;
         private const int HeartProtectRadius = 35;
         private const int SpawnChestScanRadius = 80;
         private const int SpawnStationScanHalfX = 55;

@@ -1,6 +1,6 @@
 // Auto-generated from official calamitymod.wiki.gg ClassSetups Cargo DB (2,010 rows)
 // Every item ID & category strictly Mono.Cecil-verified against installed CalamityMod.dll v2.2.4 + tModLoader ItemID.
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public static partial class CalamityProgressionDB
     {

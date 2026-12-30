@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public sealed class MacroPathfinder
     {
@@ -287,7 +287,7 @@ namespace CalamityGuildAI13
 
                 float gU = gScore[u];
 
-                // Case 1: Pylon Hub expansion (HUB -> every active pylon, cost 4f)
+                // Case 1: Pylon Hub expansion (HUB -> every active pylon, cost 2f)
                 if (u == pylonHubId)
                 {
                     for (int i = 0; i < cachedPylonCount; i++)
@@ -295,7 +295,7 @@ namespace CalamityGuildAI13
                         int pNode = pylonNodeIds[i];
                         if (stamp[pNode] == closedGen)
                             continue;
-                        RelaxEdge(u, pNode, gU + 4f, -1);
+                        RelaxEdge(u, pNode, gU + 2f, -1);
                     }
                     continue;
                 }
@@ -312,7 +312,7 @@ namespace CalamityGuildAI13
                     }
                 }
 
-                // Case 3: Active Pylon -> Pylon Hub edge (cost 12f)
+                // Case 3: Active Pylon -> Pylon Hub edge (cost 6f -> total 8f hop beats walking across biomes!)
                 if (cachedPylonCount >= 2)
                 {
                     for (int i = 0; i < cachedPylonCount; i++)
@@ -320,7 +320,7 @@ namespace CalamityGuildAI13
                         if (pylonNodeIds[i] == u)
                         {
                             if (stamp[pylonHubId] != closedGen)
-                                RelaxEdge(u, pylonHubId, gU + 12f, -1);
+                                RelaxEdge(u, pylonHubId, gU + 6f, -1);
                             break;
                         }
                     }
@@ -622,7 +622,9 @@ namespace CalamityGuildAI13
             int maxY = Main.maxTilesY - 4;
 
             // 1. Magic/Ice Mirror/CellPhone/Shellphone -> Spawn (28f) OR Recall Potion (65f)
-            if (p.HasMirror || p.HasRecallPotion)
+            // v5.0.2 FIX: NEVER suggest Mirror -> Spawn when already within 180 tiles of Spawn! (kills Spawn recall loops!)
+            int distToSpawnManhattan = Math.Abs(startTx - Main.spawnTileX) + Math.Abs(startTy - Main.spawnTileY);
+            if ((p.HasMirror || p.HasRecallPotion) && distToSpawnManhattan > 180)
             {
                 int sx = Math.Clamp(Main.spawnTileX, 4, maxX);
                 int sy = Math.Clamp(Main.spawnTileY, 4, maxY);
@@ -715,7 +717,7 @@ namespace CalamityGuildAI13
         private float ComputeHeuristic(int nodeId)
         {
             if (nodeId == pylonHubId)
-                return dGoalPylon + 4f;
+                return dGoalPylon + 2f;
 
             int chunk = nodeId >> 2;
             int cy = chunk / chunkW;
@@ -733,7 +735,7 @@ namespace CalamityGuildAI13
                         bestToPylon = dp;
                 }
 
-                float viaPylon = bestToPylon + 16f + dGoalPylon;
+                float viaPylon = bestToPylon + 8f + dGoalPylon;
                 if (viaPylon < direct)
                     return viaPylon;
             }

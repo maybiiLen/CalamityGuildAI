@@ -9,7 +9,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI13
+namespace CalamityGuildAI14
 {
     public class GuildLifeSkillController : ModSystem
     {
@@ -116,11 +116,11 @@ namespace CalamityGuildAI13
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI13: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI14: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: MoreAIPlayer anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: MoreAIPlayer anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -170,11 +170,11 @@ namespace CalamityGuildAI13
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI13: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI14: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI13: Terramate anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI14: Terramate anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -198,20 +198,25 @@ namespace CalamityGuildAI13
                 if (body == null || !body.active || body.dead)
                     return false;
 
-                if (!Instance.IsAnchoredOnJob(body.whoAmI))
+                if (!Instance.TryGetLifeSkillDestination(body.whoAmI, out _, out bool anchored))
                     return false;
 
                 if (HasNearbyHostile(body.Center, 128f))
                     return false;
 
-                body.controlLeft = false;
-                body.controlRight = false;
-                body.controlJump = false;
-                body.controlUp = false;
-                body.controlDown = false;
+                // v5.0.2 FIX: ONLY brake velocity & zero movement controls when ANCHORED at the build/fishing/shimmer site!
+                // During Dijkstra transit (anchored == false), suppress MoreAIPlayer's idle wandering WITHOUT braking physics!
+                if (anchored)
+                {
+                    body.controlLeft = false;
+                    body.controlRight = false;
+                    body.controlJump = false;
+                    body.controlUp = false;
+                    body.controlDown = false;
+                    body.velocity.X *= 0.6f;
+                }
                 body.controlUseItem = false;
                 body.controlUseTile = false;
-                body.velocity.X *= 0.6f;
 
                 if (moreInstWantsUseField != null)
                     moreInstWantsUseField.SetValue(inst, false);
@@ -243,7 +248,7 @@ namespace CalamityGuildAI13
                 if (!body.active || body.dead)
                     return false;
 
-                if (!Instance.IsAnchoredOnJob(body.whoAmI))
+                if (!Instance.TryGetLifeSkillDestination(body.whoAmI, out _, out bool anchored))
                     return false;
 
                 if (HasNearbyHostile(body.Center, 128f))
@@ -256,13 +261,18 @@ namespace CalamityGuildAI13
                     tmateOutputResetMethod.Invoke(output, null);
                 }
 
-                body.controlLeft = false;
-                body.controlRight = false;
-                body.controlJump = false;
-                body.controlUp = false;
-                body.controlDown = false;
+                // v5.0.2 FIX: ONLY brake velocity & zero movement controls when ANCHORED at the job site!
+                // During Dijkstra transit (anchored == false), let GuildPathExecutor drive Asuna/Eugeo freely!
+                if (anchored)
+                {
+                    body.controlLeft = false;
+                    body.controlRight = false;
+                    body.controlJump = false;
+                    body.controlUp = false;
+                    body.controlDown = false;
+                    body.velocity.X *= 0.6f;
+                }
                 body.controlUseItem = false;
-                body.velocity.X *= 0.6f;
 
                 return true;
             }
