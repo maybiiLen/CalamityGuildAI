@@ -1,4 +1,4 @@
-displayName = Calamity Guild AI v5.0.6 (Fast Ghost, Pylons & Aincrad Base)
+displayName = Calamity Guild AI v5.1.0 (Imperial Castle, Roman Colosseum & Megabuilds)
 author = Kirito
-version = 5.0.6
+version = 5.1.0
 sortAfter = CalamityMod, CalamitySimpleWhipAddon, Clamity, CalamityHunt, AlchemistNPCLite, Fargowiltas, ImproveGame, MagicStorage, MoreAIPlayer, AICompanion, PalicoCompanion, AnimeOverhaul, ArmorReforge

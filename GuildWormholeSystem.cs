@@ -6,7 +6,7 @@ using Terraria.Audio;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildWormholeSystem : ModSystem
     {

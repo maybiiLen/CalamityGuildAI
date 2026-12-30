@@ -7,7 +7,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildBaseRenovator : ModSystem
     {
@@ -601,6 +601,9 @@ namespace CalamityGuildAI18
 
         private bool IsInsideProtectedGuildStructure(int x, int y, int pad = 3)
         {
+            if (GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.IsInsideAnyMegaStructure(x, y, pad))
+                return true;
+
             if (guildHallMaxX > guildHallMinX &&
                 x >= guildHallMinX - pad && x <= guildHallMaxX + pad &&
                 y >= guildHallMinY - pad && y <= guildHallMaxY + pad)
@@ -2470,6 +2473,15 @@ namespace CalamityGuildAI18
 
             GuildWorldData data = GuildWorldData.Instance;
 
+            // Priority 0 (MONUMENTAL HOME BASE MEGABUILDS!): Grand Aincrad Imperial Castle (144x62),
+            // Imperial Roman Colosseum Arena (184x54 — replaces plain Spawn platforms!), Celestial Observatory (92x66),
+            // and Grand Crystal Botanical Conservatory (104x36)!
+            if (GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.TryQueueNextMegaBuild(owner))
+            {
+                nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                return true;
+            }
+
             // Priority 0A (HOME BASE CENTERPIECE!): Grand Aincrad Citadel with Dedicated 28x9 Marble Magic Storage & Crafting Vault!
             if (!AincradCitadelBuilt && !arch.HasActiveProjectWithId("aincrad_citadel") && !IsProjectOnCooldown("aincrad_citadel"))
             {
@@ -2510,8 +2522,10 @@ namespace CalamityGuildAI18
                 return true;
             }
 
-            // Priority 3: Upgraded 220-Tile 4-Tier Spawn Boss Arena
-            if (!SpawnArenaUpgraded && !arch.HasActiveProjectWithId("spawn_arena_220") && !IsProjectOnCooldown("spawn_arena"))
+            // Priority 3: Upgraded 220-Tile 4-Tier Spawn Boss Arena (skipped once Imperial Roman Colosseum Boss Arena replaces it!)
+            bool colosseumHandlesSpawnArena = GuildMegaBuilder.Instance != null &&
+                (GuildMegaBuilder.Instance.RomanColosseumBuilt || arch.HasActiveProjectWithId("mega_roman_colosseum"));
+            if (!colosseumHandlesSpawnArena && !SpawnArenaUpgraded && !arch.HasActiveProjectWithId("spawn_arena_220") && !IsProjectOnCooldown("spawn_arena"))
             {
                 if (QueueUpgradedSpawnArena(owner, ""))
                 {

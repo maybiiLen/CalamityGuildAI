@@ -3,7 +3,7 @@ using System.Diagnostics;
 using Microsoft.Xna.Framework;
 using Terraria;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public sealed class MicroPathfinder
     {
@@ -1329,7 +1329,7 @@ namespace CalamityGuildAI18
 
         private void ExpandPlaceRopeTransitions(ushort u, int lx, int ly, int wx, int wy, float gU)
         {
-            // v5.0.6 PRISTINE SURFACE RULE: NEVER litter random ropes across the surface or sky!
+            // v5.1.0 PRISTINE SURFACE RULE: NEVER litter random ropes across the surface or sky!
             // Companions use Wings, Boots, Jump & Hooks on the surface; ropes are strictly underground caving gear.
             if (wy <= surfaceY + 14)
                 return;
@@ -1377,7 +1377,7 @@ namespace CalamityGuildAI18
 
         private void ExpandBridgeTransitions(ushort u, int lx, int ly, int wx, int wy, float gU)
         {
-            // v5.0.6 PRISTINE SURFACE RULE: NEVER litter random floating platforms across the surface!
+            // v5.1.0 PRISTINE SURFACE RULE: NEVER litter random floating platforms across the surface!
             if (wy <= surfaceY + 14)
                 return;
 
@@ -1628,7 +1628,7 @@ namespace CalamityGuildAI18
 
         private void ExpandDigTransitions(ushort u, int lx, int ly, int wx, int wy, MicroStance st, float gU)
         {
-            // v5.0.6 PRISTINE SURFACE RULE: NEVER dig random holes/craters into the surface landscape!
+            // v5.1.0 PRISTINE SURFACE RULE: NEVER dig random holes/craters into the surface landscape!
             // Companions fly/jump over surface terrain cleanly and reserve pickaxe tunneling strictly for caves/caverns!
             if (wy <= surfaceY + 16)
                 return;

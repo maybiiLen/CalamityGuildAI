@@ -11,7 +11,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class AntigravityBridge : ModSystem
     {
@@ -375,6 +375,30 @@ namespace CalamityGuildAI18
                 {
                     bool ok = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.QueueBuildTrophyHall(owner, assignee);
                     GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Boss Relic & Trophy Hall");
+                    return ok;
+                }
+                if (type == "build_mega_castle")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueImperialCastle(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Aincrad Imperial Castle (144x62)");
+                    return ok;
+                }
+                if (type == "build_colosseum")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueRomanColosseumArena(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Imperial Roman Colosseum Boss Arena (184x54)");
+                    return ok;
+                }
+                if (type == "build_observatory")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueCelestialObservatory(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Celestial Astronomy Observatory (92x66)");
+                    return ok;
+                }
+                if (type == "build_conservatory")
+                {
+                    bool ok = GuildMegaBuilder.Instance != null && GuildMegaBuilder.Instance.QueueCrystalConservatory(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "failed", "Grand Crystal Botanical Conservatory (104x36)");
                     return ok;
                 }
                 if (type == "build_shimmer_town")

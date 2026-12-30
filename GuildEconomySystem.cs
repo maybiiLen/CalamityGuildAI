@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildEconomySystem : ModSystem
     {
@@ -480,10 +480,14 @@ namespace CalamityGuildAI18
                 return;
 
             long reserveGold = cfg != null ? cfg.GoldReserveForKirito : 25;
-            long triggerCopper = (reserveGold + 15L) * 10000L;
+            // While All-Hands Megabuilds/Base Builds are actively constructing, pause AutoFarm Boss summons unless gold is critically depleted!
+            bool buildingNow = (cfg == null || cfg.EnableAllHandsBuildPriority) &&
+                               GuildArchitectSystem.Instance != null &&
+                               GuildArchitectSystem.Instance.HasActiveProject;
+            long triggerCopper = (buildingNow ? (reserveGold - 2L) : (reserveGold + 15L)) * 10000L;
             long bankCopper = MagicStorageBridge.GetTotalUnfavoritedCopper(heart);
 
-            if (bankCopper >= triggerCopper)
+            if (bankCopper >= Math.Max(0L, triggerCopper))
                 return;
 
             ScheduleFarmBoss(owner, "Yuuki", "");
@@ -509,7 +513,7 @@ namespace CalamityGuildAI18
             var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             CraftingContext stations = MagicStorageBridge.GetAvailableStations(heart);
 
-            // Safe Farm Boss Table — EXPLICITLY SKIPS BUGGED INFERNUM KING SLIME & ALWAYS SUMMONS IN PROPER BIOME AWAY FROM KIRITO!
+            // v5.1.0 Safe Farm Boss Table — Queen Bee REMOVED (no more Jungle surface enrages!); fast safe farm pool!
             var candidates = BuildSafeFarmBossCandidates();
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -607,13 +611,15 @@ namespace CalamityGuildAI18
 
             if (string.Equals(targetBiome, "jungle", StringComparison.OrdinalIgnoreCase))
             {
-                var cands = WorldBiomeLocator.GetTownCandidates("jungle");
-                if (cands != null)
+                // v5.1.0 FIX: ALWAYS summon Queen Bee in the UNDERGROUND Jungle (never Surface Jungle!) so Infernum Queen Bee NEVER enrages!
+                if (WorldBiomeLocator.TryGetBiomeAnchors("jungle_hunt", out List<Point> ugPts) && ugPts != null)
                 {
-                    for (int i = 0; i < cands.Count; i++)
+                    int minUgY = (int)Main.rockLayer + 25;
+                    for (int i = 0; i < ugPts.Count; i++)
                     {
-                        Point pt = cands[i];
-                        Vector2 cand = new Vector2(pt.X * 16f + 8f, Math.Max(75, pt.Y - 6) * 16f);
+                        Point pt = ugPts[i];
+                        if (pt.Y < minUgY) continue;
+                        Vector2 cand = new Vector2(pt.X * 16f + 8f, pt.Y * 16f);
                         if (Vector2.Distance(cand, owner.Center) >= minDistFromOwnerPx)
                         {
                             best = cand;
@@ -625,7 +631,7 @@ namespace CalamityGuildAI18
                 {
                     Vector2 wp = WorldBiomeLocator.PickWaypointForGoal("jungle_hunt", summonerCenter, 1);
                     if (wp != Vector2.Zero && Vector2.Distance(wp, owner.Center) >= minDistFromOwnerPx)
-                        best = wp;
+                        best = new Vector2(wp.X, Math.Max(wp.Y, ((int)Main.rockLayer + 35) * 16f));
                 }
             }
             else if (string.Equals(targetBiome, "desert", StringComparison.OrdinalIgnoreCase))
@@ -681,6 +687,17 @@ namespace CalamityGuildAI18
 
             list.Add(new FarmBossCandidate
             {
+                BossName = "King Slime",
+                NpcType = NPCID.KingSlime,
+                SummonItemId = ItemID.SlimeCrown,
+                ConditionMet = NPC.downedSlimeKing,
+                RequiresNight = false,
+                TargetBiome = "surface",
+                BiomeLabel = "Distant Surface Arena"
+            });
+
+            list.Add(new FarmBossCandidate
+            {
                 BossName = "Eye of Cthulhu",
                 NpcType = NPCID.EyeofCthulhu,
                 SummonItemId = ItemID.SuspiciousLookingEye,
@@ -688,17 +705,6 @@ namespace CalamityGuildAI18
                 RequiresNight = true,
                 TargetBiome = "surface",
                 BiomeLabel = "Distant Surface Arena"
-            });
-
-            list.Add(new FarmBossCandidate
-            {
-                BossName = "Queen Bee",
-                NpcType = NPCID.QueenBee,
-                SummonItemId = ItemID.Abeemination,
-                ConditionMet = NPC.downedQueenBee,
-                RequiresNight = false,
-                TargetBiome = "jungle",
-                BiomeLabel = "the Jungle"
             });
 
             int scourgeNpc = ResolveModNpcType("CalamityMod", "DesertScourgeHead");

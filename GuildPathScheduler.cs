@@ -8,7 +8,7 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildPathScheduler : ModSystem
     {
@@ -487,7 +487,7 @@ namespace CalamityGuildAI18
                             exec.MacroBlacklist,
                             exec.MacroBlacklistCount);
 
-                        // v5.0.6 FIX: If BeginSearch aborted immediately (startNode < 0 or goalNode < 0),
+                        // v5.1.0 FIX: If BeginSearch aborted immediately (startNode < 0 or goalNode < 0),
                         // notify exec.OnMacroUnreachable() instead of leaving Eugeo/Argo frozen in PlanningMacro forever!
                         if (!mp.IsBusy)
                             exec.OnMacroUnreachable();
@@ -794,11 +794,11 @@ namespace CalamityGuildAI18
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI18: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI19: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI18: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI19: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -1013,11 +1013,11 @@ namespace CalamityGuildAI18
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI18: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI19: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI18: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI19: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 

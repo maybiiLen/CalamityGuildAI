@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -50,7 +50,11 @@ namespace CalamityGuildAI18
             SlopeTile = 5,
             PlaceBuffItem = 6,
             ClearWall = 7,
-            PlaceHoneyLiquid = 8
+            PlaceHoneyLiquid = 8,
+            PaintTile = 9,
+            PaintWall = 10,
+            ActuateTile = 11,
+            PlaceWaterLiquid = 12
         }
 
         internal struct BuildAction
@@ -326,9 +330,12 @@ namespace CalamityGuildAI18
                     if (rem < 20)
                         continue;
                     int crewSize = 1 + cand.HelperSlotIndices.Count;
-                    if (crewSize >= 4)
+                    int maxCrew = cand.Kind == "megabuild" ? 6 : 4;
+                    if (crewSize >= maxCrew)
                         continue;
-                    float priorityBoost = (cand.Kind == "base_demolish" || cand.Kind == "spawn_arena" || cand.Kind == "base_renovation") ? 1.5f : 1.0f;
+                    float priorityBoost = cand.Kind == "megabuild"
+                        ? 2.4f
+                        : ((cand.Kind == "base_demolish" || cand.Kind == "spawn_arena" || cand.Kind == "base_renovation") ? 1.5f : 1.0f);
                     float sc = (rem * priorityBoost) / crewSize;
                     if (sc > bestScore)
                     {
@@ -536,7 +543,7 @@ namespace CalamityGuildAI18
             int standX = Math.Clamp(act.X + sideOffset, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
-            // v5.0.6 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
+            // v5.1.0 FIX: For aerial builds (Spawn Boss Arena tiers, Surface Arena, Sky House),
             // anchor the builder on the highest solid/platform floor within 26 tiles BELOW act.Y!
             // With BuilderReachTiles = 32, Klein walks smoothly along ground / Tier 1 / Tier 2 instead of WingFly-bouncing into empty sky!
             if (proj.Kind == "spawn_arena" || proj.Kind == "surface_arena" || proj.Kind == "sky_house")
@@ -845,33 +852,47 @@ namespace CalamityGuildAI18
                     }
                     proj.TransitStallTicks = 0;
 
-                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena" || proj.Kind == "base_demolish" || proj.Kind == "surface_landscaping";
-                    int ticksNeeded = fastUtility ? TicksPerUtilityAction : TicksPerBuildAction;
-                    proj.ActionTickCounter += crewInRange; // Co-op crew scales build speed 2x-4x!
+                    bool isMega = proj.Kind == "megabuild";
+                    bool fastUtility = isMega || proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena" || proj.Kind == "base_demolish" || proj.Kind == "surface_landscaping";
+                    int ticksNeeded = isMega ? 2 : (fastUtility ? TicksPerUtilityAction : TicksPerBuildAction);
+                    proj.ActionTickCounter += crewInRange; // Co-op crew scales build speed 2x-6x!
                     if (proj.ActionTickCounter < ticksNeeded)
                         continue;
                     proj.ActionTickCounter = 0;
 
-                    bool didModify = ExecuteBuildAction(cur, owner, proj);
-                    proj.ActionIndex++;
-
-                    if (didModify)
+                    int batchCount = isMega ? Math.Clamp(1 + crewInRange / 2, 1, 4) : 1;
+                    for (int b = 0; b < batchCount && proj.ActionIndex < proj.Actions.Count; b++)
                     {
-                        proj.ExecutedActions++;
-                        GuildMember swinger = (distPx <= BuilderReachTiles * 16f) ? builder : (actingHelper ?? builder);
-                        AnimateBuilderSwing(swinger, targetWorld, cur.Op);
-                        if (actingHelper != null && actingHelper != swinger)
-                            AnimateBuilderSwing(actingHelper, targetWorld, cur.Op);
+                        BuildAction stepAct = proj.Actions[proj.ActionIndex];
+                        if (b > 0 && IsActionNoOp(stepAct))
+                        {
+                            proj.ActionIndex++;
+                            continue;
+                        }
+                        bool didModify = ExecuteBuildAction(stepAct, owner, proj);
+                        proj.ActionIndex++;
 
-                        MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(swinger) : null;
-                        if (rec != null)
-                            rec.TilesBuilt++;
-                    }
+                        if (didModify)
+                        {
+                            proj.ExecutedActions++;
+                            if (b == 0)
+                            {
+                                GuildMember swinger = (distPx <= BuilderReachTiles * 16f) ? builder : (actingHelper ?? builder);
+                                AnimateBuilderSwing(swinger, targetWorld, stepAct.Op);
+                                if (actingHelper != null && actingHelper != swinger)
+                                    AnimateBuilderSwing(actingHelper, targetWorld, stepAct.Op);
+                            }
 
-                    if (proj.Kind == "hellbridge" && GuildWorldData.Instance != null)
-                    {
-                        if (cur.X > GuildWorldData.Instance.HellbridgeLastX)
-                            GuildWorldData.Instance.HellbridgeLastX = cur.X;
+                            MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(actingHelper ?? builder) : null;
+                            if (rec != null)
+                                rec.TilesBuilt++;
+                        }
+
+                        if (proj.Kind == "hellbridge" && GuildWorldData.Instance != null)
+                        {
+                            if (stepAct.X > GuildWorldData.Instance.HellbridgeLastX)
+                                GuildWorldData.Instance.HellbridgeLastX = stepAct.X;
+                        }
                     }
 
                     if (proj.ActionIndex >= proj.Actions.Count)
@@ -4150,7 +4171,7 @@ namespace CalamityGuildAI18
             if (builder == null)
                 return false;
 
-            bool allowNearSpawn = safeKind == "base_renovation" || safeKind == "base_demolish" || safeKind == "spawn_arena";
+            bool allowNearSpawn = safeKind == "base_renovation" || safeKind == "base_demolish" || safeKind == "spawn_arena" || safeKind == "megabuild";
 
             var proj = new ActiveBuildProject
             {
@@ -4440,6 +4461,14 @@ namespace CalamityGuildAI18
                 return t.WallType == act.TypeId;
             if (act.Op == BuildOp.PlaceHoneyLiquid)
                 return t.LiquidAmount >= 200 && t.LiquidType == LiquidID.Honey;
+            if (act.Op == BuildOp.PlaceWaterLiquid)
+                return t.LiquidAmount >= 200 && t.LiquidType == LiquidID.Water;
+            if (act.Op == BuildOp.PaintTile)
+                return !t.HasTile || t.TileColor == (byte)act.TypeId;
+            if (act.Op == BuildOp.PaintWall)
+                return t.WallType == 0 || t.WallColor == (byte)act.TypeId;
+            if (act.Op == BuildOp.ActuateTile)
+                return !t.HasTile || t.IsActuated;
             return false;
         }
 
@@ -4466,7 +4495,7 @@ namespace CalamityGuildAI18
         private static bool ExecuteBuildAction(BuildAction act, Player owner, ActiveBuildProject proj)
         {
             bool isTown = proj.Kind == "biome_town";
-            bool isRenovation = proj.Kind == "base_renovation" || proj.Kind == "greenhouse" || proj.Kind == "sky_house";
+            bool isRenovation = proj.Kind == "base_renovation" || proj.Kind == "megabuild" || proj.Kind == "greenhouse" || proj.Kind == "sky_house";
             bool isDemolish = proj.Kind == "base_demolish" || proj.Kind == "surface_landscaping";
             bool isSpawnArena = proj.Kind == "spawn_arena";
             bool isJungleArena = proj.Kind == "jungle_arena";
@@ -4644,6 +4673,53 @@ namespace CalamityGuildAI18
                         return false;
                     t.LiquidType = LiquidID.Honey;
                     t.LiquidAmount = 255;
+                    WorldGen.SquareTileFrame(act.X, act.Y, true);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.PlaceWaterLiquid)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
+                        return false;
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (t.HasTile && Main.tileSolid[t.TileType] && !Main.tileSolidTop[t.TileType])
+                        return false;
+                    t.LiquidType = LiquidID.Water;
+                    t.LiquidAmount = 255;
+                    WorldGen.SquareTileFrame(act.X, act.Y, true);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.PaintTile)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
+                        return false;
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (!t.HasTile)
+                        return false;
+                    WorldGen.paintTile(act.X, act.Y, (byte)act.TypeId, false);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.PaintWall)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
+                        return false;
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (t.WallType == 0 || Main.wallDungeon[t.WallType])
+                        return false;
+                    WorldGen.paintWall(act.X, act.Y, (byte)act.TypeId, false);
+                    return true;
+                }
+
+                if (act.Op == BuildOp.ActuateTile)
+                {
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
+                        return false;
+                    Tile t = Framing.GetTileSafely(act.X, act.Y);
+                    if (!t.HasTile)
+                        return false;
+                    t.IsActuated = true;
                     WorldGen.SquareTileFrame(act.X, act.Y, true);
                     return true;
                 }

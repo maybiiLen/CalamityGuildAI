@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     /// <summary>
     /// Asynchronous coarse-state trap escape A* solver (adapted from TerraBlind's TrapEscape).

@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     /// <summary>
     /// Dedicated Full-Time NPC Finder & Rescuer (Sinon by default, fallback Argo/idle scout):
@@ -1254,7 +1254,7 @@ namespace CalamityGuildAI18
                 }
             }
 
-            // v5.0.6 Triple-Booking Guard: if Sinon has finished spawning while someone else was holding temp scout duty,
+            // v5.1.0 Triple-Booking Guard: if Sinon has finished spawning while someone else was holding temp scout duty,
             // smoothly hand off NPC Finder duty to Sinon (and detach Sinon from any Co-Op helper role)!
             if (!string.Equals(scoutName, "Sinon", StringComparison.OrdinalIgnoreCase))
             {
@@ -1344,14 +1344,14 @@ namespace CalamityGuildAI18
                         occupiedRooms++;
                 }
 
-                // Quick table+chair room probe around Spawn (±160t) + built Guild Towns
+                // Quick table+chair room probe around Spawn (±340t covering Citadel, Imperial Castle, Conservatory & Guest Inns!)
                 var roomCenters = new List<Point>();
                 int spawnX = Main.spawnTileX;
                 int surfY = WorldBiomeLocator.FindSurfaceY(spawnX);
-                int minX = Math.Max(60, spawnX - 150);
-                int maxX = Math.Min(Main.maxTilesX - 60, spawnX + 150);
-                int minY = Math.Max(60, surfY - 80);
-                int maxY = Math.Min(Main.maxTilesY - 60, surfY + 25);
+                int minX = Math.Max(60, spawnX - 340);
+                int maxX = Math.Min(Main.maxTilesX - 60, spawnX + 340);
+                int minY = Math.Max(60, surfY - 120);
+                int maxY = Math.Min(Main.maxTilesY - 60, surfY + 30);
 
                 for (int x = minX; x <= maxX; x += 6)
                 {

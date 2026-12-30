@@ -1,8 +1,8 @@
 Mods: {
-	CalamityGuildAI18: {
+	CalamityGuildAI19: {
 		Configs: {
 			GuildAIConfig: {
-				DisplayName: Calamity Guild AI v5.0.6 (All-Hands Builders & NPC Finder)
+				DisplayName: Calamity Guild AI v5.1.0 (All-Hands Builders & NPC Finder)
 
 				Headers: {
 					FastBrain: Fast Brain (10-Player Auto Mode, Boss Lock & Spectating)

@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class BossSpectateSystem : ModSystem
     {
@@ -436,7 +436,7 @@ namespace CalamityGuildAI18
             if (mouseTextIdx != -1)
             {
                 layers.Insert(mouseTextIdx, new LegacyGameInterfaceLayer(
-                    "CalamityGuildAI18: BossSpectateBanner",
+                    "CalamityGuildAI19: BossSpectateBanner",
                     delegate
                     {
                         try { DrawSpectateBanner(); } catch { }

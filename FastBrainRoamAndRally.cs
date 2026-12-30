@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI18
+namespace CalamityGuildAI19
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -19,19 +19,29 @@ namespace CalamityGuildAI18
 
         public override bool PreAI(NPC npc)
         {
+            RedirectAiBossAwayFromKirito(npc);
+            return true;
+        }
+
+        public override void PostAI(NPC npc)
+        {
+            RedirectAiBossAwayFromKirito(npc);
+        }
+
+        private static void RedirectAiBossAwayFromKirito(NPC npc)
+        {
             if (Main.netMode == 0 && npc != null && npc.active && npc.boss &&
                 FastBrainRoamAndRally.IsAiSummonedBossActive)
             {
                 Player kirito = Main.LocalPlayer;
                 if (kirito != null && kirito.active && npc.target == kirito.whoAmI &&
-                    Vector2.Distance(kirito.Center, npc.Center) > 95f * 16f)
+                    Vector2.Distance(kirito.Center, npc.Center) > 55f * 16f)
                 {
-                    int bestSlot = FastBrainRoamAndRally.FindClosestAliveCompanionSlot(npc.Center, 220f * 16f);
+                    int bestSlot = FastBrainRoamAndRally.FindClosestAliveCompanionSlot(npc.Center, 260f * 16f);
                     if (bestSlot >= 0)
                         npc.target = bestSlot;
                 }
             }
-            return true;
         }
 
         public override void OnKill(NPC npc)
@@ -385,11 +395,11 @@ namespace CalamityGuildAI18
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI18: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI19: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI18: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI19: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -588,11 +598,11 @@ namespace CalamityGuildAI18
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI18: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI19: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI18: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI19: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -794,11 +804,11 @@ namespace CalamityGuildAI18
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI18: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI19: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI18: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI19: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -1044,7 +1054,7 @@ namespace CalamityGuildAI18
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI18: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI19: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1466,7 +1476,7 @@ namespace CalamityGuildAI18
                 if (st.PylonHopCooldown > 0)
                     st.PylonHopCooldown--;
 
-                // v5.0.6 FastGhost + Real Pylon Hops: if target is > 550 tiles away and an active Pylon slashes travel by >= 400 tiles,
+                // v5.1.0 FastGhost + Real Pylon Hops: if target is > 550 tiles away and an active Pylon slashes travel by >= 400 tiles,
                 // hop cleanly through the Pylon network (zero boss/danger bypass, zero Shimmer landing, 6s cooldown)!
                 if (dist > 550f * 16f && st.PylonHopCooldown <= 0 && !IsBossCombatActive() && !NPC.AnyDanger(false, false))
                 {
