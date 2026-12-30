@@ -11,7 +11,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class AntigravityBridge : ModSystem
     {
@@ -456,6 +456,19 @@ namespace CalamityGuildAI15
                         Main.NewText(speaker + ": " + text, BridgeSpeakerColor);
                     return true;
                 }
+                if (type == "rescue_npcs")
+                {
+                    bool ok = GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.ForceStartRescueScan(owner, assignee);
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, ok ? "queued" : "noop", "Dedicated NPC Rescue Scan");
+                    return ok;
+                }
+                if (type == "all_hands_build")
+                {
+                    GuildFishingSystem.Instance?.CancelFishing(null);
+                    int n = GuildArchitectSystem.Instance != null ? GuildArchitectSystem.Instance.AssignIdleHelpersToActiveProjects(owner) : 0;
+                    GuildLifeSkillController.Instance?.RecordOrderResult(orderId, type, "completed", "All-Hands Build Crew (" + n + " helpers assigned)");
+                    return true;
+                }
                 if (type == "cancel_project")
                 {
                     GuildLifeSkillController.Instance?.CancelAllProjects();
@@ -769,6 +782,7 @@ namespace CalamityGuildAI15
                         builtTowns = builtTownDtos,
                         hellbridgeDone = wd != null && wd.HellbridgeDone,
                         arenaBuilt = wd != null && wd.ArenaBuilt,
+                        npcScout = GuildNpcRescueSystem.Instance != null ? GuildNpcRescueSystem.Instance.GetTelemetryDto() : null,
                         activeProjects = GuildLifeSkillController.Instance != null ? GuildLifeSkillController.Instance.GetActiveProjectsDto() : new List<object>(),
                         recentOrderResults = GuildLifeSkillController.Instance != null ? GuildLifeSkillController.Instance.GetRecentOrderResultsDto() : new List<object>()
                     },

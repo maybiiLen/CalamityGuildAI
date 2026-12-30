@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -894,7 +894,7 @@ namespace CalamityGuildAI15
                         GuildArchetype.Balanced, twinWeapons, primType)) upgrades++;
             }
 
-            // 3. Summoner Minion & Sentry Staffs
+            // 3. Summoner Minion & Sentry Staffs + v5.0.4 Universal 1-Slot Bodyguard Minion for ALL classes!
             if (cls == GuildClass.Summoner)
             {
                 string minionRole = archetype == GuildArchetype.TacticalSummoner ? "DoT" : "Swarm";
@@ -908,12 +908,20 @@ namespace CalamityGuildAI15
             }
             else
             {
-                Item oldMinion = CompanionBridge.GetMinionStaff(m);
-                if (oldMinion != null && !oldMinion.IsAir)
+                // Every Terraria player has 1 free base minion slot! Equip a diverse backup Minion Staff from Magic Storage / free crafts!
+                var squadMinions = new HashSet<int>();
+                for (int mi = 0; mi < allMembers.Count; mi++)
                 {
-                    Item removed = CompanionBridge.SetMinionStaff(m, new Item());
-                    MagicStorageBridge.DepositOrDrop(heart, removed, m.Owner);
+                    GuildMember other = allMembers[mi];
+                    if (other == null || other.StableId == m.StableId) continue;
+                    Item oMin = CompanionBridge.GetMinionStaff(other);
+                    if (oMin != null && !oMin.IsAir) squadMinions.Add(oMin.type);
                 }
+
+                if (TryUpgradeSlot(m, GuildClass.Summoner, heart, counts, stations, null, ref availCopper, reserveCopper, allowCraft, stage, CalamityProgressionDB.Minions,
+                        () => CompanionBridge.GetMinionStaff(m), it => CompanionBridge.SetMinionStaff(m, it), cfg, "Swarm", "", "",
+                        GuildArchetype.Balanced, squadMinions, 0)) upgrades++;
+
                 if (!m.IsTerramate)
                 {
                     Item oldSentry = CompanionBridge.GetSentryStaff(m);

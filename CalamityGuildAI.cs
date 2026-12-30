@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
-    public class CalamityGuildAI15 : Mod
+    public class CalamityGuildAI16 : Mod
     {
     }
 
@@ -82,6 +82,12 @@ namespace CalamityGuildAI15
 
         [DefaultValue(true)]
         public bool EnableLivingWorldBuilder;
+
+        [DefaultValue(true)]
+        public bool EnableAllHandsBuildPriority;
+
+        [DefaultValue(true)]
+        public bool EnableNpcFinder;
 
         [DefaultValue(true)]
         public bool EnableGuildFishing;

@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public enum GuildClass
     {
@@ -241,7 +241,7 @@ namespace CalamityGuildAI15
             if (n.StartsWith("asuna") || stableId == "tmate:0") return "architect";
             if (n == "eugeo" || stableId == "tmate:1") return "angler";
             if (n == "alice" || stableId == "phantom:0") return "fortifier";
-            if (n == "sinon" || stableId == "phantom:1") return "recon_angler";
+            if (n == "sinon" || stableId == "phantom:1") return "npc_scout";
             if (n == "yuuki" || stableId == "phantom:2") return "vanguard_farmer";
             if (n == "silica" || stableId == "phantom:3") return "cozy_angler";
             if (n == "yui" || stableId == "phantom:4") return "shimmer_analyst";

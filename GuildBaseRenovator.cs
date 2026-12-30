@@ -7,13 +7,13 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildBaseRenovator : ModSystem
     {
         public static GuildBaseRenovator Instance { get; private set; }
 
-        private const uint AutoQueueCooldownTicks = 1800u;     // 30-second cooldown between auto-queued world builds
+        private const uint AutoQueueCooldownTicks = 120u;      // 2-second burst cadence so All-Hands builders immediately spin up!
         private const uint FailedBuildCooldownTicks = 18000u;  // 5-minute retry cooldown per failed project key
         private const int MagicStorageShieldRadius = 12;
         private const int StationAndChestShieldRadius = 6;
@@ -22,6 +22,9 @@ namespace CalamityGuildAI15
         private const int SpawnArenaTierSpacing = 14;
         private const int SaoGuildHallWidth = 39;              // dx = 0..38
         private const int SaoGuildHallHeight = 20;             // dy = -19..0
+        private const int GuestInnWidth = 35;                  // dx = 0..34 (6-Room 2-Story Low-Rise Aincrad Inn!)
+        private const int GuestInnHeight = 19;                 // dy = -18..0
+        private const int MaxGuestInnWings = 3;
         private const int GreenhouseWidth = 28;                // dx = 0..27
         private const int GreenhouseHeight = 12;               // dy = -11..0
         private const int SkyHouseWidth = 32;                  // dx = 0..31
@@ -41,6 +44,8 @@ namespace CalamityGuildAI15
         public bool GreenhouseBuilt { get; private set; }
         public bool SkyHouseBuilt { get; private set; }
         public bool JungleArenaBuilt { get; private set; }
+        public int GuestInnsBuilt { get; private set; }
+        private readonly List<Rectangle> guestInnBounds = new List<Rectangle>(4);
 
         // Protected footprints & room coordinates (persisted via SaveWorldData / LoadWorldData)
         private int guildHallMinX;
@@ -103,6 +108,8 @@ namespace CalamityGuildAI15
             GreenhouseBuilt = false;
             SkyHouseBuilt = false;
             JungleArenaBuilt = false;
+            GuestInnsBuilt = 0;
+            guestInnBounds.Clear();
 
             guildHallMinX = 0;
             guildHallMaxX = 0;
@@ -144,6 +151,7 @@ namespace CalamityGuildAI15
             tag["greenhouseBuilt"] = GreenhouseBuilt;
             tag["skyHouseBuilt"] = SkyHouseBuilt;
             tag["jungleArenaBuilt"] = JungleArenaBuilt;
+            tag["guestInnsBuilt"] = GuestInnsBuilt;
 
             tag["ghMinX"] = guildHallMinX;
             tag["ghMaxX"] = guildHallMaxX;
@@ -184,6 +192,7 @@ namespace CalamityGuildAI15
                 if (tag.ContainsKey("greenhouseBuilt")) GreenhouseBuilt = tag.GetBool("greenhouseBuilt");
                 if (tag.ContainsKey("skyHouseBuilt")) SkyHouseBuilt = tag.GetBool("skyHouseBuilt");
                 if (tag.ContainsKey("jungleArenaBuilt")) JungleArenaBuilt = tag.GetBool("jungleArenaBuilt");
+                if (tag.ContainsKey("guestInnsBuilt")) GuestInnsBuilt = tag.GetInt("guestInnsBuilt");
 
                 if (tag.ContainsKey("ghMinX")) guildHallMinX = tag.GetInt("ghMinX");
                 if (tag.ContainsKey("ghMaxX")) guildHallMaxX = tag.GetInt("ghMaxX");
@@ -473,6 +482,13 @@ namespace CalamityGuildAI15
                 y >= trophyHallMinY - pad && y <= trophyHallMaxY + pad)
             {
                 return true;
+            }
+
+            for (int g = 0; g < guestInnBounds.Count; g++)
+            {
+                Rectangle r = guestInnBounds[g];
+                if (x >= r.X - pad && x <= r.Right + pad && y >= r.Y - pad && y <= r.Bottom + pad)
+                    return true;
             }
 
             if (GuildWorldData.Instance != null)
@@ -1289,31 +1305,31 @@ namespace CalamityGuildAI15
             }
             RelocateBaseNpcsIntoGuildHall(owner);
 
-            // Step 2: Scan [spawnX - 85 .. spawnX + 85, surfY - 45 .. surfY + 8] with IRONCLAD 5-layer safety filter!
-            int minX = Math.Max(45, spawnX - 85);
-            int maxX = Math.Min(Main.maxTilesX - 45, spawnX + 85);
-            int minY = Math.Max(55, surfY - 45);
-            int maxY = Math.Min(Main.maxTilesY - 55, surfY + 8);
+            // Step 2: Scan [spawnX - 95 .. spawnX + 115, surfY - 88 .. surfY + 10] (covers tall 8-story wooden NPC hotels!)
+            int minX = Math.Max(45, spawnX - 95);
+            int maxX = Math.Min(Main.maxTilesX - 45, spawnX + 115);
+            int minY = Math.Max(55, surfY - 88);
+            int maxY = Math.Min(Main.maxTilesY - 55, surfY + 10);
 
-            var furnitureClears = new List<Point>(128);
-            var wallClears = new List<Point>(512);
-            var upperWoodClears = new List<Point>(256);
+            var furnitureClears = new List<Point>(256);
+            var wallClears = new List<Point>(1024);
+            var upperWoodClears = new List<Point>(512);
             var groundWalkwayUpgrades = new List<Point>(128);
 
-            // Scan top-down (y ascending!) so upper floors, furniture, walls & roofs dismantle cleanly from top to bottom
+            // Scan top-down (y ascending!) so tall wooden prison hotels dismantle cleanly top-to-bottom!
             for (int y = minY; y <= maxY; y++)
             {
                 for (int x = minX; x <= maxX; x++)
                 {
-                    // FILTER 1: IRONCLAD 12-tile Magic Storage Shield (GuildTileSafety + explicit TileEntity.ByPosition!)
-                    if (IsMagicStorageProtected(x, y, MagicStorageShieldRadius))
+                    // FILTER 1: Surgical 2-tile Magic Storage Shield + support-shelf shield underneath Magic Storage!
+                    if (IsMagicStorageProtected(x, y, 2) || IsSupportingMagicStorageFloor(x, y))
                         continue;
 
-                    // FILTER 2: IRONCLAD 6-tile Chest / Container / Crafting Station Shield!
-                    if (IsNearChestOrCraftingStation(x, y, StationAndChestShieldRadius, includeWorkBenches: false))
+                    // FILTER 2: Exact 1-tile Chest / Container / Crafting Station Shield (keeps Magic Storage & chests 100% safe!)
+                    if (IsNearChestOrCraftingStation(x, y, 1, includeWorkBenches: false))
                         continue;
 
-                    // FILTER 3: NEVER touch our new SAO Guild Hall, Greenhouse, or ANY BuiltTown!
+                    // FILTER 3: NEVER touch our new SAO Guild Hall, Trophy Hall, Guest Inns, Greenhouse, or ANY BuiltTown!
                     if (IsInsideProtectedGuildStructure(x, y, 3))
                         continue;
 
@@ -1402,6 +1418,26 @@ namespace CalamityGuildAI15
                             RenovatorChatColor);
                     }
                 });
+        }
+
+        private static bool IsSupportingMagicStorageFloor(int x, int y)
+        {
+            try
+            {
+                foreach (KeyValuePair<Point16, TileEntity> kv in TileEntity.ByPosition)
+                {
+                    Point16 pos = kv.Key;
+                    TileEntity te = kv.Value;
+                    if (te == null) continue;
+                    string fn = te.GetType().FullName ?? "";
+                    if (fn.IndexOf("MagicStorage", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    if (Math.Abs(pos.X - x) <= 3 && y >= pos.Y - 1 && y <= pos.Y + 4)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static bool HasAdjacentWoodWall(int x, int y)
@@ -2262,7 +2298,7 @@ namespace CalamityGuildAI15
         // 9. CONTINUOUS AUTONOMOUS WORLD BUILD QUEUE (UP TO 3 CONCURRENT BUILDERS!)
         // =========================================================================
 
-        public bool TryQueueNextIdleWorldBuild(Player owner)
+        public bool TryQueueNextIdleWorldBuild(Player owner, bool bypassCooldown = false)
         {
             if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0)
                 return false;
@@ -2275,8 +2311,8 @@ namespace CalamityGuildAI15
             if (arch == null || !arch.CanAcceptMoreProjects)
                 return false;
 
-            // Respect 30-second cooldown between auto-queued projects so builders don't thrash
-            if (Main.GameUpdateCount < nextAutoQueueAllowedTick)
+            // Respect cooldown between auto-queued projects unless All-Hands burst mode is filling crews!
+            if (!bypassCooldown && Main.GameUpdateCount < nextAutoQueueAllowedTick)
                 return false;
 
             if (!worldSyncDone)
@@ -2287,14 +2323,25 @@ namespace CalamityGuildAI15
 
             GuildWorldData data = GuildWorldData.Instance;
 
-            // Priority 1: Any missing Pre-HM / HM Biome Town (6 Distinct Biome Architectural Styles!)
+            // Priority 1 (IMMEDIATE!): Safely demolish the laggy starter wooden NPC hotel right away (Magic Storage & chests 100% shielded!)
+            if (!StarterBoxesDemolished && !arch.HasActiveProjectWithId("demolish_starter_boxes") && !IsProjectOnCooldown("demolish_boxes"))
+            {
+                if (QueueDemolishStarterBoxes(owner, ""))
+                {
+                    nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
+                    return true;
+                }
+                SetProjectCooldown("demolish_boxes");
+            }
+
+            // Priority 2: Any missing Pylon Biome Town (Cavern/Shimmer on dry bank, Mushroom, HM Hallow — skips existing Pylon biomes!)
             if (arch.TryQueueNextAutoBuild(owner))
             {
                 nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
                 return true;
             }
 
-            // Priority 2: Upgraded 220-Tile 4-Tier Spawn Boss Arena
+            // Priority 3: Upgraded 220-Tile 4-Tier Spawn Boss Arena
             if (!SpawnArenaUpgraded && !arch.HasActiveProjectWithId("spawn_arena_220") && !IsProjectOnCooldown("spawn_arena"))
             {
                 if (QueueUpgradedSpawnArena(owner, ""))
@@ -2305,7 +2352,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("spawn_arena");
             }
 
-            // Priority 3: Grand 4-Room Two-Story SAO Guild Hall
+            // Priority 4: Grand 4-Room Two-Story SAO Guild Hall
             if (!GuildHallBuilt && !arch.HasActiveProjectWithId("sao_guild_hall") && !IsProjectOnCooldown("guild_hall"))
             {
                 if (QueueBuildSaoGuildHall(owner, ""))
@@ -2316,7 +2363,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("guild_hall");
             }
 
-            // Priority 3B: Grand Marble Boss Relic & Trophy Hall (auto-mounts real Relics & Trophies from Magic Storage!)
+            // Priority 5: Grand Marble Boss Relic & Trophy Hall (auto-mounts real Relics & Trophies from Magic Storage!)
             if (!TrophyHallBuilt && !arch.HasActiveProjectWithId("grand_trophy_hall") && !IsProjectOnCooldown("trophy_hall"))
             {
                 if (QueueBuildTrophyHall(owner, ""))
@@ -2327,18 +2374,24 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("trophy_hall");
             }
 
-            // Priority 4: Safe Starter Wood-Box Demolition (ONLY after SAO Guild Hall is built!)
-            if (GuildHallBuilt && !StarterBoxesDemolished && !arch.HasActiveProjectWithId("demolish_starter_boxes") && !IsProjectOnCooldown("demolish_boxes"))
+            // Priority 6: Grand 6-Room Aincrad Guest Inn Wings (spacious low-rise housing for displaced, rescued, Slime & Touhou NPCs!)
+            for (int w = 1; w <= MaxGuestInnWings; w++)
             {
-                if (QueueDemolishStarterBoxes(owner, ""))
+                if (GuestInnsBuilt >= w)
+                    continue;
+                string innId = "aincrad_guest_inn_" + w;
+                if (arch.HasActiveProjectWithId(innId) || IsProjectOnCooldown(innId))
+                    continue;
+                if (QueueBuildNpcGuestInn(owner, w, ""))
                 {
                     nextAutoQueueAllowedTick = Main.GameUpdateCount + AutoQueueCooldownTicks;
                     return true;
                 }
-                SetProjectCooldown("demolish_boxes");
+                SetProjectCooldown(innId);
+                break;
             }
 
-            // Priority 5: Full 1400-Tile Expert WoF Hellbridge
+            // Priority 7: Full 1400-Tile Expert WoF Hellbridge
             if (!Main.hardMode && data != null && !data.HellbridgeDone && !arch.HasActiveProjectWithId("hellbridge") && !IsProjectOnCooldown("hellbridge"))
             {
                 if (arch.QueueBuildHellbridge(owner, "", 1400))
@@ -2349,7 +2402,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("hellbridge");
             }
 
-            // Priority 6: Base-to-Hell 2-Tile Stone-Lined Hellevator
+            // Priority 8: Base-to-Hell 2-Tile Stone-Lined Hellevator
             if (!HellevatorBuilt && !arch.HasActiveProjectWithId("base_hellevator") && !IsProjectOnCooldown("hellevator"))
             {
                 if (QueueBuildBaseHellevator(owner, ""))
@@ -2360,7 +2413,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("hellevator");
             }
 
-            // Priority 7: Glass-Domed Herb & Potion Greenhouse
+            // Priority 9: Glass-Domed Herb & Potion Greenhouse
             if (!GreenhouseBuilt && !arch.HasActiveProjectWithId("herb_greenhouse") && !IsProjectOnCooldown("greenhouse"))
             {
                 if (QueueBuildHerbGreenhouse(owner, ""))
@@ -2371,7 +2424,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("greenhouse");
             }
 
-            // Priority 8: Floating Cloud & Sunplate Sky Sanctuary
+            // Priority 10: Floating Cloud & Sunplate Sky Sanctuary
             if (!SkyHouseBuilt && !arch.HasActiveProjectWithId("sky_sanctuary") && !IsProjectOnCooldown("sky_house"))
             {
                 if (QueueBuildSkyHouse(owner, ""))
@@ -2382,7 +2435,7 @@ namespace CalamityGuildAI15
                 SetProjectCooldown("sky_house");
             }
 
-            // Priority 9: Underground Jungle Boss Arena (Queen Bee & Plantera!)
+            // Priority 11: Underground Jungle Boss Arena (Queen Bee & Plantera!)
             if (!JungleArenaBuilt && !arch.HasActiveProjectWithId("jungle_boss_arena") && !IsProjectOnCooldown("jungle_arena"))
             {
                 if (QueueBuildJungleArena(owner, ""))
@@ -2394,6 +2447,250 @@ namespace CalamityGuildAI15
             }
 
             return false;
+        }
+
+        // =========================================================================
+        // 9A. GRAND 6-ROOM LOW-RISE AINCRAD GUEST INN WINGS (REHOUSES ALL BASE + TOUHOU + RESCUED NPCS!)
+        // =========================================================================
+
+        public bool QueueBuildNpcGuestInn(Player owner, int wingIndex, string assigneeName = "")
+        {
+            GuildArchitectSystem arch = GuildArchitectSystem.Instance;
+            if (owner == null || !owner.active || Main.dedServ || Main.netMode != 0 || arch == null)
+                return false;
+            string projId = "aincrad_guest_inn_" + wingIndex;
+            if (!arch.CanAcceptMoreProjects || arch.HasActiveProjectWithId(projId))
+                return false;
+
+            WorldBiomeLocator.EnsureScanned();
+            if (!TryFindGuestInnSite(wingIndex, out int ox, out int oy))
+                return false;
+
+            var actions = GenerateGuestInnBlueprint(ox, oy);
+            if (actions.Count == 0)
+                return false;
+
+            var bounds = new Rectangle(ox - 1, oy - GuestInnHeight, GuestInnWidth + 2, GuestInnHeight + 2);
+            guestInnBounds.Add(bounds);
+
+            var roomCenters = new List<Point>
+            {
+                new Point(ox + 6, oy - 4),
+                new Point(ox + 17, oy - 4),
+                new Point(ox + 28, oy - 4),
+                new Point(ox + 6, oy - 11),
+                new Point(ox + 17, oy - 11),
+                new Point(ox + 28, oy - 11)
+            };
+
+            return arch.QueueExternalProject(
+                owner,
+                projId,
+                "base_renovation",
+                "Aincrad 6-Room Guest Inn (Wing " + wingIndex + ")",
+                assigneeName,
+                ox + GuestInnWidth / 2,
+                oy,
+                actions,
+                null,
+                (pOwner, builderName) =>
+                {
+                    if (GuestInnsBuilt < wingIndex)
+                        GuestInnsBuilt = wingIndex;
+                    int moved = RelocateHomelessNpcsIntoRooms(roomCenters);
+                    if (ShowChatUpdates())
+                    {
+                        Main.NewText(
+                            "[Base Renovator] " + builderName + " completed Aincrad 6-Room Guest Inn (Wing " + wingIndex + ")!" +
+                            (moved > 0 ? (" Moved " + moved + " NPC(s) into spacious new quarters!") : ""),
+                            RenovatorChatColor);
+                    }
+                    GuildPhotographerSystem.Instance?.OnBuildCompleted("Aincrad Guest Inn Wing " + wingIndex, ox, oy);
+                });
+        }
+
+        private bool TryFindGuestInnSite(int wingIndex, out int originX, out int originY)
+        {
+            originX = 0;
+            originY = 0;
+            int spawnX = Main.spawnTileX;
+            int[] deltaPasses = new int[] { 10, 18 };
+            int preferDir = (wingIndex % 2 == 1) ? -1 : 1;
+
+            for (int p = 0; p < deltaPasses.Length; p++)
+            {
+                for (int dist = 46; dist <= 240; dist += 8)
+                {
+                    for (int dStep = 0; dStep < 2; dStep++)
+                    {
+                        int dir = dStep == 0 ? preferDir : -preferDir;
+                        int ox = spawnX + dir * dist - GuestInnWidth / 2;
+                        if (ox < 90 || ox + GuestInnWidth >= Main.maxTilesX - 90)
+                            continue;
+
+                        int oy = ComputeSurfaceFloorY(ox, GuestInnWidth);
+                        int boxY0 = oy - GuestInnHeight;
+                        if (!IsBoxSafeForNearBaseStructure(ox, boxY0, GuestInnWidth, GuestInnHeight + 1, deltaPasses[p]))
+                            continue;
+
+                        originX = ox;
+                        originY = oy;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static List<GuildArchitectSystem.BuildAction> GenerateGuestInnBlueprint(int ox, int oy)
+        {
+            var list = new List<GuildArchitectSystem.BuildAction>(1100);
+            int stone = TileID.GrayBrick;
+            int wood = TileID.WoodBlock;
+            int roof = TileID.BlueDynastyShingles;
+
+            // Phase 1: Clear footprint
+            for (int dy = -GuestInnHeight; dy <= 0; dy++)
+            {
+                for (int dx = 0; dx < GuestInnWidth; dx++)
+                {
+                    if (Framing.GetTileSafely(ox + dx, oy + dy).HasTile)
+                        list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.ClearTile, "Clearing", ox + dx, oy + dy, 0, 0, 0));
+                }
+            }
+
+            // Phase 2: Stone foundation piers
+            for (int dx = 0; dx < GuestInnWidth; dx++)
+            {
+                if (dx != 0 && dx != 11 && dx != 23 && dx != GuestInnWidth - 1 && dx % 6 != 0)
+                    continue;
+                int fTile = (dx == 0 || dx == 11 || dx == 23 || dx == GuestInnWidth - 1) ? stone : TileID.WoodenBeam;
+                for (int d = 1; d <= 12; d++)
+                {
+                    int fy = oy + d;
+                    if (fy >= Main.maxTilesY - 50) break;
+                    Tile ft = Framing.GetTileSafely(ox + dx, fy);
+                    if (ft.HasTile && Main.tileSolid[ft.TileType] && !Main.tileSolidTop[ft.TileType])
+                        break;
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Foundation", ox + dx, fy, fTile, 0, 0));
+                }
+            }
+
+            // Phase 3: Wide, walkable 2-story 3x2 frame (NO cramped vertical traps — easy walk-through doorways!)
+            for (int dx = 0; dx < GuestInnWidth; dx++)
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Frame", ox + dx, oy, stone, 0, 0));
+
+            int[] cols = new int[] { 0, 11, 23, GuestInnWidth - 1 };
+            for (int c = 0; c < cols.Length; c++)
+            {
+                int wx = cols[c];
+                for (int dy = -6; dy <= -4; dy++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Frame", ox + wx, oy + dy, wood, 0, 0));
+                for (int dy = -13; dy <= -11; dy++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Frame", ox + wx, oy + dy, wood, 0, 0));
+            }
+
+            // 2nd Floor slab (dy = -7, wide 4-tile platform staircases at dx=15..18 so nobody EVER snags!)
+            for (int dx = 0; dx < GuestInnWidth; dx++)
+            {
+                bool isStair = dx >= 15 && dx <= 18;
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Frame", ox + dx, oy - 7, isStair ? TileID.Platforms : wood, 0, 0));
+            }
+
+            // Roof (dy = -14..-18 sloped blue dynasty shingles!)
+            for (int dx = -1; dx <= GuestInnWidth; dx++)
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Roof", ox + dx, oy - 14, wood, 0, 0));
+            for (int step = 0; step < 4; step++)
+            {
+                int dy = -15 - step;
+                for (int dx = step * 2; dx <= GuestInnWidth - 1 - step * 2; dx++)
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTile, "Roof", ox + dx, oy + dy, roof, 0, 0));
+            }
+
+            // Phase 4: Walls + Glass Windows
+            int[] rStart = new int[] { 1, 12, 24 };
+            int[] rEnd = new int[] { 10, 22, 33 };
+            for (int floor = 0; floor < 2; floor++)
+            {
+                int yBot = floor == 0 ? -1 : -8;
+                int yTop = floor == 0 ? -6 : -13;
+                for (int r = 0; r < 3; r++)
+                {
+                    int wMid = (rStart[r] + rEnd[r]) / 2;
+                    for (int dy = yBot; dy >= yTop; dy--)
+                    {
+                        for (int dx = rStart[r]; dx <= rEnd[r]; dx++)
+                        {
+                            bool isWin = (dx >= wMid - 1 && dx <= wMid + 1) && (dy == yBot - 3 || dy == yBot - 2);
+                            int wt = isWin ? WallID.Glass : (dy == yBot ? WallID.Planked : WallID.Wood);
+                            list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, "Walls", ox + dx, oy + dy, wt, 0, 0));
+                        }
+                    }
+                }
+                // Divider doorway backing
+                for (int dy = yBot; dy >= yBot - 2; dy--)
+                {
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, "Walls", ox + 11, oy + dy, WallID.Planked, 0, 0));
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceWall, "Walls", ox + 23, oy + dy, WallID.Planked, 0, 0));
+                }
+            }
+
+            // Phase 5: Doors, Tables, Chairs & Lanterns for all 6 valid NPC rooms!
+            for (int c = 0; c < cols.Length; c++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Furniture", ox + cols[c], oy - 3, TileID.ClosedDoor, 0, 1));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Furniture", ox + cols[c], oy - 10, TileID.ClosedDoor, 0, 1));
+            }
+            for (int floor = 0; floor < 2; floor++)
+            {
+                int fY = floor == 0 ? oy : (oy - 7);
+                int[] tableXs = new int[] { ox + 4, ox + 19, ox + 27 };
+                int[] chairXs = new int[] { ox + 7, ox + 14, ox + 30 };
+                int[] lampXs = new int[] { ox + 5, ox + 17, ox + 28 };
+                for (int r = 0; r < 3; r++)
+                {
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Furniture", tableXs[r], fY - 2, TileID.Tables, 0, 1));
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Furniture", chairXs[r], fY - 2, TileID.Chairs, 0, -1));
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceObject, "Lighting", lampXs[r], fY - 6, TileID.HangingLanterns, 0, 1));
+                    list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.PlaceTorch, "Lighting", rStart[r] + ox + 1, fY - 5, TileID.Torches, 0, 0));
+                }
+            }
+
+            // Sloped roof eaves
+            for (int step = 0; step < 4; step++)
+            {
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + step * 2, oy - 15 - step, 0, 0, 2));
+                list.Add(GuildArchitectSystem.MakeAction(GuildArchitectSystem.BuildOp.SlopeTile, "Roof Trim", ox + GuestInnWidth - 1 - step * 2, oy - 15 - step, 0, 0, 1));
+            }
+
+            return list;
+        }
+
+        private static int RelocateHomelessNpcsIntoRooms(List<Point> roomCenters)
+        {
+            if (roomCenters == null || roomCenters.Count == 0)
+                return 0;
+            int moved = 0;
+            var used = new HashSet<int>();
+            for (int i = 0; i < Main.maxNPCs && used.Count < roomCenters.Count; i++)
+            {
+                NPC npc = Main.npc[i];
+                if (npc == null || !npc.active || !npc.isLikeATownNPC || NPCID.Sets.IsTownPet[npc.type] || !npc.homeless)
+                    continue;
+                for (int r = 0; r < roomCenters.Count; r++)
+                {
+                    if (used.Contains(r)) continue;
+                    if (TryMoveNpcToRoom(npc, roomCenters[r].X, roomCenters[r].Y))
+                    {
+                        used.Add(r);
+                        moved++;
+                        break;
+                    }
+                }
+            }
+            if (moved > 0)
+                TownShopBridge.ClearCache();
+            return moved;
         }
 
         // =========================================================================

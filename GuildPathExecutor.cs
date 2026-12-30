@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildNavModPlayer : ModPlayer
     {
@@ -17,6 +17,50 @@ namespace CalamityGuildAI15
                 return;
             if (Player == null || !Player.active || Player.dead)
                 return;
+
+            // v5.0.4 Shimmer Anti-Phase Guard: prevent AI companions (e.g. Asuna building near the Aether pool!)
+            // from accidentally phasing through 150 tiles of solid earth into caverns/granite caves!
+            if (Player.whoAmI != Main.myPlayer)
+            {
+                bool hasShimmerBuff = Player.HasBuff(BuffID.Shimmer);
+                if (Player.shimmering || hasShimmerBuff)
+                {
+                    Player.shimmering = false;
+                    Player.shimmerWet = false;
+                    if (hasShimmerBuff)
+                    {
+                        int bIdx = Player.FindBuffIndex(BuffID.Shimmer);
+                        if (bIdx >= 0)
+                            Player.DelBuff(bIdx);
+                    }
+
+                    // If already phasing inside solid stone or hovering directly over Shimmer, lift cleanly to nearest dry air!
+                    if (Collision.SolidCollision(Player.position, Player.width, Player.height))
+                    {
+                        int px = Math.Clamp((int)(Player.Center.X / 16f), 50, Main.maxTilesX - 50);
+                        int py = Math.Clamp((int)(Player.Bottom.Y / 16f), 50, Main.maxTilesY - 50);
+                        for (int dy = 1; dy <= 55; dy++)
+                        {
+                            int tryY = Math.Max(50, py - dy);
+                            if (WorldBiomeLocator.IsOpenSpace(px, tryY))
+                            {
+                                Tile t = Framing.GetTileSafely(px, tryY);
+                                if (t.LiquidAmount < 16 || t.LiquidType != LiquidID.Shimmer)
+                                {
+                                    Player.position = new Vector2(px * 16f, (tryY - 3) * 16f);
+                                    Player.velocity = Vector2.Zero;
+                                    Player.fallStart = tryY - 3;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    else if (Player.velocity.Y > 0f)
+                    {
+                        Player.velocity.Y = -4.5f;
+                    }
+                }
+            }
 
             GuildPathScheduler.ApplyPhysicsControlsInRunSpeeds(Player);
         }

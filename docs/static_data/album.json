@@ -1,71 +1,112 @@
-{
-  "albumDir": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album",
-  "count": 4,
-  "trashCount": 0,
-  "items": [
-    {
-      "fileName": "2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png",
-      "url": "./album/2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png",
-      "timestampUtc": "2026-12-30T05:07:14.5365101Z",
-      "mtime": 1798607234.2024238,
-      "sizeKb": 237.5,
-      "photographer": "Yui",
-      "eventType": "Candid",
-      "caption": "Leafa — Clearing Dungeon Bones",
-      "rawCaption": "Leafa_Clearing Dungeon Bones",
-      "worldName": "Sword Art Online",
-      "tileX": 3911,
-      "tileY": 463,
-      "favorite": false,
-      "note": ""
-    },
-    {
-      "fileName": "2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png",
-      "url": "./album/2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png",
-      "timestampUtc": "2026-12-30T04:59:20.1262900Z",
-      "mtime": 1798606759.8500216,
-      "sizeKb": 244.4,
-      "photographer": "Yui",
-      "eventType": "Candid",
-      "caption": "Argo — Scouting Aether Shimmer",
-      "rawCaption": "Argo_Scouting Aether Shimmer",
-      "worldName": "Sword Art Online",
-      "tileX": 4141,
-      "tileY": 511,
-      "favorite": false,
-      "note": ""
-    },
-    {
-      "fileName": "2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
-      "url": "./album/2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
-      "timestampUtc": "2026-12-30T04:53:41.2907579Z",
-      "mtime": 1798606420.9059873,
-      "sizeKb": 256.4,
-      "photographer": "Yui",
-      "eventType": "BuildComplete",
-      "caption": "Desert Sandstone Oasis Villa (2R)",
-      "rawCaption": "Desert Sandstone Oasis Villa (2R)",
-      "worldName": "Sword Art Online",
-      "tileX": 4978,
-      "tileY": 490,
-      "favorite": false,
-      "note": ""
-    },
-    {
-      "fileName": "2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png",
-      "url": "./album/2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png",
-      "timestampUtc": "2026-12-30T04:48:30.3513360Z",
-      "mtime": 1798606109.9819512,
-      "sizeKb": 262.2,
-      "photographer": "Yui",
-      "eventType": "Candid",
-      "caption": "Leafa — Clearing Dungeon Bones",
-      "rawCaption": "Leafa_Clearing Dungeon Bones",
-      "worldName": "Sword Art Online",
-      "tileX": 4153,
-      "tileY": 514,
-      "favorite": false,
-      "note": ""
-    }
-  ]
-}
+[
+  {
+    "TimestampUtc": "2026-12-30T04:48:30.3513360Z",
+    "Photographer": "Yui",
+    "EventType": "Candid",
+    "Caption": "Leafa_Clearing Dungeon Bones",
+    "WorldName": "Sword Art Online",
+    "TileX": 4153,
+    "TileY": 514,
+    "FileName": "2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_224829_Candid_Leafa_Clearing_Dungeon_Bones.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T04:53:41.2907579Z",
+    "Photographer": "Yui",
+    "EventType": "BuildComplete",
+    "Caption": "Desert Sandstone Oasis Villa (2R)",
+    "WorldName": "Sword Art Online",
+    "TileX": 4978,
+    "TileY": 490,
+    "FileName": "2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_225340_BuildComplete_Desert_Sandstone_Oasis_Villa.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T04:59:20.1262900Z",
+    "Photographer": "Yui",
+    "EventType": "Candid",
+    "Caption": "Argo_Scouting Aether Shimmer",
+    "WorldName": "Sword Art Online",
+    "TileX": 4141,
+    "TileY": 511,
+    "FileName": "2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_225919_Candid_Argo_Scouting_Aether_Shimmer.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:07:14.5365101Z",
+    "Photographer": "Yui",
+    "EventType": "Candid",
+    "Caption": "Leafa_Clearing Dungeon Bones",
+    "WorldName": "Sword Art Online",
+    "TileX": 3911,
+    "TileY": 463,
+    "FileName": "2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_230713_Candid_Leafa_Clearing_Dungeon_Bones.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:14:50.1140678Z",
+    "Photographer": "Yui",
+    "EventType": "BuildComplete",
+    "Caption": "Desert Sandstone Oasis Villa (2R)",
+    "WorldName": "Sword Art Online",
+    "TileX": 5088,
+    "TileY": 480,
+    "FileName": "2026-12-29_231449_BuildComplete_Desert_Sandstone_Oasis_Villa.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_231449_BuildComplete_Desert_Sandstone_Oasis_Villa.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:17:04.5575325Z",
+    "Photographer": "Yui",
+    "EventType": "BossVictory",
+    "Caption": "Defeated Eye of Cthulhu",
+    "WorldName": "Sword Art Online",
+    "TileX": 4204,
+    "TileY": 481,
+    "FileName": "2026-12-29_231704_BossVictory_Defeated_Eye_of_Cthulhu.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_231704_BossVictory_Defeated_Eye_of_Cthulhu.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:19:52.2675634Z",
+    "Photographer": "Yui",
+    "EventType": "BuildComplete",
+    "Caption": "Forest Medieval Guild Hall (3R)",
+    "WorldName": "Sword Art Online",
+    "TileX": 3782,
+    "TileY": 476,
+    "FileName": "2026-12-29_231951_BuildComplete_Forest_Medieval_Guild_Hall_3.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_231951_BuildComplete_Forest_Medieval_Guild_Hall_3.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:22:55.4728665Z",
+    "Photographer": "Yui",
+    "EventType": "BuildComplete",
+    "Caption": "Ocean Stilt Pier Bungalow (3R)",
+    "WorldName": "Sword Art Online",
+    "TileX": 8228,
+    "TileY": 538,
+    "FileName": "2026-12-29_232255_BuildComplete_Ocean_Stilt_Pier_Bungalow_3R.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_232255_BuildComplete_Ocean_Stilt_Pier_Bungalow_3R.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:24:02.4848054Z",
+    "Photographer": "Yui",
+    "EventType": "Candid",
+    "Caption": "Lisbeth_Clearing Dungeon Bones",
+    "WorldName": "Sword Art Online",
+    "TileX": 4230,
+    "TileY": 503,
+    "FileName": "2026-12-29_232401_Candid_Lisbeth_Clearing_Dungeon_Bon.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_232401_Candid_Lisbeth_Clearing_Dungeon_Bon.png"
+  },
+  {
+    "TimestampUtc": "2026-12-30T05:25:42.4217989Z",
+    "Photographer": "Yui",
+    "EventType": "BuildComplete",
+    "Caption": "Cavern Dwarven Stone Keep (3R)",
+    "WorldName": "Sword Art Online",
+    "TileX": 7604,
+    "TileY": 1459,
+    "FileName": "2026-12-29_232541_BuildComplete_Cavern_Dwarven_Stone_Keep_3R.png",
+    "FullPath": "C:\\Users\\Lenry\\Documents\\My Games\\Terraria\\tModLoader\\CalamityGuildBridge\\Album\\2026-12-29_232541_BuildComplete_Cavern_Dwarven_Stone_Keep_3R.png"
+  }
+]

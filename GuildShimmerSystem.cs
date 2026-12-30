@@ -8,7 +8,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildShimmerSystem : ModSystem
     {
@@ -307,8 +307,27 @@ namespace CalamityGuildAI15
             if (chosen == null || chosen.Body == null)
                 return false;
 
-            int tx = Math.Clamp(data.AetherX - 10, 55, Main.maxTilesX - 55);
+            int tx = Math.Clamp(data.AetherX - 22, 55, Main.maxTilesX - 55);
             int ty = Math.Clamp(data.AetherY - 2, 55, Main.maxTilesY - 55);
+            // Push scout stand-point safely onto dry stone away from Shimmer liquid so Scout never phases through rock!
+            for (int off = 14; off <= 44; off += 3)
+            {
+                int candX = Math.Clamp(data.AetherX - off, 55, Main.maxTilesX - 55);
+                bool hasShimmerNear = false;
+                for (int dx = -4; dx <= 4 && !hasShimmerNear; dx++)
+                {
+                    for (int dy = -2; dy <= 5; dy++)
+                    {
+                        Tile t = Framing.GetTileSafely(candX + dx, ty + dy);
+                        if (t.LiquidAmount > 16 && t.LiquidType == LiquidID.Shimmer) { hasShimmerNear = true; break; }
+                    }
+                }
+                if (!hasShimmerNear && WorldBiomeLocator.IsOpenSpace(candX, ty))
+                {
+                    tx = candX;
+                    break;
+                }
+            }
 
             scoutActive = true;
             scoutAssigneeName = chosen.Name;

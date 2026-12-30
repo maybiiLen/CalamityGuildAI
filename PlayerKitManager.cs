@@ -6,7 +6,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class PlayerKitManager : ModSystem
     {
@@ -86,12 +86,13 @@ namespace CalamityGuildAI15
                 }
                 bossWasActiveForMounts = bossActive;
 
-                // 2. Phantom Pet & LightPet runtime maintenance (every 30 ticks)
+                // 2. Phantom Pet, LightPet & Universal 1-Slot Bodyguard Minion runtime maintenance (every 30 ticks)
                 GuildAIConfig cfg = GuildAIConfig.Instance;
                 if ((cfg == null || cfg.EnableRealPlayerKits) && ++petMaintainTick >= 30)
                 {
                     petMaintainTick = 0;
                     MaintainPhantomPets(me);
+                    MaintainUniversalBodyguardMinions(me);
                 }
             }
             catch { }
@@ -175,6 +176,70 @@ namespace CalamityGuildAI15
                     return true;
             }
             return false;
+        }
+
+        // v5.0.4 Universal 1-Slot Bodyguard Minion: keeps 1 authentic free-slot minion active for every non-Summoner companion!
+        private static void MaintainUniversalBodyguardMinions(Player owner)
+        {
+            GuildWorldData data = GuildWorldData.Instance;
+            if (data == null)
+                return;
+
+            List<GuildMember> members = CompanionBridge.GetAllActiveMembers(owner);
+            for (int i = 0; i < members.Count; i++)
+            {
+                GuildMember m = members[i];
+                if (m == null || m.Body == null || !m.Body.active || m.Body.dead || m.Body.ghost)
+                    continue;
+
+                GuildClass cls = data.GetClass(m);
+                if (cls == GuildClass.Summoner)
+                    continue; // Full Summoners already manage their full minion army natively!
+
+                Item staff = CompanionBridge.GetMinionStaff(m);
+                if (staff == null || staff.IsAir || staff.shoot <= 0)
+                    continue;
+
+                try
+                {
+                    Player body = m.Body;
+                    if (staff.buffType > 0)
+                        body.AddBuff(staff.buffType, 3600, true);
+
+                    float usedSlots = 0f;
+                    bool hasThisType = false;
+                    for (int p = 0; p < Main.maxProjectiles; p++)
+                    {
+                        Projectile proj = Main.projectile[p];
+                        if (proj == null || !proj.active || proj.owner != body.whoAmI)
+                            continue;
+                        if (proj.minion && proj.minionSlots > 0f)
+                            usedSlots += proj.minionSlots;
+                        if (proj.type == staff.shoot)
+                            hasThisType = true;
+                    }
+
+                    int cap = Math.Max(1, body.maxMinions);
+                    if (!hasThisType && usedSlots + 0.5f <= cap)
+                    {
+                        int dmg = Math.Max(1, body.GetWeaponDamage(staff));
+                        float kb = body.GetWeaponKnockback(staff, staff.knockBack);
+                        int pIdx = Projectile.NewProjectile(
+                            body.GetSource_ItemUse(staff),
+                            body.Center + new Vector2(0f, -18f),
+                            Vector2.Zero,
+                            staff.shoot,
+                            dmg,
+                            kb,
+                            body.whoAmI);
+                        if (pIdx >= 0 && pIdx < Main.maxProjectiles && Main.projectile[pIdx] != null)
+                        {
+                            Main.projectile[pIdx].originalDamage = staff.damage;
+                        }
+                    }
+                }
+                catch { }
+            }
         }
 
         public static void DismountGroundMountsForBoss(Player owner)

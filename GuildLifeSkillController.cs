@@ -9,14 +9,14 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildLifeSkillController : ModSystem
     {
         public static GuildLifeSkillController Instance { get; private set; }
 
         private static readonly Color AmbientChatColor = new Color(175, 235, 255);
-        private const int SchedulerIntervalTicks = 1200; // 20 seconds
+        private const int SchedulerIntervalTicks = 300; // 5 seconds (fast All-Hands crew assignment!)
         private const int AmbientChatCooldownTicks = 7200; // 120 seconds minimum between ambient lines
         private const int MaxOrderResultHistory = 12;
 
@@ -116,11 +116,11 @@ namespace CalamityGuildAI15
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI15: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI16: Installed MoreAIPlayer CompanionBrain.Update life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI15: MoreAIPlayer anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI16: MoreAIPlayer anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -170,11 +170,11 @@ namespace CalamityGuildAI15
                     c.MarkLabel(runOrig);
                 });
 
-                Mod.Logger.Info("CalamityGuildAI15: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
+                Mod.Logger.Info("CalamityGuildAI16: Installed AICompanion CompanionBrain.Tick life-skill anchor prefix.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI15: Terramate anchor hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI16: Terramate anchor hook skipped: " + ex.Message);
             }
         }
 
@@ -319,6 +319,10 @@ namespace CalamityGuildAI15
             if (econ != null && econ.TryGetFarmTransitTarget(slotIndex, out worldTarget, out anchored))
                 return true;
 
+            GuildNpcRescueSystem rescue = GuildNpcRescueSystem.Instance;
+            if (rescue != null && rescue.TryGetRescueTarget(slotIndex, out worldTarget, out anchored))
+                return true;
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.TryGetBuildTarget(slotIndex, out worldTarget, out anchored))
                 return true;
@@ -344,18 +348,24 @@ namespace CalamityGuildAI15
                     : ("Summoning " + econ.PendingFarmBossName + " (" + econ.PendingFarmSecondsLeft + "s)");
             }
 
+            GuildNpcRescueSystem rescue = GuildNpcRescueSystem.Instance;
+            if (rescue != null && rescue.IsMemberRescuing(stableId, memberName))
+            {
+                string label = !string.IsNullOrWhiteSpace(rescue.CurrentMissionLabel) ? rescue.CurrentMissionLabel : "Hunting Lost NPCs";
+                string b = rescue.CurrentBiomeLabel;
+                return !string.IsNullOrWhiteSpace(b) ? (label + " (" + b + ")") : label;
+            }
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject &&
                 !string.IsNullOrEmpty(memberName) &&
-                string.Equals(arch.ActiveAssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
+                arch.TryGetMemberProjectSummary(memberName, out string memberBuildSum, out int memberBuildPct))
             {
-                string sum = !string.IsNullOrWhiteSpace(arch.ActiveProjectSummary) ? arch.ActiveProjectSummary : "Guild Build";
-                int pct = Convert.ToInt32(arch.ActiveProgressPercent);
-                if (sum.IndexOf('%') >= 0)
-                    return sum;
-                if (sum.StartsWith("Building ", StringComparison.OrdinalIgnoreCase))
-                    return sum + " (" + pct + "%)";
-                return "Building " + sum + " (" + pct + "%)";
+                if (memberBuildSum.IndexOf('%') >= 0)
+                    return memberBuildSum;
+                if (memberBuildSum.StartsWith("Building ", StringComparison.OrdinalIgnoreCase) || memberBuildSum.StartsWith("Co-op ", StringComparison.OrdinalIgnoreCase))
+                    return memberBuildSum + " (" + memberBuildPct + "%)";
+                return "Building " + memberBuildSum + " (" + memberBuildPct + "%)";
             }
 
             GuildShimmerSystem shim = GuildShimmerSystem.Instance;
@@ -381,10 +391,14 @@ namespace CalamityGuildAI15
             if (econ != null && econ.IsMemberSummoningFarmBoss(stableId, memberName))
                 return "FARM";
 
+            GuildNpcRescueSystem rescue = GuildNpcRescueSystem.Instance;
+            if (rescue != null && rescue.IsMemberRescuing(stableId, memberName))
+                return "SCOUT";
+
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject &&
                 !string.IsNullOrEmpty(memberName) &&
-                string.Equals(arch.ActiveAssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
+                arch.IsMemberNameBuilding(memberName))
             {
                 return "BUILD";
             }
@@ -446,13 +460,19 @@ namespace CalamityGuildAI15
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject)
             {
+                list.AddRange(arch.GetActiveProjectsDto());
+            }
+
+            GuildNpcRescueSystem rescue = GuildNpcRescueSystem.Instance;
+            if (rescue != null && rescue.HasActiveMission)
+            {
                 list.Add(new
                 {
-                    id = arch.ActiveProjectId ?? "build",
-                    kind = arch.ActiveProjectKind ?? "build",
-                    summary = arch.ActiveProjectSummary ?? "",
-                    assignee = arch.ActiveAssigneeName ?? "",
-                    progressPercent = Convert.ToInt32(arch.ActiveProgressPercent)
+                    id = "npc_finder",
+                    kind = "npc_rescue",
+                    summary = rescue.CurrentMissionLabel + (!string.IsNullOrEmpty(rescue.CurrentBiomeLabel) ? (" (" + rescue.CurrentBiomeLabel + ")") : ""),
+                    assignee = rescue.ScoutName,
+                    progressPercent = 0
                 });
             }
 
@@ -509,6 +529,7 @@ namespace CalamityGuildAI15
         public void CancelAllProjects()
         {
             GuildArchitectSystem.Instance?.CancelActiveProject();
+            GuildNpcRescueSystem.Instance?.CancelMission();
             GuildShimmerSystem.Instance?.CancelScout();
             GuildFishingSystem.Instance?.CancelFishing(null);
             GuildEconomySystem.Instance?.CancelPendingFarm();
@@ -557,7 +578,7 @@ namespace CalamityGuildAI15
 
         private static void RunHobbySchedulerTick(Player owner, GuildWorldData data, GuildAIConfig cfg)
         {
-            // 1. Aether Shimmer Scout (Argo / Sinon)
+            // 1. Aether Shimmer Scout (Argo — finishes in 1 trip, then joins construction!)
             if (data != null && data.AetherFound && !data.AetherScouted && (cfg == null || cfg.EnableGuildShimmer))
             {
                 GuildShimmerSystem shim = GuildShimmerSystem.Instance;
@@ -565,20 +586,40 @@ namespace CalamityGuildAI15
                     shim.QueueScoutShimmer("");
             }
 
-            // 2. Living World Builders (up to 3 concurrent builders: Asuna, Alice, Lisbeth, Klein, Argo, Leafa!)
+            // 2. All-Hands Construction Crew (up to 10 concurrent projects + Co-Op Helper doubling/tripling build speed!)
+            bool allHandsBuild = cfg == null || cfg.EnableAllHandsBuildPriority;
+            bool buildsActiveOrQueued = false;
             if (cfg == null || cfg.EnableLivingWorldBuilder)
             {
                 GuildArchitectSystem arch = GuildArchitectSystem.Instance;
-                if (arch != null && arch.CanAcceptMoreProjects)
+                if (arch != null)
                 {
-                    bool queued = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.TryQueueNextIdleWorldBuild(owner);
-                    if (!queued && arch.CanAcceptMoreProjects)
-                        arch.TryStartNextAutoBuild(owner);
+                    int attempts = allHandsBuild ? 8 : 1;
+                    for (int k = 0; k < attempts && arch.CanAcceptMoreProjects; k++)
+                    {
+                        bool queued = GuildBaseRenovator.Instance != null && GuildBaseRenovator.Instance.TryQueueNextIdleWorldBuild(owner, bypassCooldown: allHandsBuild);
+                        if (!queued && arch.CanAcceptMoreProjects)
+                            queued = arch.TryStartNextAutoBuild(owner);
+                        if (!queued)
+                            break;
+                    }
+
+                    buildsActiveOrQueued = arch.HasActiveProject;
+
+                    // In All-Hands Build Priority, pull idle anglers & roamers onto Co-Op Construction Crews (keeping 1 Dedicated NPC Finder!)
+                    if (allHandsBuild && buildsActiveOrQueued)
+                    {
+                        GuildFishingSystem fishCancel = GuildFishingSystem.Instance;
+                        if (fishCancel != null && fishCancel.ActiveJobCount > 0)
+                            fishCancel.CancelFishing(null);
+
+                        arch.AssignIdleHelpersToActiveProjects(owner);
+                    }
                 }
             }
 
-            // 3. Guild Fishing Rotation (Eugeo & Silica, prioritizing lowest potion-fish stock in Magic Storage!)
-            if (cfg == null || cfg.EnableGuildFishing)
+            // 3. Guild Fishing Rotation (automatically resumes once all priority builds finish, or runs alongside if AllHandsBuildPriority is OFF!)
+            if ((cfg == null || cfg.EnableGuildFishing) && !(allHandsBuild && buildsActiveOrQueued))
             {
                 GuildFishingSystem fish = GuildFishingSystem.Instance;
                 if (fish != null && fish.ActiveJobCount < 2)

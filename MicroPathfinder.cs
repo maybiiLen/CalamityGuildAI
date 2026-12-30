@@ -3,7 +3,7 @@ using System.Diagnostics;
 using Microsoft.Xna.Framework;
 using Terraria;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public sealed class MicroPathfinder
     {

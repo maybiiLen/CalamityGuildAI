@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildArchitectSystem : ModSystem
     {
@@ -20,7 +20,7 @@ namespace CalamityGuildAI15
         private const int CottageWidth = 29;          // 1 (wall) + 10 (Room1) + 1 (divider) + 10 (Room2) + 1 (wall) + 6 (Pylon Porch)
         private const int CottageHeight3Room = 22;    // dy = -21 .. 0 (tall Nordic A-Frame & Pagoda peaks fit inside safety box!)
         private const int CottageHeight2Room = 15;    // dy = -14 .. 0
-        public const int MaxConcurrentProjects = 3;
+        public const int MaxConcurrentProjects = 10;
         private const int MinDistFromBaseTiles = 125;
         private const int MinDistFromPlayerTiles = 45;
         private const int SafetyPaddingTiles = 6;
@@ -95,6 +95,9 @@ namespace CalamityGuildAI15
             public string AssigneeStableId = "";
             public string AssigneeName = "";
             public int AssigneeSlotIndex = -1;
+            public List<string> HelperStableIds = new List<string>();
+            public List<string> HelperNames = new List<string>();
+            public List<int> HelperSlotIndices = new List<int>();
             public int OriginX;
             public int OriginY;
             public int BoundsMinX;
@@ -203,8 +206,14 @@ namespace CalamityGuildAI15
                 return false;
             for (int i = 0; i < activeProjects.Count; i++)
             {
-                if (string.Equals(activeProjects[i].AssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
+                ActiveBuildProject p = activeProjects[i];
+                if (string.Equals(p.AssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
                     return true;
+                for (int h = 0; h < p.HelperNames.Count; h++)
+                {
+                    if (string.Equals(p.HelperNames[h], memberName, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
             }
             return false;
         }
@@ -224,8 +233,140 @@ namespace CalamityGuildAI15
                     percent = Convert.ToInt32(GetProjectProgressPercent(p));
                     return true;
                 }
+                for (int h = 0; h < p.HelperNames.Count; h++)
+                {
+                    if (string.Equals(p.HelperNames[h], memberName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        summary = "Co-op " + FormatProjectSummary(p, includeAssignee: false);
+                        percent = Convert.ToInt32(GetProjectProgressPercent(p));
+                        return true;
+                    }
+                }
             }
             return false;
+        }
+
+        public List<object> GetActiveProjectsDto()
+        {
+            var list = new List<object>(activeProjects.Count);
+            for (int i = 0; i < activeProjects.Count; i++)
+            {
+                ActiveBuildProject p = activeProjects[i];
+                string crew = p.AssigneeName ?? "";
+                if (p.HelperNames.Count > 0)
+                    crew = crew + " + " + string.Join(", ", p.HelperNames);
+                list.Add(new
+                {
+                    id = p.Id ?? "build",
+                    kind = p.Kind ?? "build",
+                    summary = FormatProjectSummary(p, includeAssignee: false),
+                    assignee = crew,
+                    progressPercent = Convert.ToInt32(GetProjectProgressPercent(p))
+                });
+            }
+            return list;
+        }
+
+        public int AssignIdleHelpersToActiveProjects(Player owner)
+        {
+            if (owner == null || !owner.active || activeProjects.Count == 0)
+                return 0;
+            if (FastBrainRoamAndRally.IsBossCombatActive())
+                return 0;
+
+            var members = CompanionBridge.GetAllActiveMembers(owner);
+            if (members == null || members.Count == 0)
+                return 0;
+
+            // Prune disconnected/dead helpers first
+            var activeSlots = new HashSet<int>();
+            for (int i = 0; i < members.Count; i++)
+                if (members[i].Body != null && members[i].Body.active && !members[i].Body.dead)
+                    activeSlots.Add(members[i].SlotIndex);
+
+            for (int pIdx = 0; pIdx < activeProjects.Count; pIdx++)
+            {
+                ActiveBuildProject p = activeProjects[pIdx];
+                for (int h = p.HelperSlotIndices.Count - 1; h >= 0; h--)
+                {
+                    int hs = p.HelperSlotIndices[h];
+                    bool busyScout = GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(hs);
+                    bool busyShimmer = GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(hs);
+                    if (!activeSlots.Contains(hs) || hs == p.AssigneeSlotIndex || busyScout || busyShimmer)
+                    {
+                        p.HelperSlotIndices.RemoveAt(h);
+                        if (h < p.HelperStableIds.Count) p.HelperStableIds.RemoveAt(h);
+                        if (h < p.HelperNames.Count) p.HelperNames.RemoveAt(h);
+                    }
+                }
+            }
+
+            int assigned = 0;
+            for (int i = 0; i < members.Count; i++)
+            {
+                GuildMember m = members[i];
+                if (m == null || m.Body == null || !m.Body.active || m.Body.dead)
+                    continue;
+                if (IsSlotAssignedToAnyProject(m.SlotIndex))
+                    continue;
+                if (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex))
+                    continue;
+                if (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex))
+                    continue;
+                if (GuildEconomySystem.Instance != null && GuildEconomySystem.Instance.IsMemberSummoningFarmBoss(m.StableId, m.Name))
+                    continue;
+
+                // Pick active project with highest remaining work per builder (preferring Demolish / Spawn Arena / Guild Hall / Inns!)
+                ActiveBuildProject bestProj = null;
+                float bestScore = -1f;
+                for (int pIdx = 0; pIdx < activeProjects.Count; pIdx++)
+                {
+                    ActiveBuildProject cand = activeProjects[pIdx];
+                    int rem = Math.Max(0, cand.Actions.Count - cand.ActionIndex);
+                    if (rem < 20)
+                        continue;
+                    int crewSize = 1 + cand.HelperSlotIndices.Count;
+                    if (crewSize >= 4)
+                        continue;
+                    float priorityBoost = (cand.Kind == "base_demolish" || cand.Kind == "spawn_arena" || cand.Kind == "base_renovation") ? 1.5f : 1.0f;
+                    float sc = (rem * priorityBoost) / crewSize;
+                    if (sc > bestScore)
+                    {
+                        bestScore = sc;
+                        bestProj = cand;
+                    }
+                }
+
+                if (bestProj != null)
+                {
+                    bestProj.HelperSlotIndices.Add(m.SlotIndex);
+                    bestProj.HelperStableIds.Add(m.StableId);
+                    bestProj.HelperNames.Add(m.Name);
+                    assigned++;
+                }
+            }
+
+            return assigned;
+        }
+
+        private void RemoveHelperFromAllProjects(int slotIndex, string stableId)
+        {
+            for (int pIdx = 0; pIdx < activeProjects.Count; pIdx++)
+            {
+                ActiveBuildProject p = activeProjects[pIdx];
+                for (int h = p.HelperSlotIndices.Count - 1; h >= 0; h--)
+                {
+                    bool match = p.HelperSlotIndices[h] == slotIndex ||
+                                 (h < p.HelperStableIds.Count && !string.IsNullOrEmpty(stableId) &&
+                                  string.Equals(p.HelperStableIds[h], stableId, StringComparison.OrdinalIgnoreCase));
+                    if (match)
+                    {
+                        p.HelperSlotIndices.RemoveAt(h);
+                        if (h < p.HelperStableIds.Count) p.HelperStableIds.RemoveAt(h);
+                        if (h < p.HelperNames.Count) p.HelperNames.RemoveAt(h);
+                    }
+                }
+            }
         }
 
         public override void Load()
@@ -263,6 +404,8 @@ namespace CalamityGuildAI15
             for (int i = 0; i < activeProjects.Count; i++)
             {
                 if (activeProjects[i].AssigneeSlotIndex == slotIndex)
+                    return true;
+                if (activeProjects[i].HelperSlotIndices.Contains(slotIndex))
                     return true;
             }
             return false;
@@ -360,11 +503,19 @@ namespace CalamityGuildAI15
                 return false;
 
             ActiveBuildProject proj = null;
+            int helperOrdinal = -1;
             for (int i = 0; i < activeProjects.Count; i++)
             {
                 if (activeProjects[i].AssigneeSlotIndex == slotIndex)
                 {
                     proj = activeProjects[i];
+                    break;
+                }
+                int hIdx = activeProjects[i].HelperSlotIndices.IndexOf(slotIndex);
+                if (hIdx >= 0)
+                {
+                    proj = activeProjects[i];
+                    helperOrdinal = hIdx;
                     break;
                 }
             }
@@ -379,7 +530,8 @@ namespace CalamityGuildAI15
             }
 
             BuildAction act = proj.Actions[proj.ActionIndex];
-            int standX = Math.Clamp(act.X, 55, Main.maxTilesX - 55);
+            int sideOffset = helperOrdinal >= 0 ? ((helperOrdinal % 2 == 0 ? 1 : -1) * (3 + helperOrdinal * 2)) : 0;
+            int standX = Math.Clamp(act.X + sideOffset, 55, Main.maxTilesX - 55);
             int standY = Math.Clamp(act.Y - 2, 55, Main.maxTilesY - 58);
 
             // Keep hover target cleanly above lava for Hellbridge/Hellevator builders
@@ -387,11 +539,49 @@ namespace CalamityGuildAI15
             if (atStand.LiquidAmount > 40 && atStand.LiquidType == LiquidID.Lava)
                 standY = Math.Max(55, standY - 4);
 
+            // v5.0.4 Shimmer Anti-Phase Stand-Spot Guard: NEVER ask a builder to stand over or adjacent to LiquidID.Shimmer!
+            if (HasShimmerWithin(standX, standY, 5))
+            {
+                for (int shift = 6; shift <= 24; shift += 3)
+                {
+                    int leftX = Math.Clamp(standX - shift, 55, Main.maxTilesX - 55);
+                    if (!HasShimmerWithin(leftX, standY, 4))
+                    {
+                        standX = leftX;
+                        break;
+                    }
+                    int rightX = Math.Clamp(standX + shift, 55, Main.maxTilesX - 55);
+                    if (!HasShimmerWithin(rightX, standY, 4))
+                    {
+                        standX = rightX;
+                        break;
+                    }
+                }
+            }
+
             Vector2 actionWorld = new Vector2(act.X * 16f + 8f, act.Y * 16f + 8f);
             worldPos = new Vector2(standX * 16f + 8f, standY * 16f);
 
-            anchored = Vector2.Distance(body.Center, actionWorld) <= BuilderReachTiles * 16f;
+            anchored = Vector2.Distance(body.Center, actionWorld) <= BuilderReachTiles * 16f && !HasShimmerWithin((int)(body.Center.X / 16f), (int)(body.Bottom.Y / 16f), 2);
             return true;
+        }
+
+        private static bool HasShimmerWithin(int cx, int cy, int radius)
+        {
+            for (int dx = -radius; dx <= radius; dx++)
+            {
+                for (int dy = -2; dy <= radius; dy++)
+                {
+                    int tx = cx + dx;
+                    int ty = cy + dy;
+                    if (!WorldGen.InWorld(tx, ty, 20))
+                        continue;
+                    Tile t = Framing.GetTileSafely(tx, ty);
+                    if (t.LiquidAmount > 16 && t.LiquidType == LiquidID.Shimmer)
+                        return true;
+                }
+            }
+            return false;
         }
 
         public void CancelActiveProject()
@@ -581,24 +771,65 @@ namespace CalamityGuildAI15
                     Vector2 targetWorld = new Vector2(cur.X * 16f + 8f, cur.Y * 16f + 8f);
                     float distPx = Vector2.Distance(builder.Body.Center, targetWorld);
 
-                    // Pause execution while the assigned companion travels to the tile (with 60s anti-stuck recovery!)
-                    if (distPx > BuilderReachTiles * 16f)
+                    // Count how many crew members (primary builder + Co-Op Helpers!) are currently in build reach!
+                    int crewInRange = distPx <= BuilderReachTiles * 16f ? 1 : 0;
+                    GuildMember actingHelper = null;
+                    if (proj.HelperSlotIndices.Count > 0)
+                    {
+                        var allMembers = CompanionBridge.GetAllActiveMembers(owner);
+                        for (int h = 0; h < proj.HelperSlotIndices.Count; h++)
+                        {
+                            int hs = proj.HelperSlotIndices[h];
+                            if (hs < 0 || hs >= Main.maxPlayers) continue;
+                            Player hb = Main.player[hs];
+                            if (hb == null || !hb.active || hb.dead) continue;
+                            if (Vector2.Distance(hb.Center, targetWorld) <= BuilderReachTiles * 16f)
+                            {
+                                crewInRange++;
+                                if (actingHelper == null)
+                                {
+                                    for (int mi = 0; mi < allMembers.Count; mi++)
+                                    {
+                                        if (allMembers[mi].SlotIndex == hs)
+                                        {
+                                            actingHelper = allMembers[mi];
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pause execution while ALL crew members travel to the tile (with 60s anti-stuck recovery onto dry air!)
+                    if (crewInRange == 0)
                     {
                         if (++proj.TransitStallTicks >= TransitStallMaxTicks)
                         {
                             proj.TransitStallTicks = 0;
-                            Vector2 safePos = new Vector2(cur.X * 16f, Math.Max(60, cur.Y - 3) * 16f);
+                            int safeX = Math.Clamp(cur.X, 55, Main.maxTilesX - 55);
+                            int safeY = Math.Max(60, cur.Y - 3);
+                            if (HasShimmerWithin(safeX, safeY, 5))
+                            {
+                                for (int sh = 6; sh <= 24; sh += 3)
+                                {
+                                    if (!HasShimmerWithin(safeX - sh, safeY, 4)) { safeX -= sh; break; }
+                                    if (!HasShimmerWithin(safeX + sh, safeY, 4)) { safeX += sh; break; }
+                                }
+                            }
+                            Vector2 safePos = new Vector2(safeX * 16f, safeY * 16f);
                             builder.Body.position = safePos;
                             builder.Body.velocity = Vector2.Zero;
-                            builder.Body.fallStart = (int)(safePos.Y / 16f);
+                            builder.Body.fallStart = safeY;
                         }
                         continue;
                     }
                     proj.TransitStallTicks = 0;
 
-                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena";
+                    bool fastUtility = proj.Kind == "hellbridge" || proj.Kind == "hellevator" || proj.Kind == "spawn_arena" || proj.Kind == "jungle_arena" || proj.Kind == "base_demolish";
                     int ticksNeeded = fastUtility ? TicksPerUtilityAction : TicksPerBuildAction;
-                    if (++proj.ActionTickCounter < ticksNeeded)
+                    proj.ActionTickCounter += crewInRange; // Co-op crew scales build speed 2x-4x!
+                    if (proj.ActionTickCounter < ticksNeeded)
                         continue;
                     proj.ActionTickCounter = 0;
 
@@ -608,9 +839,12 @@ namespace CalamityGuildAI15
                     if (didModify)
                     {
                         proj.ExecutedActions++;
-                        AnimateBuilderSwing(builder, targetWorld, cur.Op);
+                        GuildMember swinger = (distPx <= BuilderReachTiles * 16f) ? builder : (actingHelper ?? builder);
+                        AnimateBuilderSwing(swinger, targetWorld, cur.Op);
+                        if (actingHelper != null && actingHelper != swinger)
+                            AnimateBuilderSwing(actingHelper, targetWorld, cur.Op);
 
-                        MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(builder) : null;
+                        MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(swinger) : null;
                         if (rec != null)
                             rec.TilesBuilt++;
                     }
@@ -763,6 +997,8 @@ namespace CalamityGuildAI15
                             return false;
 
                         if (t.LiquidAmount > 40 && t.LiquidType == LiquidID.Lava)
+                            return false;
+                        if (t.LiquidAmount > 16 && t.LiquidType == LiquidID.Shimmer)
                             return false;
 
                         if (t.HasTile)
@@ -934,13 +1170,36 @@ namespace CalamityGuildAI15
             return false;
         }
 
-        private static bool IsTileProtectedAtRuntime(int x, int y, bool allowOurOwnBlueprintTile, bool enforceStationShield = false, bool enforceBossTriggerShield = false)
+        private static bool IsSupportingMagicStorageTile(int x, int y)
+        {
+            try
+            {
+                foreach (var kv in TileEntity.ByPosition)
+                {
+                    Point16 pos = kv.Key;
+                    TileEntity te = kv.Value;
+                    if (te == null) continue;
+                    string fn = te.GetType().FullName ?? "";
+                    if (fn.IndexOf("MagicStorage", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    // Protect the entire Magic Storage block + 3-tile support shelf directly underneath it!
+                    if (Math.Abs(pos.X - x) <= 3 && y >= pos.Y - 1 && y <= pos.Y + 4)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool IsTileProtectedAtRuntime(int x, int y, bool allowOurOwnBlueprintTile, bool enforceStationShield = false, bool enforceBossTriggerShield = false, int magicStorageShieldRadius = 12)
         {
             if (!WorldGen.InWorld(x, y, 40))
                 return true;
 
-            // IRONCLAD 12-tile Magic Storage Shield on EVERY tile edit!
-            if (IsMagicStorageShieldedHard(x, y, 12))
+            // IRONCLAD Magic Storage Shield on EVERY tile edit!
+            if (IsMagicStorageShieldedHard(x, y, magicStorageShieldRadius))
+                return true;
+            if (magicStorageShieldRadius < 12 && IsSupportingMagicStorageTile(x, y))
                 return true;
 
             try
@@ -1539,8 +1798,8 @@ namespace CalamityGuildAI15
                 int ay = GuildWorldData.Instance.AetherY;
                 if (ax > 120 && ax < Main.maxTilesX - 120 && ay > (int)Main.worldSurface + 30)
                 {
-                    var shimmerBanks = new List<Point>(12);
-                    int[] bankOffsets = new int[] { -34, 34, -46, 46, -24, 24, -58, 58 };
+                    var shimmerBanks = new List<Point>(16);
+                    int[] bankOffsets = new int[] { -52, 52, -64, 64, -76, 76, -42, 42 };
                     for (int bi = 0; bi < bankOffsets.Length; bi++)
                     {
                         int bx = Math.Clamp(ax + bankOffsets[bi], 95, Main.maxTilesX - 95);
@@ -4027,12 +4286,26 @@ namespace CalamityGuildAI15
 
             WorldBiomeLocator.EnsureScanned();
 
-            // Priority 1: Missing priority Biome Towns (Cavern -> Snow -> Jungle -> Desert -> Forest -> Ocean -> Hallow -> Mushroom)
+            // Priority 1: Missing priority Biome Towns (ONLY biomes that do NOT already have an active working Pylon!)
             for (int i = 0; i < AutoTownOrder.Length; i++)
             {
                 string biome = AutoTownOrder[i];
                 if (biome == "Hallow" && !Main.hardMode)
                     continue;
+
+                // v5.0.4 FIX: Skip duplicate Biome Towns when the world ALREADY has a working Pylon for that biome!
+                // Keeps existing Forest/Snow/Jungle/Desert/Ocean Pylons intact and prioritizes missing Pylon biomes + base builds!
+                BiomePalette checkPal = CreateBasePalette(biome);
+                if (Main.PylonSystem != null && Main.PylonSystem.HasPylonOfType(checkPal.PylonType))
+                    continue;
+
+                // Auto-clear any unfinished Cavern stub whose footprint accidentally touched Shimmer in v5.0.3!
+                BuiltTownRecord existingRec = data.FindTown(biome);
+                if (existingRec != null && !existingRec.Completed && biome == "Cavern" && HasShimmerWithin(existingRec.OriginX + CottageWidth / 2, existingRec.OriginY, CottageWidth / 2 + 8))
+                {
+                    data.BuiltTowns.Remove(existingRec);
+                }
+
                 if (data.HasCompletedTown(biome))
                     continue;
                 if (HasActiveProjectWithId("town_" + biome.ToLowerInvariant()))
@@ -4180,21 +4453,25 @@ namespace CalamityGuildAI15
             bool isJungleArena = proj.Kind == "jungle_arena";
 
             bool allowBlueprintReplace = isTown || isRenovation || isDemolish;
-            bool enforceStationShield = isDemolish || isSpawnArena || isRenovation;
+            bool enforceStationShield = isSpawnArena || isRenovation; // Demolish enforces exact 1-tile container/station + MagicStorage support shield!
             bool enforceBossTriggerShield = isJungleArena;
 
             if (!WorldGen.InWorld(act.X, act.Y, 40))
                 return false;
 
-            // IRONCLAD 12-tile Magic Storage Shield on EVERY single tile edit across ALL BuildOps!
-            if (IsMagicStorageShieldedHard(act.X, act.Y, 12))
+            // IRONCLAD Magic Storage Shield on EVERY single tile edit!
+            // (12-tile perimeter for new builds; surgical 2-tile + support-floor shield for starter wooden hotel demolition!)
+            int msShieldRad = isDemolish ? 2 : 12;
+            if (IsMagicStorageShieldedHard(act.X, act.Y, msShieldRad))
+                return false;
+            if (isDemolish && (IsNearChestOrStationHard(act.X, act.Y, 1) || IsSupportingMagicStorageTile(act.X, act.Y)))
                 return false;
 
             try
             {
                 if (act.Op == BuildOp.ClearTile)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (!t.HasTile)
@@ -4207,7 +4484,7 @@ namespace CalamityGuildAI15
                     {
                         Tile above = Framing.GetTileSafely(act.X, act.Y - 1);
                         if (above.HasTile && above.TileType < TileID.Sets.Falling.Length && TileID.Sets.Falling[above.TileType] &&
-                            !IsTileProtectedAtRuntime(act.X, act.Y - 1, true, enforceStationShield, enforceBossTriggerShield))
+                            !IsTileProtectedAtRuntime(act.X, act.Y - 1, true, enforceStationShield, enforceBossTriggerShield, msShieldRad))
                         {
                             above.TileType = (above.TileType == TileID.Sand || above.TileType == TileID.HardenedSand)
                                 ? TileID.Sandstone
@@ -4225,7 +4502,7 @@ namespace CalamityGuildAI15
 
                 if (act.Op == BuildOp.ClearWall)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (t.WallType == 0 || Main.wallDungeon[t.WallType])
@@ -4243,7 +4520,7 @@ namespace CalamityGuildAI15
 
                 if (act.Op == BuildOp.PlaceTile)
                 {
-                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield))
+                    if (IsTileProtectedAtRuntime(act.X, act.Y, allowBlueprintReplace, enforceStationShield, enforceBossTriggerShield, msShieldRad))
                         return false;
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (t.HasTile && t.TileType != act.TypeId)
@@ -4605,6 +4882,7 @@ namespace CalamityGuildAI15
             string secondaryHobby = preferFortifier ? "architect" : "fortifier";
 
             GuildMember fallbackIdle = null;
+            GuildMember fallbackHelper = null;
             GuildMember fallbackAnyFree = null;
             GuildMember secondary = null;
 
@@ -4616,26 +4894,34 @@ namespace CalamityGuildAI15
                 if (IsMemberAssignedToOtherProject(m, excludeProj))
                     continue;
 
+                // NEVER pull the Dedicated NPC Finder away from rescuing missing NPCs!
+                if (GuildNpcRescueSystem.Instance != null && GuildNpcRescueSystem.Instance.IsMemberRescuing(m.SlotIndex))
+                    continue;
+
+                bool isCoopHelper = IsSlotAssignedToAnyProject(m.SlotIndex); // Primary builders already filtered above!
                 bool busyOtherLifeSkill =
                     (GuildFishingSystem.Instance != null && GuildFishingSystem.Instance.IsMemberFishing(m.SlotIndex)) ||
                     (GuildShimmerSystem.Instance != null && GuildShimmerSystem.Instance.IsScouting(m.SlotIndex));
 
-                if (fallbackAnyFree == null)
+                if (!isCoopHelper && fallbackAnyFree == null)
                     fallbackAnyFree = m;
-                if (!busyOtherLifeSkill && fallbackIdle == null)
+                if (!isCoopHelper && !busyOtherLifeSkill && fallbackIdle == null)
                     fallbackIdle = m;
+                if (isCoopHelper && fallbackHelper == null)
+                    fallbackHelper = m;
 
                 MemberRecord rec = GuildWorldData.Instance != null ? GuildWorldData.Instance.GetOrCreate(m) : null;
                 string hobby = rec != null ? (rec.HobbyId ?? "") : "";
-                if (string.Equals(hobby, primaryHobby, StringComparison.OrdinalIgnoreCase))
+                if (!isCoopHelper && !busyOtherLifeSkill && string.Equals(hobby, primaryHobby, StringComparison.OrdinalIgnoreCase))
                     return m;
-                if (secondary == null && string.Equals(hobby, secondaryHobby, StringComparison.OrdinalIgnoreCase))
+                if (!isCoopHelper && !busyOtherLifeSkill && secondary == null && string.Equals(hobby, secondaryHobby, StringComparison.OrdinalIgnoreCase))
                     secondary = m;
             }
 
-            if (secondary != null)
-                return secondary;
-            return fallbackIdle != null ? fallbackIdle : fallbackAnyFree;
+            GuildMember chosen = secondary ?? fallbackIdle ?? fallbackHelper ?? fallbackAnyFree;
+            if (chosen != null)
+                RemoveHelperFromAllProjects(chosen.SlotIndex, chosen.StableId);
+            return chosen;
         }
 
         private GuildMember ResolveAssignedBuilder(Player owner, ActiveBuildProject proj)

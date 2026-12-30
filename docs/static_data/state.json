@@ -1,13 +1,13 @@
-{
+﻿{
   "schemaVersion": 5,
-  "timestampUtc": "2026-12-30T05:14:43.2638563Z",
+  "timestampUtc": "2026-12-30T05:30:04.2004481Z",
   "modVersion": "5.0.3",
   "perf": {
-    "tpsEst": 60,
-    "navMs": 0.687,
-    "execMs": 0.445,
-    "macroMs": 0.117,
-    "microMs": 0.126,
+    "tpsEst": 54.5,
+    "navMs": 0.671,
+    "execMs": 0.468,
+    "macroMs": 0.096,
+    "microMs": 0.107,
     "graphPylons": 4,
     "pylonCoords": [
       {
@@ -16,14 +16,14 @@
         "type": 0
       },
       {
-        "x": 5812,
-        "y": 506,
+        "x": 6165,
+        "y": 529,
         "type": 1
       },
       {
-        "x": 8091,
-        "y": 526,
-        "type": 4
+        "x": 5095,
+        "y": 485,
+        "type": 5
       },
       {
         "x": 2715,
@@ -39,8 +39,8 @@
   "autoModeActive": true,
   "autoFarmEnabled": true,
   "farmBossPending": true,
-  "lastKilledBoss": "",
-  "bossKills": 0,
+  "lastKilledBoss": "Eye of Cthulhu",
+  "bossKills": 1,
   "goblinSaved": true,
   "hardmode": false,
   "expert": true,
@@ -61,10 +61,10 @@
       "scouted": false,
       "tileX": 7614,
       "tileY": 1454,
-      "compass": "6828' East, 1666' Caverns"
+      "compass": "6828\u0027 East, 1666\u0027 Caverns"
     },
     "housing": {
-      "totalTownNpcs": 34,
+      "totalTownNpcs": 33,
       "homelessNpcs": [],
       "pylonsActive": [
         "Forest",
@@ -84,36 +84,52 @@
         "biome": "Cavern",
         "tileX": 7586,
         "tileY": 1465,
-        "completed": false,
+        "completed": true,
         "pylonPlaced": false,
-        "npcCount": 0
+        "npcCount": 3
       },
       {
         "biome": "Jungle",
         "tileX": 6140,
         "tileY": 530,
-        "completed": false,
-        "pylonPlaced": false,
-        "npcCount": 0
+        "completed": true,
+        "pylonPlaced": true,
+        "npcCount": 3
       },
       {
         "biome": "Desert",
         "tileX": 5070,
         "tileY": 486,
-        "completed": false,
+        "completed": true,
+        "pylonPlaced": true,
+        "npcCount": 2
+      },
+      {
+        "biome": "Forest",
+        "tileX": 3764,
+        "tileY": 482,
+        "completed": true,
         "pylonPlaced": false,
-        "npcCount": 0
+        "npcCount": 3
+      },
+      {
+        "biome": "Ocean",
+        "tileX": 8210,
+        "tileY": 544,
+        "completed": true,
+        "pylonPlaced": false,
+        "npcCount": 3
       }
     ],
     "hellbridgeDone": false,
     "arenaBuilt": false,
     "activeProjects": [
       {
-        "id": "town_cavern",
-        "kind": "biome_town",
-        "summary": "Asuna: Cavern Dwarven Stone Keep (3R) (Frame, 9.4%) | Alice: Jungle Rich Mahogany Pagoda (3R) (Walls, 84.9%) | Lisbeth: Desert Sandstone Oasis Villa (2R) (Walls, 88.5%)",
-        "assignee": "Asuna",
-        "progressPercent": 9
+        "id": "spawn_arena_220",
+        "kind": "spawn_arena",
+        "summary": "Klein: 220-Tile 4-Tier Spawn Boss Arena (Tier 2, 25.2%) | Alice: WoF Hellbridge (1400t East) (Bridge, 20.1%) | Asuna: Underground Jungle Boss Arena (90x48) (Carving Chamber, 0.7%)",
+        "assignee": "Klein",
+        "progressPercent": 25
       },
       {
         "id": "scout_shimmer",
@@ -132,14 +148,112 @@
       {
         "id": "autofarm_boss",
         "kind": "economy",
-        "summary": "Summoning Eye of Cthulhu in Distant Surface Arena (15s)",
+        "summary": "Traveling to the Jungle for Queen Bee",
         "assignee": "Yuuki",
-        "progressPercent": 0
+        "progressPercent": 15
       }
     ],
     "recentOrderResults": []
   },
-  "lastBossParse": null,
+  "lastBossParse": {
+    "bossName": "Eye of Cthulhu",
+    "victory": true,
+    "durationSeconds": 105.9,
+    "totalDamage": 87552,
+    "rows": [
+      {
+        "name": "Yui",
+        "classTag": "Summoner",
+        "damage": 16123,
+        "percent": 18.4,
+        "dps": 152
+      },
+      {
+        "name": "Argo",
+        "classTag": "Rogue",
+        "damage": 9289,
+        "percent": 10.6,
+        "dps": 88
+      },
+      {
+        "name": "Yuuki",
+        "classTag": "Rogue",
+        "damage": 9072,
+        "percent": 10.4,
+        "dps": 86
+      },
+      {
+        "name": "Alice",
+        "classTag": "Ranger",
+        "damage": 8444,
+        "percent": 9.6,
+        "dps": 80
+      },
+      {
+        "name": "Silica",
+        "classTag": "Summoner",
+        "damage": 8325,
+        "percent": 9.5,
+        "dps": 79
+      },
+      {
+        "name": "Leafa",
+        "classTag": "Melee",
+        "damage": 8213,
+        "percent": 9.4,
+        "dps": 78
+      },
+      {
+        "name": "Asuna",
+        "classTag": "Mage",
+        "damage": 7377,
+        "percent": 8.4,
+        "dps": 70
+      },
+      {
+        "name": "Sinon",
+        "classTag": "Ranger",
+        "damage": 6714,
+        "percent": 7.7,
+        "dps": 63
+      },
+      {
+        "name": "Eugeo",
+        "classTag": "Mage",
+        "damage": 6286,
+        "percent": 7.2,
+        "dps": 59
+      },
+      {
+        "name": "Lisbeth",
+        "classTag": "Mage",
+        "damage": 3796,
+        "percent": 4.3,
+        "dps": 36
+      },
+      {
+        "name": "Debuff DoT",
+        "classTag": "DoT",
+        "damage": 2888,
+        "percent": 3.3,
+        "dps": 27
+      },
+      {
+        "name": "Klein",
+        "classTag": "Melee",
+        "damage": 912,
+        "percent": 1,
+        "dps": 9
+      },
+      {
+        "name": "kirito",
+        "classTag": "Leader",
+        "damage": 113,
+        "percent": 0.1,
+        "dps": 1
+      }
+    ]
+  },
   "kirito": {
     "name": "kirito",
     "hp": 400,
@@ -147,8 +261,8 @@
     "mana": 120,
     "maxMana": 120,
     "dead": false,
-    "tileX": 4228,
-    "tileY": 499,
+    "tileX": 4200,
+    "tileY": 497,
     "helmet": "Molten Helmet",
     "chest": "Molten Breastplate",
     "legs": "Molten Greaves",
@@ -165,49 +279,49 @@
   },
   "magicStorage": {
     "connected": true,
-    "unfavoritedGold": 17.21,
+    "unfavoritedGold": 27.65,
     "goldReserve": 25,
-    "usedSlots": 279,
+    "usedSlots": 281,
     "totalCapacity": 1240,
-    "fillPercent": 22.5,
+    "fillPercent": 22.7,
     "unitCount": 16,
     "upgradeableUnits": 16,
     "lowestTier": "MagicStorage.CrossMod.Default.TierBasic",
     "highlights": {
       "Statigel Block": 3691,
-      "Crimtane Ore": 2950,
-      "Wood Platform": 2500,
-      "Silver Coin": 1309,
-      "Copper Coin": 1166,
-      "Gel": 618,
+      "Crimtane Ore": 3571,
+      "Wood Platform": 1719,
+      "Wood Wall": 1369,
       "Dirt Block": 550,
-      "Purified Gel": 520,
-      "Pearl Shard": 462,
-      "Stinger": 416,
-      "Vertebra": 349,
-      "Iron Ore": 316,
-      "Ash Block": 255,
-      "Cobweb": 253,
-      "Sea Prism": 246,
-      "Hellstone": 243,
+      "Purified Gel": 490,
+      "Gel": 469,
+      "Pearl Shard": 467,
+      "Stinger": 422,
+      "Cobweb": 395,
+      "Vertebra": 359,
+      "Iron Ore": 341,
+      "Copper Coin": 328,
+      "Wood": 280,
+      "Silver Coin": 262,
+      "Bone": 259,
+      "Sea Prism": 254,
       "Crimstone Block": 242,
       "Tungsten Ore": 239,
       "Navystone": 223,
       "Bee Wax": 210,
       "Wooden Arrow": 200,
-      "Musket Ball": 200,
       "Hellfire Arrow": 200,
-      "Daybloom": 183,
-      "Bomb": 183,
-      "Sunplate Block": 170,
+      "Musket Ball": 200,
+      "Hellstone": 198,
+      "Daybloom": 184,
       "Beenade": 156,
-      "Jungle Spores": 141,
+      "Jungle Spores": 149,
       "Tissue Sample": 140,
-      "Fallen Star": 137
+      "Fallen Star": 138
     }
   },
   "aliveTownShops": {
-    "npcCount": 34,
+    "npcCount": 33,
     "allAliveNpcs": [
       "Abominationn",
       "Alchemist",
@@ -234,7 +348,6 @@
       "Oracle",
       "Painter",
       "Party Girl",
-      "Shady Salesman",
       "Solyn",
       "Speedwagon",
       "Squirrel",
@@ -261,7 +374,7 @@
         "priceMult": 0.84,
         "notable": [
           {
-            "item": "Nature's Gift",
+            "item": "Nature\u0027s Gift",
             "gold": 8.4,
             "kind": "gear"
           },
@@ -286,7 +399,7 @@
       },
       {
         "npc": "Demolitionist",
-        "priceMult": 0.89,
+        "priceMult": 1.5,
         "notable": [
           {
             "item": "Grenade",
@@ -300,11 +413,6 @@
         "npc": "Witch Doctor",
         "priceMult": 0.84,
         "notable": [
-          {
-            "item": "Pygmy Necklace",
-            "gold": 16.8,
-            "kind": "gear"
-          },
           {
             "item": "Imbuing Station",
             "gold": 5.88,
@@ -341,12 +449,6 @@
             "item": "Flintlock Pistol",
             "gold": 3.95,
             "kind": "gear"
-          },
-          {
-            "item": "Illegal Gun Parts",
-            "gold": 15.8,
-            "kind": "ingredient",
-            "usedFor": "Flurrystorm Cannon"
           }
         ]
       },
@@ -360,7 +462,7 @@
             "kind": "gear"
           },
           {
-            "item": "Tinkerer's Workshop",
+            "item": "Tinkerer\u0027s Workshop",
             "gold": 7.5,
             "kind": "station"
           }
@@ -368,22 +470,22 @@
       },
       {
         "npc": "Clothier",
-        "priceMult": 1.28,
+        "priceMult": 1.5,
         "notable": [
           {
             "item": "Counter Scarf",
-            "gold": 25.6,
+            "gold": 30,
             "kind": "gear"
           }
         ]
       },
       {
         "npc": "Architect",
-        "priceMult": 1.28,
+        "priceMult": 1.5,
         "notable": [
           {
             "item": "Heavy Work Bench",
-            "gold": 0.64,
+            "gold": 0.75,
             "kind": "station"
           }
         ]
@@ -512,32 +614,32 @@
       },
       {
         "npc": "LumberJack",
-        "priceMult": 1.07,
+        "priceMult": 1.5,
         "notable": [
           {
             "item": "Sharpening Station",
-            "gold": 10.7,
+            "gold": 15,
             "kind": "station"
           }
         ]
       },
       {
         "npc": "Bandit",
-        "priceMult": 1.1,
+        "priceMult": 1.5,
         "notable": [
           {
             "item": "Cinquedea",
-            "gold": 11,
+            "gold": 15,
             "kind": "gear"
           },
           {
             "item": "Old Die",
-            "gold": 22,
+            "gold": 30,
             "kind": "gear"
           },
           {
             "item": "Glaive",
-            "gold": 11,
+            "gold": 15,
             "kind": "gear"
           }
         ]
@@ -554,20 +656,20 @@
       "archetype": "BurstCaster",
       "reforgeStyle": "HybridBruiser",
       "hobby": "architect",
-      "goalId": "dungeon_raid",
-      "goalName": "Asuna: Cavern Dwarven Stone Keep (3R) (Frame, 9.4%) | Alice: Jungle Rich Mahogany Pagoda (3R) (Walls, 84.9%) | Lisbeth: Desert Sandstone Oasis Villa (2R) (Walls, 88.5%)",
-      "atBiome": true,
-      "distFeet": 7024,
-      "tileX": 7597,
-      "tileY": 1493,
+      "goalId": "forest_forage",
+      "goalName": "Foraging Forest \u0026 Ores",
+      "atBiome": false,
+      "distFeet": 3201,
+      "tileX": 5692,
+      "tileY": 1077,
       "hp": 420,
       "maxHp": 420,
-      "mana": 240,
-      "maxMana": 240,
+      "mana": 280,
+      "maxMana": 280,
       "dead": false,
-      "helmet": "Meteor Helmet",
-      "chest": "Spiked Meteor Suit",
-      "legs": "Meteor Leggings",
+      "helmet": "Warding Statigel Cap",
+      "chest": "Statigel Armor",
+      "legs": "Brisk Statigel Greaves",
       "weapon": "Mythical Eldritch Tome",
       "secondaryWeapon": "None",
       "minion": "None",
@@ -575,7 +677,7 @@
       "accessories": [
         "Invigorating Radiant Ooze",
         "Dauntless Terraspark Boots",
-        "Guarding Counter Scarf",
+        "Invigorating Counter Scarf",
         "Quick Mana Polarizer",
         "Armored Skyline Wings"
       ],
@@ -584,24 +686,24 @@
       "mount": "Slimy Saddle",
       "hook": "Slime Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
+      "matsGathered": 59,
       "upgrades": 0,
-      "crafted": 0,
+      "crafted": 3,
       "fishCaught": 0,
       "cratesCaught": 0,
-      "tilesBuilt": 40,
+      "tilesBuilt": 892,
       "nav": {
-        "status": "Idle",
-        "action": "Walk",
-        "targetX": 7597,
-        "targetY": 1463,
+        "status": "StuckRecovering",
+        "action": "WingFly",
+        "targetX": 5726,
+        "targetY": 1066,
         "macroRem": 0,
-        "microRem": 0,
-        "stuckTier": 0,
+        "microRem": 2,
+        "stuckTier": 3,
         "pylonHops": 0,
-        "recalls": 0,
-        "tilesMined": 0,
-        "aidsPlaced": 3
+        "recalls": 4,
+        "tilesMined": 16,
+        "aidsPlaced": 15
       }
     },
     {
@@ -613,12 +715,12 @@
       "archetype": "BattleMage",
       "reforgeStyle": "TankSupport",
       "hobby": "angler",
-      "goalId": "underworld_hellstone",
+      "goalId": "jungle_hunt",
       "goalName": "Fishing Snow Pond",
       "atBiome": false,
-      "distFeet": 56,
-      "tileX": 4203,
-      "tileY": 510,
+      "distFeet": 61,
+      "tileX": 4227,
+      "tileY": 511,
       "hp": 400,
       "maxHp": 400,
       "mana": 300,
@@ -643,20 +745,20 @@
       "mount": "Slimy Saddle",
       "hook": "Slime Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
+      "matsGathered": 14,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
       "tilesBuilt": 0,
       "nav": {
-        "status": "PlanningMacro",
+        "status": "StuckRecovering",
         "action": "Walk",
         "targetX": 2591,
         "targetY": 1060,
-        "macroRem": 0,
-        "microRem": 0,
-        "stuckTier": 0,
+        "macroRem": 78,
+        "microRem": 12,
+        "stuckTier": 2,
         "pylonHops": 0,
         "recalls": 1,
         "tilesMined": 0,
@@ -672,13 +774,13 @@
       "archetype": "BowKnight",
       "reforgeStyle": "HybridBruiser",
       "hobby": "fortifier",
-      "goalId": "sky_aerialite",
-      "goalName": "Mining Sky Aerialite",
-      "atBiome": true,
-      "distFeet": 3822,
-      "tileX": 6139,
-      "tileY": 528,
-      "hp": 400,
+      "goalId": "sunken_sea",
+      "goalName": "Diving Sunken Sea",
+      "atBiome": false,
+      "distFeet": 3750,
+      "tileX": 3539,
+      "tileY": 2252,
+      "hp": 346,
       "maxHp": 400,
       "mana": 120,
       "maxMana": 120,
@@ -702,24 +804,24 @@
       "mount": "Slimy Saddle",
       "hook": "Slime Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 12,
+      "matsGathered": 29,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
-      "tilesBuilt": 426,
+      "tilesBuilt": 1744,
       "nav": {
-        "status": "Idle",
+        "status": "YieldedToCombat",
         "action": "Walk",
-        "targetX": 6170,
-        "targetY": 520,
+        "targetX": 3779,
+        "targetY": 2253,
         "macroRem": 0,
         "microRem": 0,
         "stuckTier": 0,
         "pylonHops": 0,
-        "recalls": 1,
+        "recalls": 3,
         "tilesMined": 0,
-        "aidsPlaced": 0
+        "aidsPlaced": 4
       }
     },
     {
@@ -734,10 +836,10 @@
       "goalId": "evil_cavern",
       "goalName": "Raiding Evil Caverns",
       "atBiome": false,
-      "distFeet": 445,
-      "tileX": 4007,
-      "tileY": 474,
-      "hp": 275,
+      "distFeet": 177,
+      "tileX": 4112,
+      "tileY": 510,
+      "hp": 259,
       "maxHp": 400,
       "mana": 120,
       "maxMana": 120,
@@ -761,7 +863,7 @@
       "mount": "None",
       "hook": "Grappling Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 11,
+      "matsGathered": 23,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
@@ -772,13 +874,13 @@
         "action": "WingFly",
         "targetX": 1612,
         "targetY": 503,
-        "macroRem": 40,
-        "microRem": 4,
+        "macroRem": 50,
+        "microRem": 8,
         "stuckTier": 0,
-        "pylonHops": 1,
-        "recalls": 1,
-        "tilesMined": 0,
-        "aidsPlaced": 1
+        "pylonHops": 7,
+        "recalls": 9,
+        "tilesMined": 1,
+        "aidsPlaced": 4
       }
     },
     {
@@ -790,13 +892,13 @@
       "archetype": "SpeedRogue",
       "reforgeStyle": "GlassCannon",
       "hobby": "vanguard_farmer",
-      "goalId": "sunken_sea",
-      "goalName": "Summoning Eye of Cthulhu (15s)",
-      "atBiome": true,
-      "distFeet": 533,
-      "tileX": 3977,
-      "tileY": 410,
-      "hp": 278,
+      "goalId": "dungeon_raid",
+      "goalName": "Heading to the Jungle (Queen Bee)",
+      "atBiome": false,
+      "distFeet": 311,
+      "tileX": 4045,
+      "tileY": 512,
+      "hp": 281,
       "maxHp": 400,
       "mana": 120,
       "maxMana": 120,
@@ -820,24 +922,24 @@
       "mount": "None",
       "hook": "Squirrel Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 4,
+      "matsGathered": 87,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
       "tilesBuilt": 0,
       "nav": {
-        "status": "Idle",
-        "action": "Walk",
-        "targetX": 3968,
-        "targetY": 411,
-        "macroRem": 0,
-        "microRem": 0,
-        "stuckTier": 0,
-        "pylonHops": 0,
-        "recalls": 1,
-        "tilesMined": 0,
-        "aidsPlaced": 0
+        "status": "StuckRecovering",
+        "action": "ClimbRope",
+        "targetX": 5732,
+        "targetY": 502,
+        "macroRem": 25,
+        "microRem": 9,
+        "stuckTier": 2,
+        "pylonHops": 2,
+        "recalls": 3,
+        "tilesMined": 1,
+        "aidsPlaced": 3
       }
     },
     {
@@ -849,12 +951,12 @@
       "archetype": "SwarmSummoner",
       "reforgeStyle": "GlassCannon",
       "hobby": "cozy_angler",
-      "goalId": "jungle_hunt",
-      "goalName": "Hunting Underground Jungle",
+      "goalId": "sky_aerialite",
+      "goalName": "Mining Sky Aerialite",
       "atBiome": false,
-      "distFeet": 795,
-      "tileX": 3831,
-      "tileY": 484,
+      "distFeet": 727,
+      "tileX": 3856,
+      "tileY": 379,
       "hp": 400,
       "maxHp": 400,
       "mana": 120,
@@ -865,36 +967,36 @@
       "legs": "Guarding Obsidian Pants",
       "weapon": "Legendary Breeze Piercer",
       "secondaryWeapon": "Hurtful Spinal Tap",
-      "minion": "Masterful Staff of Necrosteocytes",
+      "minion": "Mythical Staff of Necrosteocytes",
       "pickPower": 100,
       "accessories": [
-        "Dauntless Skyline Wings",
+        "Violent Skyline Wings",
         "Wild Frostspark Boots",
         "Silent Spirit Glyph",
         "Bundle of Horseshoe Balloons",
         "Hive Pack"
       ],
-      "pet": "None",
+      "pet": "Doggo Collar",
       "lightPet": "None",
       "mount": "None",
       "hook": "Candy Cane Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 8,
+      "matsGathered": 40,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
       "tilesBuilt": 0,
       "nav": {
-        "status": "StuckRecovering",
+        "status": "Moving",
         "action": "WingFly",
-        "targetX": 5968,
-        "targetY": 871,
-        "macroRem": 27,
-        "microRem": 17,
-        "stuckTier": 3,
-        "pylonHops": 0,
-        "recalls": 1,
+        "targetX": 3898,
+        "targetY": 142,
+        "macroRem": 8,
+        "microRem": 8,
+        "stuckTier": 0,
+        "pylonHops": 1,
+        "recalls": 5,
         "tilesMined": 0,
         "aidsPlaced": 0
       }
@@ -909,11 +1011,11 @@
       "reforgeStyle": "TankSupport",
       "hobby": "shimmer_analyst",
       "goalId": "forest_forage",
-      "goalName": "Foraging Forest & Ores",
+      "goalName": "Foraging Forest \u0026 Ores",
       "atBiome": false,
-      "distFeet": 3004,
-      "tileX": 2727,
-      "tileY": 435,
+      "distFeet": 4261,
+      "tileX": 2070,
+      "tileY": 453,
       "hp": 400,
       "maxHp": 400,
       "mana": 120,
@@ -938,7 +1040,7 @@
       "mount": "Royal Gilded Saddle",
       "hook": "Grappling Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 11,
+      "matsGathered": 38,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
@@ -946,16 +1048,16 @@
       "tilesBuilt": 0,
       "nav": {
         "status": "StuckRecovering",
-        "action": "Walk",
+        "action": "WingFly",
         "targetX": 140,
         "targetY": 425,
-        "macroRem": 87,
-        "microRem": 4,
+        "macroRem": 69,
+        "microRem": 10,
         "stuckTier": 2,
-        "pylonHops": 2,
-        "recalls": 1,
-        "tilesMined": 0,
-        "aidsPlaced": 0
+        "pylonHops": 5,
+        "recalls": 3,
+        "tilesMined": 2,
+        "aidsPlaced": 2
       }
     },
     {
@@ -970,9 +1072,9 @@
       "goalId": "dungeon_raid",
       "goalName": "Clearing Dungeon Bones",
       "atBiome": false,
-      "distFeet": 2874,
-      "tileX": 2792,
-      "tileY": 449,
+      "distFeet": 312,
+      "tileX": 4044,
+      "tileY": 507,
       "hp": 400,
       "maxHp": 400,
       "mana": 140,
@@ -981,7 +1083,7 @@
       "helmet": "Brisk Molten Helmet",
       "chest": "Quick Molten Breastplate",
       "legs": "Intrepid Molten Greaves",
-      "weapon": "Savage Night's Edge",
+      "weapon": "Savage Night\u0027s Edge",
       "secondaryWeapon": "Godly Dark Lance",
       "minion": "None",
       "pickPower": 105,
@@ -997,24 +1099,24 @@
       "mount": "None",
       "hook": "Grappling Hook",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
+      "matsGathered": 68,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
       "tilesBuilt": 0,
       "nav": {
-        "status": "StuckRecovering",
+        "status": "Moving",
         "action": "WingFly",
-        "targetX": 1306,
-        "targetY": 1081,
-        "macroRem": 73,
-        "microRem": 0,
-        "stuckTier": 2,
-        "pylonHops": 1,
-        "recalls": 0,
-        "tilesMined": 1,
-        "aidsPlaced": 4
+        "targetX": 712,
+        "targetY": 1469,
+        "macroRem": 120,
+        "microRem": 86,
+        "stuckTier": 0,
+        "pylonHops": 3,
+        "recalls": 4,
+        "tilesMined": 3,
+        "aidsPlaced": 8
       }
     },
     {
@@ -1029,12 +1131,12 @@
       "goalId": "dungeon_raid",
       "goalName": "Scouting Aether Shimmer",
       "atBiome": false,
-      "distFeet": 150,
-      "tileX": 4154,
-      "tileY": 512,
+      "distFeet": 44,
+      "tileX": 4212,
+      "tileY": 515,
       "hp": 400,
       "maxHp": 400,
-      "mana": 120,
+      "mana": 121,
       "maxMana": 140,
       "dead": false,
       "helmet": "Rash Aerospec Headgear",
@@ -1056,24 +1158,24 @@
       "mount": "None",
       "hook": "Ivy Whip",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
+      "matsGathered": 53,
       "upgrades": 0,
       "crafted": 0,
       "fishCaught": 0,
       "cratesCaught": 0,
       "tilesBuilt": 0,
       "nav": {
-        "status": "Moving",
-        "action": "Jump",
+        "status": "StuckRecovering",
+        "action": "WingFly",
         "targetX": 7604,
         "targetY": 1452,
-        "macroRem": 88,
+        "macroRem": 136,
         "microRem": 17,
-        "stuckTier": 0,
-        "pylonHops": 0,
-        "recalls": 1,
-        "tilesMined": 0,
-        "aidsPlaced": 0
+        "stuckTier": 3,
+        "pylonHops": 1,
+        "recalls": 3,
+        "tilesMined": 1,
+        "aidsPlaced": 1
       }
     },
     {
@@ -1086,21 +1188,21 @@
       "reforgeStyle": "HybridBruiser",
       "hobby": "fortifier",
       "goalId": "dungeon_raid",
-      "goalName": "Clearing Dungeon Bones",
+      "goalName": "Klein: 220-Tile 4-Tier Spawn Boss Arena (Tier 2, 25.2%) | Alice: WoF Hellbridge (1400t East) (Bridge, 20.1%) | Asuna: Underground Jungle Boss Arena (90x48) (Carving Chamber, 0.7%)",
       "atBiome": false,
-      "distFeet": 204,
-      "tileX": 4127,
-      "tileY": 510,
+      "distFeet": 219,
+      "tileX": 4291,
+      "tileY": 436,
       "hp": 400,
       "maxHp": 400,
       "mana": 120,
       "maxMana": 120,
       "dead": false,
-      "helmet": "Aerospec Helm",
-      "chest": "Aerospec Breastplate",
-      "legs": "Menacing Aerospec Leggings",
-      "weapon": "Quick Blade of Grass",
-      "secondaryWeapon": "Overloaded Blaster",
+      "helmet": "Molten Helmet",
+      "chest": "Molten Breastplate",
+      "legs": "Angry Molten Greaves",
+      "weapon": "Savage Wind Blade",
+      "secondaryWeapon": "Legendary Blade of Grass",
       "minion": "None",
       "pickPower": 100,
       "accessories": [
@@ -1113,24 +1215,24 @@
       "mount": "None",
       "hook": "Ivy Whip",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
-      "upgrades": 3,
-      "crafted": 1,
+      "matsGathered": 20,
+      "upgrades": 6,
+      "crafted": 3,
       "fishCaught": 0,
       "cratesCaught": 0,
-      "tilesBuilt": 0,
+      "tilesBuilt": 240,
       "nav": {
-        "status": "Moving",
+        "status": "YieldedToCombat",
         "action": "Walk",
-        "targetX": 748,
-        "targetY": 959,
-        "macroRem": 105,
-        "microRem": 59,
+        "targetX": 4093,
+        "targetY": 422,
+        "macroRem": 0,
+        "microRem": 0,
         "stuckTier": 0,
         "pylonHops": 1,
-        "recalls": 1,
+        "recalls": 3,
         "tilesMined": 0,
-        "aidsPlaced": 0
+        "aidsPlaced": 30
       }
     },
     {
@@ -1144,19 +1246,19 @@
       "hobby": "architect",
       "goalId": "dungeon_raid",
       "goalName": "Clearing Dungeon Bones",
-      "atBiome": true,
-      "distFeet": 1733,
-      "tileX": 5095,
-      "tileY": 484,
+      "atBiome": false,
+      "distFeet": 3425,
+      "tileX": 2487,
+      "tileY": 493,
       "hp": 400,
       "maxHp": 400,
-      "mana": 121,
+      "mana": 140,
       "maxMana": 140,
       "dead": false,
-      "helmet": "Victide Hermit Helmet",
-      "chest": "Victide Breastplate",
-      "legs": "Victide Greaves",
-      "weapon": "Unreal Tendon Bow",
+      "helmet": "Meteor Helmet",
+      "chest": "Spiked Meteor Suit",
+      "legs": "Meteor Leggings",
+      "weapon": "Inept Abyssal Tome",
       "secondaryWeapon": "Space Gun",
       "minion": "None",
       "pickPower": 105,
@@ -1164,30 +1266,31 @@
         "Rash Worm Scarf",
         "Precise Brain of Confusion",
         "Arcane Feather Crown",
-        "Silent Hermes Boots"
+        "Silent Hermes Boots",
+        "Jagged Magiluminescence"
       ],
       "pet": "None",
       "lightPet": "None",
       "mount": "None",
       "hook": "Ivy Whip",
       "shimmerUpgrades": [],
-      "matsGathered": 0,
-      "upgrades": 0,
-      "crafted": 0,
+      "matsGathered": 72,
+      "upgrades": 4,
+      "crafted": 1,
       "fishCaught": 0,
       "cratesCaught": 0,
-      "tilesBuilt": 276,
+      "tilesBuilt": 800,
       "nav": {
-        "status": "Idle",
+        "status": "Moving",
         "action": "Walk",
-        "targetX": 5097,
-        "targetY": 484,
-        "macroRem": 0,
-        "microRem": 0,
+        "targetX": 712,
+        "targetY": 1161,
+        "macroRem": 122,
+        "microRem": 20,
         "stuckTier": 0,
-        "pylonHops": 0,
-        "recalls": 0,
-        "tilesMined": 0,
+        "pylonHops": 2,
+        "recalls": 1,
+        "tilesMined": 3,
         "aidsPlaced": 0
       }
     }

@@ -8,7 +8,7 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class GuildPathScheduler : ModSystem
     {
@@ -770,11 +770,11 @@ namespace CalamityGuildAI15
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI15: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI16: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI15: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI16: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -989,11 +989,11 @@ namespace CalamityGuildAI15
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI15: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI16: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI15: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI16: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 

@@ -6,7 +6,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public class WorldHazardOracle : ModSystem
     {
@@ -909,8 +909,17 @@ namespace CalamityGuildAI15
             if (!prof.LavaImmune && IsAdjacentToLiquid(x, y, LiquidID.Lava, 16))
                 penalty += prof.WaterWalkLava ? 2.0f : 6.0f;
 
-            if (!prof.ShimmerImmune && IsAdjacentToLiquid(x, y, LiquidID.Shimmer, 16))
-                penalty += 8.0f;
+            if (!prof.ShimmerImmune)
+            {
+                if (IsAdjacentToLiquid(x, y, LiquidID.Shimmer, 16))
+                    penalty += 32.0f;
+                else if (WorldGen.InWorld(x, y + 2, 1))
+                {
+                    Tile below2 = Framing.GetTileSafely(x, y + 2);
+                    if (below2.LiquidAmount >= 16 && below2.LiquidType == LiquidID.Shimmer)
+                        penalty += 24.0f;
+                }
+            }
 
             // Hellbridge highway bonus: 0.4x cost when cruising cleanly along GuildWorldData.Instance.HellbridgeY - 1!
             GuildWorldData gwd = GuildWorldData.Instance;

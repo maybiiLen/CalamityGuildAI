@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI15
+namespace CalamityGuildAI16
 {
     public static class WorldBiomeLocator
     {
@@ -120,6 +120,9 @@ namespace CalamityGuildAI15
             var hell = new List<Point>(); int sHell = 0;
             var caverns = new List<Point>(); int sCaverns = 0;
             var endgame = new List<Point>(); int sEndgame = 0;
+            var spiders = new List<Point>(); int sSpiders = 0;
+            var ugDesert = new List<Point>(); int sUgDesert = 0;
+            var surfJungle = new List<Point>(); int sSurfJungle = 0;
 
             for (int x = 100; x < maxX - 100; x += 18)
             {
@@ -141,8 +144,25 @@ namespace CalamityGuildAI15
                 for (int y = Math.Max(120, (int)(surfY * 0.45f)); y < maxY - 60; y += 14)
                 {
                     Tile t = Framing.GetTileSafely(x, y);
+                    if (t.WallType == WallID.SpiderUnsafe)
+                    {
+                        if (TryFindNearbyAir(x, y, 8, out Point spSpot))
+                            AddReservoir(spiders, ref sSpiders, 120, spSpot);
+                    }
+
                     if (!t.HasTile) continue;
                     int tt = t.TileType;
+
+                    if (y > surfY + 10 && y < hellTop - 60 && (tt == TileID.Sandstone || tt == TileID.HardenedSand))
+                    {
+                        if (TryFindNearbyAir(x, y, 10, out Point dSpot))
+                            AddReservoir(ugDesert, ref sUgDesert, 140, dSpot);
+                    }
+                    else if (y <= surfY + 12 && tt == TileID.JungleGrass)
+                    {
+                        int syJ = FindSurfaceY(x);
+                        AddReservoir(surfJungle, ref sSurfJungle, 100, new Point(x, syJ));
+                    }
 
                     if (y >= hellTop)
                     {
@@ -229,8 +249,22 @@ namespace CalamityGuildAI15
             BiomeAnchors["underworld_hellstone"] = hell;
             BiomeAnchors["hardmode_ores"] = caverns;
             BiomeAnchors["post_ml_farm"] = endgame;
+            BiomeAnchors["spider_caves"] = spiders;
+            BiomeAnchors["underground_desert"] = ugDesert;
+            BiomeAnchors["surface_jungle"] = surfJungle;
 
             ScanTownAnchors(maxX, maxY, surfY, rockY, hellTop);
+            if (TownAnchors.TryGetValue("Ocean", out List<Point> ocPts) && ocPts != null)
+                BiomeAnchors["vanilla_ocean"] = new List<Point>(ocPts);
+        }
+
+        public static bool TryGetBiomeAnchors(string key, out List<Point> anchors)
+        {
+            EnsureScanned();
+            if (!string.IsNullOrEmpty(key) && BiomeAnchors.TryGetValue(key, out anchors) && anchors != null && anchors.Count > 0)
+                return true;
+            anchors = null;
+            return false;
         }
 
         private static void ScanTownAnchors(int maxX, int maxY, int surfY, int rockY, int hellTop)

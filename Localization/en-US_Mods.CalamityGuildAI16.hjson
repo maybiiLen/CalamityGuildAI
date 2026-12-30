@@ -1,8 +1,8 @@
 Mods: {
-	CalamityGuildAI13: {
+	CalamityGuildAI16: {
 		Configs: {
 			GuildAIConfig: {
-				DisplayName: Calamity Guild AI v4.0 (Living SAO World)
+				DisplayName: Calamity Guild AI v5.0.4 (All-Hands Builders & NPC Finder)
 
 				Headers: {
 					FastBrain: Fast Brain (10-Player Auto Mode, Boss Lock & Spectating)
@@ -90,6 +90,16 @@ Mods: {
 				EnableLivingWorldBuilder: {
 					Label: Continuous Brick-by-Brick Biome Towns, Pylons & Arenas
 					Tooltip: Guild architects continuously build themed biome cottages (>=125 tiles from your base, zero chest/wall damage), relocate happy NPC pairs (1.50x -> 0.75x!), install real Biome Pylons, and build an Expert lava-proof Hellbridge & Surface Arena.
+				}
+
+				EnableAllHandsBuildPriority: {
+					Label: All-Hands Construction Crew Mode (Co-Op Multi-Builders)
+					Tooltip: Mobilizes all idle AI companions (up to 10 concurrent projects + Co-Op Helpers boosting build speed 2x-4x!) to build Arenas, Guild Halls, Trophy Halls, Guest Inns & Biome Towns ASAP, pausing hobby fishing until builds complete.
+				}
+
+				EnableNpcFinder: {
+					Label: Dedicated NPC Finder & Rescuer Scout
+					Tooltip: Assigns a dedicated Scout (Sinon by default) with live world radar & biome expeditions to track down and rescue all missing bound NPCs, Town Slimes (Elder/Clumsy/Mystic/Squire), and Town Pet Licenses automatically.
 				}
 
 				EnableGuildFishing: {
