@@ -60,11 +60,15 @@ def build():
             elif dist <= 5.0: px[x, y] = (25, 10, 10, 255)
     rawimg_bytes = struct.pack('<iii', 1, 12, 12) + img.tobytes()
 
-    icon = Image.new('RGBA', (80, 80), (18, 16, 30, 255))
-    dr = ImageDraw.Draw(icon)
-    dr.rounded_rectangle([(6, 6), (74, 74)], radius=14, outline=(255, 88, 88, 255), width=4)
-    dr.polygon([(40, 14), (62, 40), (40, 66), (18, 40)], fill=(235, 70, 80, 255), outline=(255, 230, 200, 255))
-    dr.polygon([(40, 25), (52, 40), (40, 55), (28, 40)], fill=(130, 225, 255, 255))
+    custom_icon_path = os.path.join(SRC_DIR, 'icon.png')
+    if os.path.exists(custom_icon_path):
+        icon = Image.open(custom_icon_path).convert('RGBA').resize((80, 80), Image.LANCZOS)
+    else:
+        icon = Image.new('RGBA', (80, 80), (18, 16, 30, 255))
+        dr = ImageDraw.Draw(icon)
+        dr.rounded_rectangle([(6, 6), (74, 74)], radius=14, outline=(255, 88, 88, 255), width=4)
+        dr.polygon([(40, 14), (62, 40), (40, 66), (18, 40)], fill=(235, 70, 80, 255), outline=(255, 230, 200, 255))
+        dr.polygon([(40, 25), (52, 40), (40, 55), (28, 40)], fill=(130, 225, 255, 255))
     ibuf = io.BytesIO(); icon.save(ibuf, format='PNG'); icon_png = ibuf.getvalue()
     sbuf = io.BytesIO(); icon.resize((30, 30), Image.LANCZOS).save(sbuf, format='PNG'); icon_small_png = sbuf.getvalue()
 
