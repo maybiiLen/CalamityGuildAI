@@ -12,7 +12,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
     public class SlowBrainDirector : ModSystem
     {
@@ -2126,6 +2126,22 @@ namespace CalamityGuildAI11
                         int n = GuildShimmerSystem.Instance.RunShimmerUpgradePass(me, true);
                         Main.NewText("[Shimmer] Aether at " + GuildShimmerSystem.Instance.GetCompassString() + " (" + n + " Kirito-first shimmer upgrades completed).", new Color(210, 165, 255));
                     }
+                }
+            }
+            else if (sub == "speed")
+            {
+                if (args.Length >= 2 && int.TryParse(args[1], out int spd))
+                {
+                    int clamped = Math.Clamp(spd, 8, 80);
+                    FastBrainRoamAndRally.LiveSpeedOverride = clamped;
+                    if (GuildAIConfig.Instance != null)
+                        GuildAIConfig.Instance.ExpeditionSpeed = clamped;
+                    Main.NewText("[Guild] World travel speed set to " + clamped + " tiles/sec (LifeSkill transit: " + (int)(clamped * 1.4f) + " tiles/sec)!", new Color(135, 235, 255));
+                }
+                else
+                {
+                    int cur = FastBrainRoamAndRally.LiveSpeedOverride > 0 ? FastBrainRoamAndRally.LiveSpeedOverride : (GuildAIConfig.Instance != null ? GuildAIConfig.Instance.ExpeditionSpeed : 30);
+                    Main.NewText("[Guild] Current travel speed: " + cur + " tiles/sec. Usage: /guild speed <8-80>", new Color(135, 235, 255));
                 }
             }
             else if (sub == "sell")

@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -384,11 +384,11 @@ namespace CalamityGuildAI11
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI11: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI12: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI11: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI12: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -587,11 +587,11 @@ namespace CalamityGuildAI11
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI11: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI12: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI11: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI12: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -793,11 +793,11 @@ namespace CalamityGuildAI11
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI11: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI12: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI11: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI12: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -1043,7 +1043,7 @@ namespace CalamityGuildAI11
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI11: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI12: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }
@@ -1299,10 +1299,13 @@ namespace CalamityGuildAI11
             catch { }
         }
 
+        public static int LiveSpeedOverride { get; set; }
+
         private void UpdateWholeWorldExpeditions(Player owner)
         {
             var cfg = GuildAIConfig.Instance;
-            float tilesPerSec = cfg != null ? Math.Clamp(cfg.ExpeditionSpeed, 4, 16) : 9f;
+            int rawSpeed = LiveSpeedOverride > 0 ? LiveSpeedOverride : (cfg != null ? cfg.ExpeditionSpeed : 30);
+            float tilesPerSec = Math.Clamp(rawSpeed, 8, 80);
             float pxPerTick = (tilesPerSec * 16f) / 60f;
 
             // P0 FIX #3: Clear TrackedPos for any slot that is currently dead or inactive so respawn never snaps back!
@@ -1435,22 +1438,24 @@ namespace CalamityGuildAI11
                     float departDistPx = onLifeSkill ? (18f * 16f) : (38f * 16f);
                     bool useSurfaceDeparture = isSurfaceGoal || (distToOwner < departDistPx && st.TargetPos.Y > curCenter.Y + 80f && Math.Abs(toTarget.X) > 120f);
 
+                    float activePxPerTick = onLifeSkill ? (pxPerTick * 1.4f) : pxPerTick;
+
                     if (useSurfaceDeparture)
                     {
                         float dirX = Math.Sign(toTarget.X);
                         if (dirX == 0f) dirX = (m.SlotIndex % 2 == 0) ? 1f : -1f;
-                        float nextX = curPos.X + dirX * pxPerTick;
+                        float nextX = curPos.X + dirX * activePxPerTick;
                         int nextTileX = Math.Clamp((int)((nextX + p.width * 0.5f) / 16f), 60, Main.maxTilesX - 60);
                         float desiredY = WorldBiomeLocator.FindSurfaceY(nextTileX) * 16f - p.height;
-                        float dy = MathHelper.Clamp(desiredY - curPos.Y, -pxPerTick * 1.15f, pxPerTick * 1.15f);
-                        stepVec = new Vector2(dirX * pxPerTick, dy);
+                        float dy = MathHelper.Clamp(desiredY - curPos.Y, -activePxPerTick * 1.25f, activePxPerTick * 1.25f);
+                        stepVec = new Vector2(dirX * activePxPerTick, dy);
                     }
                     else
                     {
                         int cTx = Math.Clamp((int)(curCenter.X / 16f), 50, Main.maxTilesX - 50);
                         int cTy = Math.Clamp((int)(curCenter.Y / 16f), 50, Main.maxTilesY - 50);
                         bool inOpenAir = WorldBiomeLocator.IsOpenSpace(cTx, cTy);
-                        float speed = inOpenAir ? pxPerTick : (pxPerTick * 0.72f);
+                        float speed = inOpenAir ? activePxPerTick : (activePxPerTick * 0.94f);
 
                         Vector2 dir = toTarget / dist;
                         stepVec = dir * speed;

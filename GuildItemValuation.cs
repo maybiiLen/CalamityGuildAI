@@ -5,7 +5,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
     public struct ItemValuationResult
     {

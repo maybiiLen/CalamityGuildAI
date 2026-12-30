@@ -5,7 +5,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
     public class RaidParseRow
     {

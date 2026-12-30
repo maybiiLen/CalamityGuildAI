@@ -11,7 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
     public class GuildArchitectSystem : ModSystem
     {

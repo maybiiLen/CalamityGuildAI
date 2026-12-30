@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.0.3 — 3.5x Faster World Ghosting Speed + Live `/guild speed` Command
+- **Blazing-Fast World Travel (`CalamityGuildAI.cs`, `FastBrainRoamAndRally.cs`, `SlowBrainDirector.cs`):**
+  - Bumped `ExpeditionSpeed` slider range from `4–16` (default `9`) → **`8–80` (default `30` tiles/sec — 3.3× faster!)**.
+  - Added a **`1.4×` LifeSkill transit boost** (`~42` tiles/sec default, up to `112` tiles/sec!) so Builders, Anglers, Shimmer Scouts & Farm Boss Summoners zip across the Large world in ~30–40 seconds instead of 5+ minutes, and bumped underground solid-tile speed from `0.72×` → **`0.94×`**.
+  - Added live **`/guild speed <8-80>`** chat command to tune travel speed anytime with zero reload!
+
 ## v4.0.2 — Deterministic Keep-Weight Item Valuation & Instant Obsolete-Gear Auto-Selling
 - **Deterministic Item Valuation Engine (`GuildItemValuation.cs`):**
   - Pre-indexes the live modpack's entire `Main.recipe[]` crafting graph up to **transitive depth 4** (so early materials like `Hermes Boots`, `Feral Claws`, `Cobalt Shield`, `Bezoar`, `Night's Edge`, `Band of Starpower`, etc. automatically know their true Hardmode/Post-Moon Lord craft ceiling!).

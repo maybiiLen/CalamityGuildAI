@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI11
+namespace CalamityGuildAI12
 {
-    public class CalamityGuildAI11 : Mod
+    public class CalamityGuildAI12 : Mod
     {
     }
 
@@ -24,8 +24,8 @@ namespace CalamityGuildAI11
         [DefaultValue(true)]
         public bool WholeWorldRoam;
 
-        [Range(4, 16)]
-        [DefaultValue(9)]
+        [Range(8, 80)]
+        [DefaultValue(30)]
         [Slider]
         public int ExpeditionSpeed;
 
