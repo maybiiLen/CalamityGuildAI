@@ -7,18 +7,18 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public class GuildPathScheduler : ModSystem
     {
         public static GuildPathScheduler Instance { get; private set; }
 
         private const int MaxActiveCompanions = 12;
-        private const int MacroBudgetPerTick = 200;
-        private const int MicroBudgetPerTick = 250;
-        private const int DirtyChunksNormalBudget = 2;
-        private const int DirtyChunksWarmupBudget = 4;
-        private const int WarmupDurationTicks = 300;
+        private const int MacroBudgetPerTick = 64;
+        private const int MicroBudgetPerTick = 96;
+        private const int DirtyChunksNormalBudget = 1;
+        private const int DirtyChunksWarmupBudget = 2;
+        private const int WarmupDurationTicks = 240;
 
         // Shared zero-GC pathfinder pools
         private readonly MacroPathfinder macroPathfinder = new MacroPathfinder();
@@ -97,7 +97,7 @@ namespace CalamityGuildAI12
             executors.Clear();
             slotSnapshot.Clear();
             Array.Clear(tmateYieldCache, 0, tmateYieldCache.Length);
-            pylonRefreshCounter = 0;
+            pylonRefreshCounter = 60;
             worldWarmupTicks = 0;
             macroRoundRobinCursor = 0;
             microRoundRobinCursor = 0;
@@ -652,11 +652,11 @@ namespace CalamityGuildAI12
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI12: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI13: Installed " + hooked + "/5 Terramate v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI12: Terramate v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI13: Terramate v5.0 hooks skipped: " + ex.Message);
             }
         }
 
@@ -871,11 +871,11 @@ namespace CalamityGuildAI12
                     }
                 }
 
-                Mod.Logger.Info("CalamityGuildAI12: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
+                Mod.Logger.Info("CalamityGuildAI13: Installed " + hooked + "/4 MoreAIPlayer Phantom v5.0 off-screen traversal & combat handoff hooks.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI12: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI13: MoreAIPlayer v5.0 hooks skipped: " + ex.Message);
             }
         }
 

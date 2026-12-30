@@ -7,7 +7,7 @@ using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public class GuildMacroDirtyTile : GlobalTile
     {
@@ -428,6 +428,17 @@ namespace CalamityGuildAI12
                     warmed++;
                 }
             }
+        }
+
+        public bool IsChunkBuilt(int cx, int cy)
+        {
+            if (!IsInitialized || cx < 0 || cx >= ChunkWidth || cy < 0 || cy >= ChunkHeight)
+                return true;
+            int idx = cy * ChunkWidth + cx;
+            int word = idx >> 5;
+            uint bit = 1u << (idx & 31);
+            bool isDirty = (dirtyBitset[word] & bit) != 0u;
+            return (chunkState[idx] & StateBuilt) != 0 && (chunkState[idx] & StateUnscanned) == 0 && !isDirty;
         }
 
         public void EnsureChunkBuilt(int cx, int cy)
@@ -985,15 +996,16 @@ namespace CalamityGuildAI12
 
                     if (!isProtected && rowStride4 && (lx & 3) == 0)
                     {
-                        if (GuildTileSafety.IsInsideProtectedBaseOrHouse(wx, wy) ||
-                            GuildTileSafety.IsNearBossTriggerOrAltar(wx, wy, false) ||
+                        int directTt = t.HasTile ? t.TileType : -1;
+                        if (directTt == TileID.Larva || directTt == TileID.PlanteraBulb || directTt == TileID.DemonAltar ||
+                            GuildTileSafety.IsInsideProtectedBaseOrHouse(wx, wy) ||
                             WorldHazardOracle.IsProtectedModStructure(wx, wy) ||
                             WorldHazardOracle.IsPreSkeletronDungeonBlocked(wx, wy) ||
                             WorldHazardOracle.IsPrePlanteraTempleBlocked(wx, wy))
                         {
                             isProtected = true;
                         }
-                        if (!isAbyss && WorldHazardOracle.IsAbyssWallOrTile(wx, wy))
+                        if (!isAbyss && (wx < 560 || wx > Main.maxTilesX - 560) && WorldHazardOracle.IsAbyssWallOrTile(wx, wy))
                         {
                             isAbyss = true;
                             isProtected = true;

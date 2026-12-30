@@ -5,9 +5,9 @@ using Terraria.ModLoader.Config;
 
 [assembly: TargetFramework(".NETCoreApp,Version=v8.0")]
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
-    public class CalamityGuildAI12 : Mod
+    public class CalamityGuildAI13 : Mod
     {
     }
 

@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public sealed class MacroPathfinder
     {
@@ -230,6 +230,8 @@ namespace CalamityGuildAI12
             }
 
             int expansions = 0;
+            int chunksBuiltThisStep = 0;
+            const int MaxChunksBuiltPerStep = 4;
             ushort closedGen = (ushort)(currentGen + 1);
 
             while (heapSize > 0 && expansions < maxExpansions)
@@ -237,6 +239,42 @@ namespace CalamityGuildAI12
                 int u = HeapPopMin();
                 if (stamp[u] == closedGen)
                     continue;
+
+                // v5.0.1 Hard per-tick chunk build cap: NEVER build 200+ unscanned chunks synchronously in 1 frame!
+                if (u != pylonHubId && u < graph.NumChunks * 4)
+                {
+                    int cChk = u >> 2;
+                    int cCy = cChk / chunkW;
+                    int cCx = cChk - cCy * chunkW;
+                    if (!graph.IsChunkBuilt(cCx, cCy))
+                    {
+                        if (chunksBuiltThisStep >= MaxChunksBuiltPerStep)
+                        {
+                            HeapPushOrDecrease(u, gScore[u] + HeuristicWeight * ComputeHeuristic(u));
+                            return MacroSearchStatus.InProgress;
+                        }
+                        graph.EnsureChunkBuilt(cCx, cCy);
+                        chunksBuiltThisStep++;
+                    }
+                    for (int d0 = 0; d0 < 4; d0++)
+                    {
+                        int ncx0 = cCx + DirDx[d0];
+                        int ncy0 = cCy + DirDy[d0];
+                        if (ncx0 < 0 || ncx0 >= chunkW || ncy0 < 0 || ncy0 >= chunkH)
+                            continue;
+                        if (!graph.IsChunkBuilt(ncx0, ncy0))
+                        {
+                            if (chunksBuiltThisStep >= MaxChunksBuiltPerStep)
+                            {
+                                HeapPushOrDecrease(u, gScore[u] + HeuristicWeight * ComputeHeuristic(u));
+                                return MacroSearchStatus.InProgress;
+                            }
+                            graph.EnsureChunkBuilt(ncx0, ncy0);
+                            chunksBuiltThisStep++;
+                        }
+                    }
+                }
+
                 stamp[u] = closedGen;
                 expansions++;
 

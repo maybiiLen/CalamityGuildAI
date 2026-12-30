@@ -7,7 +7,7 @@ using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public class GuildEconomySystem : ModSystem
     {

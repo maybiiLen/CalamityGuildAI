@@ -9,7 +9,7 @@ using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public class GuildBossTracker : GlobalNPC
     {
@@ -384,11 +384,11 @@ namespace CalamityGuildAI12
                     }
                 });
                 if (hooked)
-                    Mod.Logger.Info("CalamityGuildAI12: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
+                    Mod.Logger.Info("CalamityGuildAI13: Hooked Main.DoUpdate for Single Player KeepRunningWhenTabbedOut.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI12: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI13: KeepRunningWhenTabbedOut hook skipped: " + ex.Message);
             }
         }
 
@@ -587,11 +587,11 @@ namespace CalamityGuildAI12
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI12: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI13: Patched " + patched + "/11 MoreAIPlayer Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI12: MoreAIPlayer patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI13: MoreAIPlayer patch skipped: " + ex.Message);
             }
         }
 
@@ -793,11 +793,11 @@ namespace CalamityGuildAI12
                     patched++;
                 }
 
-                Mod.Logger.Info("CalamityGuildAI12: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
+                Mod.Logger.Info("CalamityGuildAI13: Patched " + patched + "/10 Terramate Fast-Brain & Boss Combat methods.");
             }
             catch (Exception ex)
             {
-                Mod.Logger.Warn("CalamityGuildAI12: Terramate patch skipped: " + ex.Message);
+                Mod.Logger.Warn("CalamityGuildAI13: Terramate patch skipped: " + ex.Message);
             }
         }
 
@@ -1043,7 +1043,7 @@ namespace CalamityGuildAI12
                         {
                             tmateGambitCondField.SetValue(g, condPlayerFar);
                             tmateGambitParamField.SetValue(g, 50);
-                            Mod.Logger.Info("CalamityGuildAI12: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
+                            Mod.Logger.Info("CalamityGuildAI13: Repaired corrupted Explore->ReturnToPlayer gambit on Terramate slot " + who + "!");
                         }
                     }
                 }

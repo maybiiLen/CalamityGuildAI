@@ -8,7 +8,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ObjectData;
 
-namespace CalamityGuildAI12
+namespace CalamityGuildAI13
 {
     public class GuildTileSafety : ModSystem
     {
@@ -26,6 +26,9 @@ namespace CalamityGuildAI12
         private static readonly List<Point> CachedSpawnChests = new List<Point>(32);
         private static readonly List<Point> CachedSpawnStations = new List<Point>(32);
         private static readonly List<Point> CachedHousedNpcHomes = new List<Point>(32);
+        private static readonly HashSet<long> CachedAllChestTiles = new HashSet<long>();
+        private static int teBoundsMinX = int.MaxValue, teBoundsMaxX = int.MinValue;
+        private static int teBoundsMinY = int.MaxValue, teBoundsMaxY = int.MinValue;
 
         private static Point16 cachedHeartPos = Point16.NegativeOne;
         private static bool hasCachedHeart;
@@ -60,6 +63,9 @@ namespace CalamityGuildAI12
             CachedSpawnChests.Clear();
             CachedSpawnStations.Clear();
             CachedHousedNpcHomes.Clear();
+            CachedAllChestTiles.Clear();
+            teBoundsMinX = int.MaxValue; teBoundsMaxX = int.MinValue;
+            teBoundsMinY = int.MaxValue; teBoundsMaxY = int.MinValue;
             cachedHeartPos = Point16.NegativeOne;
             hasCachedHeart = false;
             cacheInitialized = false;
@@ -100,6 +106,9 @@ namespace CalamityGuildAI12
             CachedMagicStoragePositions.Clear();
             CachedSpawnChests.Clear();
             CachedHousedNpcHomes.Clear();
+            CachedAllChestTiles.Clear();
+            teBoundsMinX = int.MaxValue; teBoundsMaxX = int.MinValue;
+            teBoundsMinY = int.MaxValue; teBoundsMaxY = int.MinValue;
             cachedHeartPos = Point16.NegativeOne;
             hasCachedHeart = false;
 
@@ -168,7 +177,12 @@ namespace CalamityGuildAI12
                     }
 
                     // Expand +1 tile downward to protect supporting floor tiles beneath the TileEntity!
-                    CachedTileEntityFootprints.Add(new Rectangle(originX, originY, w, h + 1));
+                    Rectangle rect = new Rectangle(originX, originY, w, h + 1);
+                    CachedTileEntityFootprints.Add(rect);
+                    if (rect.Left < teBoundsMinX) teBoundsMinX = rect.Left;
+                    if (rect.Right > teBoundsMaxX) teBoundsMaxX = rect.Right;
+                    if (rect.Top < teBoundsMinY) teBoundsMinY = rect.Top;
+                    if (rect.Bottom > teBoundsMaxY) teBoundsMaxY = rect.Bottom;
                 }
             }
             catch { }
@@ -186,6 +200,10 @@ namespace CalamityGuildAI12
                         Chest c = Main.chest[i];
                         if (c == null)
                             continue;
+                        // Index 2x2 chest tiles + 1-tile supporting floor row in O(1) HashSet (kills 8,000-element FindChest scans!)
+                        for (int cx = c.x; cx <= c.x + 1; cx++)
+                            for (int cy = c.y; cy <= c.y + 2; cy++)
+                                CachedAllChestTiles.Add(((long)cx << 32) | (uint)cy);
                         int dx = c.x - sx;
                         int dy = c.y - sy;
                         if (dx * dx + dy * dy <= maxDistSq)
@@ -435,56 +453,62 @@ namespace CalamityGuildAI12
             if (!WorldGen.InWorld(x, y, 1))
                 return false;
 
-            Tile t = Framing.GetTileSafely(x, y);
-            if (t.HasTile)
+            EnsureCachesInitialized();
+            if (CachedAllChestTiles.Contains(((long)x << 32) | (uint)y))
+                return true;
+
+            Tile t = Main.tile[x, y];
+            if (!t.HasTile)
+                return false;
+
+            int tt = t.TileType;
+            // O(1) instant reject for normal terrain (non-frame-important tiles can NEVER be chests/containers!)
+            if (tt < Main.tileFrameImportant.Length && !Main.tileFrameImportant[tt])
+                return false;
+
+            if ((tt < TileID.Sets.BasicChest.Length && TileID.Sets.BasicChest[tt]) ||
+                (tt < TileID.Sets.BasicChestFake.Length && TileID.Sets.BasicChestFake[tt]) ||
+                (tt < TileID.Sets.IsAContainer.Length && TileID.Sets.IsAContainer[tt]) ||
+                (tt < Main.tileContainer.Length && Main.tileContainer[tt]) ||
+                WorldGen.IsAContainer(t))
             {
-                int tt = t.TileType;
-                if ((tt < TileID.Sets.BasicChest.Length && TileID.Sets.BasicChest[tt]) ||
-                    (tt < TileID.Sets.BasicChestFake.Length && TileID.Sets.BasicChestFake[tt]) ||
-                    (tt < TileID.Sets.IsAContainer.Length && TileID.Sets.IsAContainer[tt]) ||
-                    (tt < Main.tileContainer.Length && Main.tileContainer[tt]) ||
-                    WorldGen.IsAContainer(t))
-                {
-                    return true;
-                }
-
-                if (tt == TileID.Dressers ||
-                    tt == TileID.PiggyBank ||
-                    tt == TileID.Safes ||
-                    tt == TileID.DefendersForge ||
-                    tt == TileID.VoidVault ||
-                    tt == TileID.TrashCan)
-                {
-                    return true;
-                }
-
-                Point16 tl = TileObjectData.TopLeft(x, y);
-                if (tl.X >= 0 && tl.Y >= 0 && Chest.FindChest(tl.X, tl.Y) >= 0)
-                    return true;
+                return true;
             }
 
-            return Chest.FindChest(x, y) >= 0;
+            if (tt == TileID.Dressers ||
+                tt == TileID.PiggyBank ||
+                tt == TileID.Safes ||
+                tt == TileID.DefendersForge ||
+                tt == TileID.VoidVault ||
+                tt == TileID.TrashCan)
+            {
+                return true;
+            }
+
+            return false;
         }
 
         public static bool IsOccupiedOrSupportingTileEntity(int x, int y)
         {
             EnsureCachesInitialized();
 
-            for (int i = 0; i < CachedTileEntityFootprints.Count; i++)
+            if (x >= teBoundsMinX && x <= teBoundsMaxX && y >= teBoundsMinY && y <= teBoundsMaxY)
             {
-                if (CachedTileEntityFootprints[i].Contains(x, y))
-                    return true;
+                for (int i = 0; i < CachedTileEntityFootprints.Count; i++)
+                {
+                    if (CachedTileEntityFootprints[i].Contains(x, y))
+                        return true;
+                }
             }
 
             if (!WorldGen.InWorld(x, y, 1))
                 return false;
 
-            if (TileEntity.ByPosition.ContainsKey(new Point16(x, y)))
-                return true;
-
-            Tile t = Framing.GetTileSafely(x, y);
-            if (t.HasTile)
+            Tile t = Main.tile[x, y];
+            if (t.HasTile && t.TileType < Main.tileFrameImportant.Length && Main.tileFrameImportant[t.TileType])
             {
+                if (TileEntity.ByPosition.ContainsKey(new Point16(x, y)))
+                    return true;
                 Point16 tl = TileObjectData.TopLeft(x, y);
                 if (tl.X >= 0 && tl.Y >= 0 && TileEntity.ByPosition.ContainsKey(tl))
                     return true;
@@ -492,12 +516,11 @@ namespace CalamityGuildAI12
 
             if (y > 1)
             {
-                if (TileEntity.ByPosition.ContainsKey(new Point16(x, y - 1)))
-                    return true;
-
-                Tile above = Framing.GetTileSafely(x, y - 1);
-                if (above.HasTile)
+                Tile above = Main.tile[x, y - 1];
+                if (above.HasTile && above.TileType < Main.tileFrameImportant.Length && Main.tileFrameImportant[above.TileType])
                 {
+                    if (TileEntity.ByPosition.ContainsKey(new Point16(x, y - 1)))
+                        return true;
                     Point16 tlAbove = TileObjectData.TopLeft(x, y - 1);
                     if (tlAbove.X >= 0 && tlAbove.Y >= 0 && TileEntity.ByPosition.ContainsKey(tlAbove))
                         return true;
@@ -774,6 +797,9 @@ namespace CalamityGuildAI12
             if (!WorldHazardOracle.HasCalamity && !WorldHazardOracle.HasInfernum)
                 return false;
             if (!WorldGen.InWorld(x, y, 1))
+                return false;
+            // Calamity Abyss ONLY exists in the outer ~560 tiles of the world ocean flank — O(1) instant skip everywhere else!
+            if (x >= 560 && x <= Main.maxTilesX - 560)
                 return false;
 
             // Full exact ±12 X / ±8 Y scan near world ocean flanks (where the Abyss always generates),
@@ -1408,31 +1434,66 @@ namespace CalamityGuildAI12
                     return TileNavClass.DangerousHazard;
                 }
 
-                // 6. Solid blocking tiles
+                // 6. Solid blocking tiles (v5.0.1 Ultra-Fast O(1) Micro-A* Classifier — full CanSafelyMineTile runs before any real PickTile swing!)
                 if (tt < Main.tileSolid.Length && Main.tileSolid[tt] && !Main.tileSolidTop[tt])
                 {
-                    if (IsInsideProtectedBaseOrHouse(x, y) ||
-                        IsMagicStorageShielded(x, y, 12) ||
-                        IsChestOrContainer(x, y) ||
-                        IsChestOrContainer(x, y - 1) ||
+                    // Instant O(1) guard for all frame-important tiles (chests, stations, furniture, pylons, altars, doors)
+                    if ((tt < Main.tileFrameImportant.Length && Main.tileFrameImportant[tt]) ||
+                        (tt < Main.tileHammer.Length && Main.tileHammer[tt]) ||
+                        (tt < Main.tileAxe.Length && Main.tileAxe[tt]) ||
+                        IsPylonTile(tt))
+                    {
+                        return TileNavClass.Protected;
+                    }
+
+                    // Instant O(1) chest/TileEntity/base check
+                    if (CachedAllChestTiles.Contains(((long)x << 32) | (uint)y) ||
+                        CachedAllChestTiles.Contains(((long)x << 32) | (uint)(y - 1)) ||
+                        IsInsideProtectedBaseOrHouse(x, y) ||
                         IsOccupiedOrSupportingTileEntity(x, y) ||
-                        IsPylonTile(tt) ||
-                        IsNearBossTriggerOrAltar(x, y, false) ||
                         WorldHazardOracle.IsProtectedModStructure(x, y))
                     {
                         return TileNavClass.Protected;
                     }
 
-                    if (CountFallingColumnAbove(x, y, 16) >= 4)
-                        return TileNavClass.FallingSand;
+                    // Above-tile frame-important support check (1 read)
+                    if (y > 1)
+                    {
+                        Tile above = Main.tile[x, y - 1];
+                        if (above.HasTile && above.TileType < Main.tileFrameImportant.Length && Main.tileFrameImportant[above.TileType] &&
+                            !IsExplicitlyClearableHazard(above.TileType))
+                        {
+                            return TileNavClass.Protected;
+                        }
+                        if (above.HasTile && IsFallingTile(above.TileType) && CountFallingColumnAbove(x, y, 6) >= 4)
+                            return TileNavClass.FallingSand;
+                    }
 
-                    if (WouldReleaseLava(x, y) || WouldReleaseShimmer(x, y) || WouldBreachAbyss(x, y))
+                    // Fast 3-neighbor lava/shimmer check + ocean-flank-only Abyss check
+                    if ((tt == TileID.Hellstone && y >= Main.maxTilesY - 200) ||
+                        HasLiquidAt(x, y - 1, LiquidID.Lava, 16) ||
+                        HasLiquidAt(x - 1, y, LiquidID.Lava, 16) ||
+                        HasLiquidAt(x + 1, y, LiquidID.Lava, 16) ||
+                        HasLiquidAt(x, y - 1, LiquidID.Shimmer, 16) ||
+                        HasLiquidAt(x - 1, y, LiquidID.Shimmer, 16) ||
+                        HasLiquidAt(x + 1, y, LiquidID.Shimmer, 16) ||
+                        WouldBreachAbyss(x, y))
+                    {
                         return TileNavClass.DangerousHazard;
+                    }
+
+                    // Only scan 7x7 Larva / 5x5 Bulb when actually inside Hive/Jungle/Evil biome blocks!
+                    if (tt == TileID.Hive || tt == TileID.JungleGrass || tt == TileID.Mud || tt == TileID.Ebonstone || tt == TileID.Crimstone)
+                    {
+                        if (IsNearBossTriggerOrAltar(x, y, false))
+                            return TileNavClass.Protected;
+                    }
 
                     if (!prof.AllowTerrainEdit || prof.PickPower <= 0)
                         return TileNavClass.Unmineable;
 
-                    if (!CanSafelyMineTile(x, y, null, prof.PickPower, false))
+                    int reqPick = GetRequiredPickPower(x, y, tt);
+                    if (prof.PickPower < reqPick)
                         return TileNavClass.Unmineable;
 
                     int dt = EstimateDigTicks(x, y, tt, prof.PickPower, prof.PickUseTime);

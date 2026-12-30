@@ -1,4 +1,4 @@
-displayName = Calamity Guild AI v5.0.0 (Dijkstra Physics & Living Empire)
+displayName = Calamity Guild AI v5.0.1 (Dijkstra Physics & Living Empire)
 author = Kirito
-version = 5.0.0
+version = 5.0.1
 sortAfter = CalamityMod, CalamitySimpleWhipAddon, Clamity, CalamityHunt, AlchemistNPCLite, Fargowiltas, ImproveGame, MagicStorage, MoreAIPlayer, AICompanion, PalicoCompanion, AnimeOverhaul, ArmorReforge
