@@ -2128,6 +2128,41 @@ namespace CalamityGuildAI11
                     }
                 }
             }
+            else if (sub == "sell")
+            {
+                TileEntity heart = MagicStorageBridge.FindStorageHeart();
+                if (heart == null)
+                {
+                    Main.NewText("[Economy] No Magic Storage Heart found.", new Color(255, 140, 140));
+                }
+                else if (args.Length >= 2 && (args[1].Equals("preview", StringComparison.OrdinalIgnoreCase) || args[1].Equals("list", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var preview = GuildEconomySystem.Instance != null ? GuildEconomySystem.Instance.GetSellPreview(me, heart, 10) : new List<ItemValuationResult>();
+                    if (preview.Count == 0)
+                    {
+                        Main.NewText("[Economy] Storage is clean — 0 obsolete or excess items queued to sell!", new Color(160, 240, 180));
+                    }
+                    else
+                    {
+                        long totalEst = 0L;
+                        Main.NewText("=== Deterministic Sell Preview (Stage: " + CalamityProgressionDB.GetCurrentStage() + ") ===", new Color(255, 225, 120));
+                        for (int i = 0; i < preview.Count; i++)
+                        {
+                            ItemValuationResult v = preview[i];
+                            long payout = v.UnitSellCopper * v.SellCount;
+                            totalEst += payout;
+                            Main.NewText("  " + v.SellCount + "x " + v.ItemName + " [W=" + v.KeepWeight + ", " + v.Reason + "] -> +" + ReforgeManager.FormatCopper(payout), new Color(215, 235, 255));
+                        }
+                        Main.NewText("Total estimated payout: +" + ReforgeManager.FormatCopper(totalEst) + " (type /guild sell to execute now)", new Color(145, 245, 175));
+                    }
+                }
+                else
+                {
+                    int sold = GuildEconomySystem.Instance != null ? GuildEconomySystem.Instance.RunAutoSellDuplicates(me, heart, true) : 0;
+                    if (sold == 0)
+                        Main.NewText("[Economy] Storage is already clean — nothing obsolete/excess to sell!", new Color(160, 240, 180));
+                }
+            }
             else if (sub == "storage")
             {
                 TileEntity heart = MagicStorageBridge.FindStorageHeart();

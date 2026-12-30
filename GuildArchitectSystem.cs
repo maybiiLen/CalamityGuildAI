@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.Audio;
 using Terraria.DataStructures;
@@ -22,8 +23,9 @@ namespace CalamityGuildAI11
         private const int MinDistFromBaseTiles = 125;
         private const int MinDistFromPlayerTiles = 45;
         private const int SafetyPaddingTiles = 6;
-        private const int BuilderReachTiles = 14;
-        private const int TicksPerBuildAction = 14;   // ~4.3 tiles/sec visible brick-by-brick pace
+        private const int BuilderReachTiles = 16;
+        private const int TicksPerBuildAction = 8;    // ~7.5 tiles/sec crisp brick-by-brick pace (~1 min per 3-room Pylon town)
+        private const int TransitStallMaxTicks = 3600; // 60s anti-stuck watchdog so builders never hang at 0%
         private const int ArenaWidth = 150;
         private const int ArenaTierSpacing = 14;
         private const uint FailedAutoCooldownTicks = 18000u; // ~5 minutes
@@ -126,6 +128,7 @@ namespace CalamityGuildAI11
 
         private ActiveBuildProject activeProject;
         private int actionTickCounter;
+        private int transitStallTicks;
         private readonly Dictionary<string, uint> autoFailCooldownUntil = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
         public bool HasActiveProject => activeProject != null;
@@ -184,6 +187,7 @@ namespace CalamityGuildAI11
         {
             activeProject = null;
             actionTickCounter = 0;
+            transitStallTicks = 0;
             autoFailCooldownUntil.Clear();
         }
 
@@ -258,6 +262,53 @@ namespace CalamityGuildAI11
             actionTickCounter = 0;
         }
 
+        public override void PostDrawTiles()
+        {
+            if (Main.dedServ || Main.gameMenu || Main.netMode != 0 || activeProject == null)
+                return;
+
+            try
+            {
+                // Terramate-inspired translucent Blueprint Ghost Preview when camera (or [Watch] Spectate!) is near the active build site!
+                Vector2 camCenter = Main.screenPosition + new Vector2(Main.screenWidth * 0.5f, Main.screenHeight * 0.5f);
+                Vector2 projCenter = new Vector2((activeProject.OriginX + 14) * 16f, (activeProject.OriginY - 8) * 16f);
+                if (Vector2.DistanceSquared(camCenter, projCenter) > 1800f * 1800f)
+                    return;
+
+                Texture2D px = TextureAssets.MagicPixel.Value;
+                if (px == null)
+                    return;
+
+                int start = Math.Max(0, activeProject.ActionIndex);
+                int end = Math.Min(activeProject.Actions.Count, start + 140);
+                if (start >= end)
+                    return;
+
+                Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, Main.Rasterizer, null, Main.GameViewMatrix.TransformationMatrix);
+                for (int i = start; i < end; i++)
+                {
+                    BuildAction a = activeProject.Actions[i];
+                    if (a.Op == BuildOp.PlaceWall || a.Op == BuildOp.SlopeTile)
+                        continue;
+
+                    Vector2 screenPos = new Vector2(a.X * 16f, a.Y * 16f) - Main.screenPosition;
+                    if (screenPos.X < -32 || screenPos.Y < -32 || screenPos.X > Main.screenWidth + 32 || screenPos.Y > Main.screenHeight + 32)
+                        continue;
+
+                    bool isNext = i == start;
+                    Color fill = a.Op == BuildOp.ClearTile
+                        ? new Color(255, 120, 95, isNext ? 115 : 42)
+                        : (a.Op == BuildOp.PlaceObject || a.Op == BuildOp.PlaceTorch
+                            ? new Color(255, 225, 115, isNext ? 130 : 52)
+                            : new Color(105, 225, 255, isNext ? 135 : 55));
+
+                    Main.spriteBatch.Draw(px, new Rectangle((int)screenPos.X + 1, (int)screenPos.Y + 1, 14, 14), fill);
+                }
+                Main.spriteBatch.End();
+            }
+            catch { }
+        }
+
         public override void PostUpdateEverything()
         {
             if (Main.gameMenu || Main.dedServ || Main.netMode != 0)
@@ -310,9 +361,20 @@ namespace CalamityGuildAI11
                 Vector2 targetWorld = new Vector2(cur.X * 16f + 8f, cur.Y * 16f + 8f);
                 float distPx = Vector2.Distance(builder.Body.Center, targetWorld);
 
-                // Pause execution while the assigned companion travels to the tile!
+                // Pause execution while the assigned companion travels to the tile (with 60s anti-stuck recovery!)
                 if (distPx > BuilderReachTiles * 16f)
+                {
+                    if (++transitStallTicks >= TransitStallMaxTicks)
+                    {
+                        transitStallTicks = 0;
+                        Vector2 safePos = new Vector2(cur.X * 16f, Math.Max(60, cur.Y - 3) * 16f);
+                        builder.Body.position = safePos;
+                        builder.Body.velocity = Vector2.Zero;
+                        builder.Body.fallStart = (int)(safePos.Y / 16f);
+                    }
                     return;
+                }
+                transitStallTicks = 0;
 
                 if (++actionTickCounter < TicksPerBuildAction)
                     return;
@@ -2659,6 +2721,21 @@ namespace CalamityGuildAI11
                     Tile t = Framing.GetTileSafely(act.X, act.Y);
                     if (!t.HasTile)
                         return false;
+
+                    // Terramate-inspired Falling Sand/Silt/Slush stabilization: solidify ceiling tile above so sand never pours into cleared rooms!
+                    if (isTown && WorldGen.InWorld(act.X, act.Y - 1, 42))
+                    {
+                        Tile above = Framing.GetTileSafely(act.X, act.Y - 1);
+                        if (above.HasTile && above.TileType < TileID.Sets.Falling.Length && TileID.Sets.Falling[above.TileType] &&
+                            !IsTileProtectedAtRuntime(act.X, act.Y - 1, true))
+                        {
+                            above.TileType = (above.TileType == TileID.Sand || above.TileType == TileID.HardenedSand)
+                                ? TileID.Sandstone
+                                : TileID.Stone;
+                            WorldGen.SquareTileFrame(act.X, act.Y - 1, true);
+                        }
+                    }
+
                     WorldGen.KillTile(act.X, act.Y, false, false, true);
                     WorldGen.SquareTileFrame(act.X, act.Y, true);
                     return true;

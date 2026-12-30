@@ -1,5 +1,19 @@
 # Changelog
 
+## v4.0.2 — Deterministic Keep-Weight Item Valuation & Instant Obsolete-Gear Auto-Selling
+- **Deterministic Item Valuation Engine (`GuildItemValuation.cs`):**
+  - Pre-indexes the live modpack's entire `Main.recipe[]` crafting graph up to **transitive depth 4** (so early materials like `Hermes Boots`, `Feral Claws`, `Cobalt Shield`, `Bezoar`, `Night's Edge`, `Band of Starpower`, etc. automatically know their true Hardmode/Post-Moon Lord craft ceiling!).
+  - Hard-protects favorites, stackable crafting materials, boss bags/summons, crates, permanent upgrades, Shimmer inputs, Ripper upgrades, stations, Magic Storage parts, potions, ammo & tools at/above squad power.
+  - Computes a **deterministic 6-factor `KeepWeight`** (`StageDelta` + `WikiBiS` + `Live 10-Player Squad Upgrade Demand` + `Depth-4 Recipe Ceiling` + `Shimmer Transform` + `Mobility/Expert`) and exact `MaxKeepCopies` (`0` for obsolete non-material gear, `1` for duped masks/trophies/vanity, `2` for future crafting/Shimmer materials so excess #3..#9 sell immediately!).
+- **Instant Selling at the Source (`BossLootManager.cs`, `CompanionBridge.cs`):**
+  - When AI guildmates open Boss Treasure Bags or offload exploration loot, obsolete gear (`Teardrop Cleaver`, `Deathstare Rod`, `Shackle`, etc.) and excess duplicates (extra `Shield of Cthulhu` / Boss Masks) are **instantly sold at your happiest Town NPC's rate** (paying up to **+33% more gold** once Biome Pylon towns drop `PriceMult` to `0.75×`!) instead of cluttering Magic Storage!
+- **Smart Storage Cleanup & `/guild sell preview` (`GuildEconomySystem.cs`, `SlowBrainDirector.cs`):**
+  - Periodic 90s storage cleanup powered by `GuildItemValuation` (no longer gated on low gold, sells worst prefixes first) + **`/guild sell preview`** showing every item's exact deterministic `KeepWeight`, reason tag, and gold payout, and **`/guild sell`** for instant cleanup!
+- **One-Click `[Watch]` Spectate Button (`UnifiedPortraitBar.cs`, `BossSpectateSystem.cs`):**
+  - Added a dedicated **`[Watch]`** button right on the portrait action bar (`[Auto] [Follow] [Rally] [Watch] [AutoFarm]`) so you can AFK-spectate your guild building towns, fishing, or soloing remote bosses — click any portrait or press `←`/`→` to switch cams, `Space` or `[Watch]` to return!
+- **Terramate-Inspired Building Polish & Anti-Stuck Watchdog (`GuildArchitectSystem.cs`, `GuildLifeSkillController.cs`):**
+  - Added falling Sand/Silt/Slush ceiling stabilization (prevents Desert/Cavern sand cave-ins), translucent **Blueprint Ghost Previews** (`PostDrawTiles`) visible while watching builds, suppressed idle tree-chopping detours during LifeSkill transit (while keeping 8-tile self-defense & instant Boss Lock), sped brick-by-brick placement to ~7.5 tiles/sec (~1 min per 3-room Pylon town), added a 60s anti-stuck transit watchdog, and fixed double brackets (`[[BUILD]]` → `[BUILD]`)!
+
 ## v4.0.1 — Autonomous Remote Farm Bosses, Zero Auto-TP on Respawn, Anti-Idle Boss Combat & Authentic Adrenaline
 - **Autonomous Remote Biome Boss Farming & Summoner-Anchored Rally (`GuildEconomySystem.cs`, `FastBrainRoamAndRally.cs`, `GuildLifeSkillController.cs`):**
   - AutoFarm summons now physically send the summoner AI (`Yuuki` or vanguard) to the **boss's proper biome >=190 tiles away from Kirito** (Jungle for Queen Bee — never enraged at base!, Desert for Desert Scourge, Crimson/Corruption for BoC/EoW, distant open surface for Eye of Cthulhu).

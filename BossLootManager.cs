@@ -230,9 +230,15 @@ namespace CalamityGuildAI11
             if (capturedItems.Count == 0)
                 return 0;
 
-            long totalCopper = 0L;
-            var lootHighlights = new List<string>();
-            int depositedCount = 0;
+            bool autoSell = heart != null && (cfg == null || cfg.AutoSellObsoleteGear);
+            GuildSquadGearSnapshot squadSnap = autoSell ? GuildItemValuation.BuildSquadSnapshot(owner) : null;
+            Dictionary<int, int> storageCounts = autoSell ? MagicStorageBridge.GetUnfavoritedItemCounts(heart) : null;
+
+            long bagCopper = 0L;
+            long soldCopper = 0L;
+            var keptHighlights = new List<string>();
+            var soldHighlights = new List<string>();
+            int processedCount = 0;
 
             for (int i = 0; i < capturedItems.Count; i++)
             {
@@ -245,29 +251,55 @@ namespace CalamityGuildAI11
                     long unitVal = it.type == ItemID.PlatinumCoin ? 1000000L
                                  : it.type == ItemID.GoldCoin ? 10000L
                                  : it.type == ItemID.SilverCoin ? 100L : 1L;
-                    totalCopper += unitVal * it.stack;
-                }
-                else
-                {
-                    if (lootHighlights.Count < 4)
-                        lootHighlights.Add(it.stack > 1 ? (it.stack + "x " + it.Name) : it.AffixName());
+                    bagCopper += unitVal * it.stack;
+                    MagicStorageBridge.DepositOrDrop(heart, it, owner);
+                    processedCount++;
+                    continue;
                 }
 
+                // v4.0.2 Deterministic Keep-Weight Valuation: sell obsolete gear & excess duplicates straight to happiest NPC instead of cluttering Magic Storage!
+                if (autoSell && squadSnap != null && storageCounts != null)
+                {
+                    int existing = storageCounts.TryGetValue(it.type, out int ec) ? ec : 0;
+                    ItemValuationResult val = GuildItemValuation.Evaluate(it, squadSnap, existing, true);
+                    if (val.ShouldSell && val.UnitSellCopper > 0L)
+                    {
+                        soldCopper += val.UnitSellCopper * it.stack;
+                        if (soldHighlights.Count < 3)
+                            soldHighlights.Add(it.Name);
+                        processedCount++;
+                        continue;
+                    }
+                    storageCounts[it.type] = existing + it.stack;
+                }
+
+                if (keptHighlights.Count < 3)
+                    keptHighlights.Add(it.stack > 1 ? (it.stack + "x " + it.Name) : it.AffixName());
+
                 MagicStorageBridge.DepositOrDrop(heart, it, owner);
-                depositedCount++;
+                processedCount++;
             }
             capturedItems.Clear();
 
-            if (totalCopper > 0)
-                lootHighlights.Add(ReforgeManager.FormatCopper(totalCopper));
+            if (soldCopper > 0L && heart != null)
+                MagicStorageBridge.DepositCopperCoins(heart, soldCopper, owner);
 
-            if (depositedCount > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
+            long totalCopper = bagCopper + soldCopper;
+            if (processedCount > 0 && (cfg == null || cfg.ShowGuildChatUpdates))
             {
                 string bagName = Lang.GetItemNameValue(bagType);
+                var parts = new List<string>();
+                if (totalCopper > 0L)
+                    parts.Add("+" + ReforgeManager.FormatCopper(totalCopper));
+                if (soldHighlights.Count > 0)
+                    parts.Add("sold " + string.Join(", ", soldHighlights));
+                if (keptHighlights.Count > 0)
+                    parts.Add("kept " + string.Join(", ", keptHighlights));
+
                 string dest = heart != null ? " -> Magic Storage" : " -> " + owner.name;
-                Main.NewText("[Boss Bag] " + memberName + " opened " + bagName + ": " + string.Join(", ", lootHighlights) + dest, BossBagChatColor);
+                Main.NewText("[Boss Bag] " + memberName + " opened " + bagName + ": " + string.Join(" | ", parts) + dest, BossBagChatColor);
             }
-            return depositedCount;
+            return processedCount;
         }
     }
 }

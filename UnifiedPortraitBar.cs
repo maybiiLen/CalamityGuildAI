@@ -77,13 +77,14 @@ namespace CalamityGuildAI11
             public string Tooltip;
         }
 
-        // v4.0 Ultra-Clean Passive-First 4-Button Strip (Gear, Deposit & Reforge run 100% passively!)
+        // v4.0.2 Ultra-Clean Passive-First 5-Button Strip (Gear, Deposit, Reforge & Sell run 100% passively!)
         private static readonly QuickBtnDef[] QuickButtons = new QuickBtnDef[]
         {
-            new QuickBtnDef { Id = "auto",     Label = "Auto",     Width = 50, Accent = new Color(115, 230, 255), Tooltip = "Full Living World Auto Mode — explore, build towns/pylons, fish, scout Shimmer, gear, deposit & reforge passively (/guild auto)" },
-            new QuickBtnDef { Id = "follow",   Label = "Follow",   Width = 52, Accent = new Color(145, 245, 175), Tooltip = "Recall all 9 guildmates to combat-follow Kirito (/guild follow)" },
-            new QuickBtnDef { Id = "rally",    Label = "Rally",    Width = 46, Accent = new Color(255, 120, 120), Tooltip = "Warp all 9 guildmates straight to Kirito in Combat Follow (/guild rally)" },
-            new QuickBtnDef { Id = "autofarm", Label = "AutoFarm", Width = 66, Accent = new Color(255, 205, 95),  Tooltip = "Toggle 15s-warned Gold-Farm Boss Summons when guild bank runs low (/guild autofarm)" }
+            new QuickBtnDef { Id = "auto",     Label = "Auto",     Width = 46, Accent = new Color(115, 230, 255), Tooltip = "Full Living World Auto Mode — explore, build towns/pylons, fish, scout Shimmer, gear, deposit, reforge & auto-sell passively (/guild auto)" },
+            new QuickBtnDef { Id = "follow",   Label = "Follow",   Width = 50, Accent = new Color(145, 245, 175), Tooltip = "Recall all 9 guildmates to combat-follow Kirito (/guild follow)" },
+            new QuickBtnDef { Id = "rally",    Label = "Rally",    Width = 44, Accent = new Color(255, 120, 120), Tooltip = "Warp all 9 guildmates straight to Kirito in Combat Follow (/guild rally)" },
+            new QuickBtnDef { Id = "watch",    Label = "Watch",    Width = 50, Accent = new Color(195, 155, 255), Tooltip = "Live-Spectate your AI guild building, fishing, or soloing remote bosses! Click any portrait or use Left/Right arrows to switch, Space or Watch to return (/guild watch)" },
+            new QuickBtnDef { Id = "autofarm", Label = "AutoFarm", Width = 64, Accent = new Color(255, 205, 95),  Tooltip = "Toggle remote biome Gold-Farm Boss Summons when guild bank runs low (/guild autofarm)" }
         };
 
         public override void PostSetupContent()
@@ -699,12 +700,14 @@ namespace CalamityGuildAI11
                 curX += btn.Width + QuickBtnGap;
 
                 bool hovered = r.Contains(mousePt);
+                bool watchActive = BossSpectateSystem.IsSpectating;
                 bool activeHighlight = (btn.Id == "auto" && autoActive) ||
                                        (btn.Id == "follow" && !autoActive) ||
+                                       (btn.Id == "watch" && watchActive) ||
                                        (btn.Id == "autofarm" && autoFarmOn);
 
                 Color bg = hovered ? BgHover : BgNormal;
-                Color border = hovered ? BorderHover : (activeHighlight ? BorderActive : BorderNormal);
+                Color border = hovered ? BorderHover : (activeHighlight ? (btn.Id == "watch" ? BorderSpectate : BorderActive) : BorderNormal);
                 if (btn.Id == "autofarm" && farmPending)
                 {
                     float pulse = 0.5f + 0.5f * (float)Math.Sin(Main.GameUpdateCount * 0.25f);
@@ -785,6 +788,10 @@ namespace CalamityGuildAI11
                     FastBrainRoamAndRally.Instance.SetAllFollowing(me);
                     Main.NewText("[Guild] Rallied squad to " + me.name + " in Combat Follow! (Click [Auto] to resume Living World mode)", new Color(255, 130, 130));
                 }
+            }
+            else if (id == "watch")
+            {
+                BossSpectateSystem.ToggleSpectate();
             }
             else if (id == "autofarm")
             {

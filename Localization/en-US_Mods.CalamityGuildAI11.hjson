@@ -117,6 +117,11 @@ Mods: {
 					Tooltip: Monitors connected Magic Storage capacity and upgrades existing Storage Units in-place (Crimtane/Hellstone/Hallowed) when space runs low — never modifies your layout!
 				}
 
+				AutoSellObsoleteGear: {
+					Label: Deterministic Auto-Sell Obsolete Gear & Excess Duplicates
+					Tooltip: Evaluates Boss Bag drops, exploration loot & storage using a deterministic keep-weight formula (live recipe tree, progression stage, Wiki BiS, squad gear & Shimmer) — sells obsolete junk & excess copies directly to your happiest Town NPC instead of cluttering Magic Storage! (/guild sell preview)
+				}
+
 				EnableBiomeGathering: {
 					Label: Passive Biome Gathering & Coin Hauls
 					Tooltip: Roaming teammates bring back progression-gated biome mats and stage-scaled coins into Magic Storage.

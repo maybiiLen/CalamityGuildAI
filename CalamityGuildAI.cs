@@ -92,6 +92,9 @@ namespace CalamityGuildAI11
         [DefaultValue(true)]
         public bool AutoUpgradeMagicStorage;
 
+        [DefaultValue(true)]
+        public bool AutoSellObsoleteGear;
+
         [Header("GuildAutonomy")]
         [DefaultValue(true)]
         public bool EnableBiomeGathering;

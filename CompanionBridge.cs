@@ -1137,17 +1137,57 @@ namespace CalamityGuildAI11
             return false;
         }
 
-        // v3.1 Smart Continuous Bag Offload + Sort for BOTH Terramate & MoreAIPlayer Phantoms!
-        // Offloads ores, mats, blocks, Treasure Bags, spare gear, coins ([50..53]), and off-class ammo (Fallen Stars, Gel, stray arrows!)
+        // v4.0.2 Deterministic Instant-Sell during Companion Bag Offload (sells obsolete gear & excess duplicates instead of dumping junk!)
+        private static bool TryAutoSellIncomingSlot(Player owner, TileEntity heart, Item it, GuildSquadGearSnapshot snap, Dictionary<int, int> counts, ref long soldCopper, ref int soldItems)
+        {
+            if (it == null || it.IsAir || it.favorited || it.stack <= 0 || snap == null || counts == null)
+                return false;
+            int existing = counts.TryGetValue(it.type, out int ec) ? ec : 0;
+            ItemValuationResult val = GuildItemValuation.Evaluate(it, snap, existing, true);
+            if (val.ShouldSell && val.UnitSellCopper > 0L)
+            {
+                soldCopper += val.UnitSellCopper * it.stack;
+                soldItems++;
+                return true;
+            }
+            counts[it.type] = existing + it.stack;
+            return false;
+        }
+
+        // v3.1 Smart Continuous Bag Offload + Sort + v4.0.2 Instant Obsolete-Gear Selling for BOTH Terramate & Phantoms!
         public static int TryOffloadMemberBag(GuildMember m, GuildClass cls, TileEntity heart)
         {
             if (m == null || m.RawProfile == null || heart == null)
                 return 0;
 
-            return m.IsTerramate ? OffloadTerramateBag(m, cls, heart) : OffloadPhantomBag(m, cls, heart);
+            var cfg = GuildAIConfig.Instance;
+            bool autoSell = cfg == null || cfg.AutoSellObsoleteGear;
+            GuildSquadGearSnapshot snap = autoSell && m.Owner != null ? GuildItemValuation.BuildSquadSnapshot(m.Owner) : null;
+            Dictionary<int, int> counts = autoSell ? MagicStorageBridge.GetUnfavoritedItemCounts(heart) : null;
+            long soldCopper = 0L;
+            int soldItems = 0;
+
+            int offloaded = m.IsTerramate
+                ? OffloadTerramateBag(m, cls, heart, snap, counts, ref soldCopper, ref soldItems)
+                : OffloadPhantomBag(m, cls, heart, snap, counts, ref soldCopper, ref soldItems);
+
+            if (soldCopper > 0L && m.Owner != null)
+            {
+                MagicStorageBridge.DepositCopperCoins(heart, soldCopper, m.Owner);
+                if (soldCopper >= 5000L && (cfg == null || cfg.ShowGuildChatUpdates))
+                {
+                    string vendor = snap != null ? snap.HappiestVendorName : "Merchant";
+                    Main.NewText(
+                        "[Economy] " + m.Name + " sold " + soldItems + " obsolete/excess loot items to " + vendor +
+                        " for +" + ReforgeManager.FormatCopper(soldCopper) + "!",
+                        new Color(255, 225, 115));
+                }
+            }
+
+            return offloaded;
         }
 
-        private static int OffloadTerramateBag(GuildMember m, GuildClass cls, TileEntity heart)
+        private static int OffloadTerramateBag(GuildMember m, GuildClass cls, TileEntity heart, GuildSquadGearSnapshot snap, Dictionary<int, int> counts, ref long soldCopper, ref int soldItems)
         {
             if (tmateInvField == null)
                 return 0;
@@ -1230,7 +1270,16 @@ namespace CalamityGuildAI11
                         continue;
                     }
 
-                    // Offload EVERYTHING else (ores, mats, blocks, spare gear/weapons/accs, extra potions, Fallen Stars!)
+                    // v4.0.2 Deterministic Auto-Sell: sell obsolete gear & excess duplicates straight for gold!
+                    if (snap != null && TryAutoSellIncomingSlot(m.Owner, heart, it, snap, counts, ref soldCopper, ref soldItems))
+                    {
+                        inv[i] = new Item();
+                        if (m.Body != null && i < m.Body.inventory.Length) m.Body.inventory[i] = inv[i];
+                        offloaded++;
+                        continue;
+                    }
+
+                    // Offload EVERYTHING else (ores, mats, blocks, useful gear/mats, extra potions, Fallen Stars!)
                     if (DepositSlotToStorage(heart, inv, i, m.Body))
                         offloaded++;
                 }
@@ -1271,7 +1320,7 @@ namespace CalamityGuildAI11
             catch { return 0; }
         }
 
-        private static int OffloadPhantomBag(GuildMember m, GuildClass cls, TileEntity heart)
+        private static int OffloadPhantomBag(GuildMember m, GuildClass cls, TileEntity heart, GuildSquadGearSnapshot snap, Dictionary<int, int> counts, ref long soldCopper, ref int soldItems)
         {
             try
             {
@@ -1299,6 +1348,15 @@ namespace CalamityGuildAI11
                             continue;
                         if (KitRetentionFilter != null && KitRetentionFilter(m, cls, it, kitQuotas))
                             continue;
+
+                        // v4.0.2 Deterministic Auto-Sell: sell obsolete gear & excess duplicates straight for gold!
+                        if (snap != null && TryAutoSellIncomingSlot(m.Owner, heart, it, snap, counts, ref soldCopper, ref soldItems))
+                        {
+                            bp[i] = new Item();
+                            if (m.Body != null && 10 + i < m.Body.inventory.Length) m.Body.inventory[10 + i] = bp[i];
+                            offloaded++;
+                            continue;
+                        }
 
                         if (MagicStorageBridge.DepositItem(heart, it, out Item rem))
                         {

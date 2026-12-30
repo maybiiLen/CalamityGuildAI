@@ -287,64 +287,80 @@ namespace CalamityGuildAI11
             }
         }
 
+        public List<ItemValuationResult> GetSellPreview(Player owner, TileEntity heart, int maxRows = 12)
+        {
+            var preview = new List<ItemValuationResult>();
+            if (owner == null || !owner.active || heart == null)
+                return preview;
+
+            GuildSquadGearSnapshot squadSnap = GuildItemValuation.BuildSquadSnapshot(owner);
+            var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
+
+            foreach (var kv in counts)
+            {
+                if (!ContentSamples.ItemsByType.TryGetValue(kv.Key, out Item sample) || sample == null || sample.IsAir)
+                    continue;
+                ItemValuationResult val = GuildItemValuation.Evaluate(sample, squadSnap, kv.Value, false);
+                if (val.ShouldSell && val.SellCount > 0 && val.UnitSellCopper > 0L)
+                    preview.Add(val);
+            }
+
+            // Deterministic ordering: lowest KeepWeight (most obsolete) first, then highest total gold payout!
+            preview.Sort((a, b) =>
+            {
+                int cmp = a.KeepWeight.CompareTo(b.KeepWeight);
+                if (cmp != 0) return cmp;
+                long pa = a.UnitSellCopper * a.SellCount;
+                long pb = b.UnitSellCopper * b.SellCount;
+                int pcmp = pb.CompareTo(pa);
+                if (pcmp != 0) return pcmp;
+                return a.ItemType.CompareTo(b.ItemType);
+            });
+
+            if (preview.Count > maxRows)
+                preview.RemoveRange(maxRows, preview.Count - maxRows);
+            return preview;
+        }
+
         public int RunAutoSellDuplicates(Player owner, TileEntity heart, bool force = false)
         {
             if (owner == null || !owner.active || heart == null)
                 return 0;
 
             var cfg = GuildAIConfig.Instance;
-            long reserveGold = cfg != null ? cfg.GoldReserveForKirito : 25;
-            long thresholdCopper = (reserveGold + 40L) * 10000L;
-
-            if (!force && MagicStorageBridge.GetTotalUnfavoritedCopper(heart) >= thresholdCopper)
+            if (!force && cfg != null && !cfg.AutoSellObsoleteGear)
                 return 0;
 
-            TownShopSnapshot snap = TownShopBridge.GetSnapshot(owner);
-            if (snap == null || snap.Vendors == null || snap.Vendors.Count == 0)
+            GuildSquadGearSnapshot squadSnap = GuildItemValuation.BuildSquadSnapshot(owner);
+            var candidates = GetSellPreview(owner, heart, force ? 60 : 25);
+            if (candidates.Count == 0)
                 return 0;
 
-            AliveVendorInfo happiest = snap.Vendors[0];
-            for (int i = 1; i < snap.Vendors.Count; i++)
-            {
-                if (snap.Vendors[i].PriceMult < happiest.PriceMult)
-                    happiest = snap.Vendors[i];
-            }
-
-            var counts = MagicStorageBridge.GetUnfavoritedItemCounts(heart);
             int soldItems = 0;
             long earnedCopper = 0L;
-            const int maxPerPass = 10;
+            int maxPerPass = force ? 60 : 25;
+            var soldNames = new List<string>(4);
 
-            foreach (var kv in counts)
+            for (int i = 0; i < candidates.Count && soldItems < maxPerPass; i++)
             {
-                if (soldItems >= maxPerPass)
-                    break;
+                ItemValuationResult val = candidates[i];
+                int qty = Math.Min(val.SellCount, maxPerPass - soldItems);
+                int soldThisType = 0;
 
-                int itemType = kv.Key;
-                int unfavCount = kv.Value;
-
-                // Strictly keep at least 2 copies untouched
-                if (unfavCount < 3)
-                    continue;
-
-                if (!ContentSamples.ItemsByType.TryGetValue(itemType, out Item sample) || sample == null || sample.IsAir)
-                    continue;
-
-                if (!IsStrictlySafeDuplicateJunk(itemType, sample))
-                    continue;
-
-                int excess = Math.Min(unfavCount - 2, maxPerPass - soldItems);
-                for (int k = 0; k < excess; k++)
+                for (int k = 0; k < qty; k++)
                 {
-                    // Prefer unprefixed copy so Kirito's best reforged copies remain untouched
-                    Item taken = MagicStorageBridge.WithdrawExact(heart, itemType, 1, true);
+                    // Prefer unprefixed / weakest copies first so Kirito's best reforged gear stays untouched!
+                    Item taken = MagicStorageBridge.WithdrawExact(heart, val.ItemType, 1, true);
                     if (taken == null || taken.IsAir)
                         break;
 
-                    long sellCopper = Math.Max(1L, sample.value / 5L);
-                    earnedCopper += sellCopper;
+                    earnedCopper += val.UnitSellCopper;
                     soldItems++;
+                    soldThisType++;
                 }
+
+                if (soldThisType > 0 && soldNames.Count < 4)
+                    soldNames.Add(soldThisType > 1 ? (soldThisType + "x " + val.ItemName) : val.ItemName);
             }
 
             if (soldItems > 0 && earnedCopper > 0L)
@@ -352,9 +368,10 @@ namespace CalamityGuildAI11
                 MagicStorageBridge.DepositCopperCoins(heart, earnedCopper, owner);
                 if (cfg == null || cfg.ShowGuildChatUpdates)
                 {
+                    string detail = soldNames.Count > 0 ? (" (" + string.Join(", ", soldNames) + ")") : "";
                     Main.NewText(
-                        "[Economy] Sold " + soldItems + " spare duplicates to " + happiest.NpcName +
-                        " for +" + FormatCoins(earnedCopper) + "!",
+                        "[Economy] Sold " + soldItems + " obsolete/excess items" + detail + " to " +
+                        squadSnap.HappiestVendorName + " for +" + FormatCoins(earnedCopper) + "!",
                         EconomyChatColor);
                 }
                 AntigravityBridge.Instance?.RequestImmediateExport();

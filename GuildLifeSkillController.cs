@@ -288,7 +288,9 @@ namespace CalamityGuildAI11
         {
             if (slotIndex < 0 || FastBrainRoamAndRally.IsBossCombatActive())
                 return false;
-            return TryGetLifeSkillDestination(slotIndex, out _, out bool anchored) && anchored;
+            // Suppress idle tree-chopping / wandering detours BOTH while anchored AND while in LifeSkill transit
+            // (still allows instant 8-tile self-defense against mobs & instant Boss Combat Lock!)
+            return TryGetLifeSkillDestination(slotIndex, out _, out _);
         }
 
         public bool TryGetLifeSkillDestination(int slotIndex, out Vector2 worldTarget, out bool anchored)
@@ -363,14 +365,14 @@ namespace CalamityGuildAI11
         {
             GuildEconomySystem econ = GuildEconomySystem.Instance;
             if (econ != null && econ.IsMemberSummoningFarmBoss(stableId, memberName))
-                return "[FARM]";
+                return "FARM";
 
             GuildArchitectSystem arch = GuildArchitectSystem.Instance;
             if (arch != null && arch.HasActiveProject &&
                 !string.IsNullOrEmpty(memberName) &&
                 string.Equals(arch.ActiveAssigneeName, memberName, StringComparison.OrdinalIgnoreCase))
             {
-                return "[BUILD]";
+                return "BUILD";
             }
 
             GuildShimmerSystem shim = GuildShimmerSystem.Instance;
@@ -378,13 +380,13 @@ namespace CalamityGuildAI11
                 ((!string.IsNullOrEmpty(stableId) && string.Equals(shim.ActiveScoutStableId, stableId, StringComparison.OrdinalIgnoreCase)) ||
                  (!string.IsNullOrEmpty(memberName) && string.Equals(shim.ActiveScoutAssigneeName, memberName, StringComparison.OrdinalIgnoreCase))))
             {
-                return "[SHIMMER]";
+                return "SHIMMER";
             }
 
             GuildFishingSystem fish = GuildFishingSystem.Instance;
             if (fish != null && fish.TryGetJobForMember(stableId, memberName, out _))
             {
-                return "[FISH]";
+                return "FISH";
             }
 
             return "";
